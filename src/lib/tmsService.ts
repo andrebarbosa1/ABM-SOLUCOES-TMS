@@ -1,0 +1,715 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  addDaysISO,
+  clampNum,
+  clampStr,
+  generateDocId,
+  generateSeqCode,
+  mapJanelaColetaToHorario,
+  todayISO,
+} from './tmsUtils';
+import {
+  Abastecimento,
+  Client,
+  Coleta,
+  Cotacao,
+  CotacaoApprovalChannel,
+  CrmTratativaCanal,
+  CrmUsuario,
+  Driver,
+  FinanceiroEntry,
+  Manifesto,
+  Manutencao,
+  Minuta,
+  MinutaEvento,
+  Ocorrencia,
+  OcorrenciaEtapaCrm,
+  OcorrenciaTratativa,
+  TabelaFrete,
+  TmsDataState,
+  Vehicle,
+  Workspace,
+} from './types';
+
+function mapDocs<T>(snapshot: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }): T[] {
+  return snapshot.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
+}
+
+async function listOwned<T>(colName: string, uid: string, maxItems = 100): Promise<T[]> {
+  try {
+    const q = query(
+      collection(db, colName),
+      where('ownerId', '==', uid),
+      orderBy('createdAt', 'desc'),
+      limit(maxItems),
+    );
+    const snap = await getDocs(q);
+    return mapDocs<T>(snap);
+  } catch {
+    try {
+      const qFallback = query(
+        collection(db, colName),
+        where('ownerId', '==', uid),
+        limit(maxItems),
+      );
+      const snap = await getDocs(qFallback);
+      return mapDocs<T>(snap);
+    } catch (innerErr) {
+      handleFirestoreError(innerErr, OperationType.LIST, colName);
+    }
+  }
+}
+
+export async function ensureWorkspace(uid: string, displayName?: string | null): Promise<Workspace> {
+  const path = `workspaces/${uid}`;
+  try {
+    const ref = doc(db, 'workspaces', uid);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      return { id: snap.id, ...snap.data() } as Workspace;
+    }
+    const baseName = clampStr(
+      displayName ? `Transportadora ${displayName.split(' ')[0]}` : 'Minha Transportadora',
+      120,
+    );
+    const payload = {
+      ownerId: uid,
+      companyName: baseName,
+      cnpj: '',
+      rntrc: '',
+      city: 'São Paulo',
+      state: 'SP',
+      ie: '',
+      telefone: '',
+      seguradoraPadrao: '',
+      apolicePadrao: '',
+      proximoMinuta: 1001,
+      proximoColeta: 1001,
+      proximoManifesto: 1001,
+      proximoFatura: 1001,
+      seeded: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(ref, payload);
+    return {
+      id: uid,
+      ownerId: uid,
+      companyName: baseName,
+      cnpj: '',
+      rntrc: '',
+      city: 'São Paulo',
+      state: 'SP',
+      ie: '',
+      telefone: '',
+      seguradoraPadrao: '',
+      apolicePadrao: '',
+      proximoMinuta: 1001,
+      proximoColeta: 1001,
+      proximoManifesto: 1001,
+      proximoFatura: 1001,
+      seeded: false,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export async function loadAllTmsData(uid: string, displayName?: string | null): Promise<TmsDataState> {
+  const [
+    workspace,
+    clients,
+    vehicles,
+    drivers,
+    abastecimentos,
+    manutencoes,
+    tabelas,
+    cotacoes,
+    coletas,
+    minutas,
+    manifestos,
+    ocorrencias,
+    financeiro,
+    crmUsuarios,
+  ] = await Promise.all([
+    ensureWorkspace(uid, displayName),
+    listOwned<Client>('clients', uid),
+    listOwned<Vehicle>('vehicles', uid),
+    listOwned<Driver>('drivers', uid),
+    listOwned<Abastecimento>('abastecimentos', uid),
+    listOwned<Manutencao>('manutencoes', uid),
+    listOwned<TabelaFrete>('tabelas', uid),
+    listOwned<Cotacao>('cotacoes', uid),
+    listOwned<Coleta>('coletas', uid),
+    listOwned<Minuta>('minutas', uid),
+    listOwned<Manifesto>('manifestos', uid),
+    listOwned<Ocorrencia>('ocorrencias', uid),
+    listOwned<FinanceiroEntry>('financeiro', uid),
+    listOwned<CrmUsuario>('crm_usuarios', uid),
+  ]);
+
+  return {
+    workspace,
+    clients,
+    vehicles,
+    drivers,
+    abastecimentos,
+    manutencoes,
+    tabelas,
+    cotacoes,
+    coletas,
+    minutas,
+    manifestos,
+    ocorrencias,
+    financeiro,
+    crmUsuarios,
+  };
+}
+
+export async function createRecord<T extends Record<string, unknown>>(
+  colName: string,
+  docId: string,
+  uid: string,
+  data: T,
+): Promise<void> {
+  const path = `${colName}/${docId}`;
+  try {
+    await setDoc(doc(db, colName, docId), {
+      ...data,
+      ownerId: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateRecord(
+  colName: string,
+  docId: string,
+  data: Record<string, unknown>,
+): Promise<void> {
+  const path = `${colName}/${docId}`;
+  try {
+    await updateDoc(doc(db, colName, docId), {
+      ...data,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteRecord(colName: string, docId: string): Promise<void> {
+  const path = `${colName}/${docId}`;
+  try {
+    await deleteDoc(doc(db, colName, docId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function bumpWorkspaceCounter(
+  uid: string,
+  field: 'proximoMinuta' | 'proximoColeta' | 'proximoManifesto' | 'proximoFatura',
+  nextValue: number,
+): Promise<void> {
+  await updateRecord('workspaces', uid, { [field]: Math.max(1, Math.round(nextValue)) });
+}
+
+export async function createMinutaWithEvent(
+  uid: string,
+  minutaData: Omit<Minuta, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+  initialEvent: { codigo: string; titulo: string; local: string; detalhe: string },
+): Promise<string> {
+  const minutaId = generateDocId('MIN');
+  const eventId = generateDocId('EV');
+  const path = `minutas/${minutaId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'minutas', minutaId), {
+      ownerId: uid,
+      numero: clampStr(minutaData.numero, 24),
+      modal: minutaData.modal,
+      tipoFrete: minutaData.tipoFrete,
+      companhiaAerea: clampStr(minutaData.companhiaAerea, 40),
+      awb: clampStr(minutaData.awb, 30),
+      numeroNfe: clampStr(minutaData.numeroNfe, 44),
+      coletaId: clampStr(minutaData.coletaId, 128),
+      coletaNumero: clampStr(minutaData.coletaNumero, 24),
+      remetente: clampStr(minutaData.remetente, 140),
+      remetenteDoc: clampStr(minutaData.remetenteDoc, 20),
+      remetenteEndereco: clampStr(minutaData.remetenteEndereco, 200),
+      destinatario: clampStr(minutaData.destinatario, 140),
+      destinatarioDoc: clampStr(minutaData.destinatarioDoc, 20),
+      destinatarioEndereco: clampStr(minutaData.destinatarioEndereco, 200),
+      origem: clampStr(minutaData.origem, 90),
+      destino: clampStr(minutaData.destino, 90),
+      volumes: clampNum(minutaData.volumes, 100000),
+      pesoKg: clampNum(minutaData.pesoKg, 500000),
+      cubagemM3: clampNum(minutaData.cubagemM3, 1000),
+      pesoTaxado: clampNum(minutaData.pesoTaxado, 500000),
+      valorNota: clampNum(minutaData.valorNota, 100000000),
+      fretePeso: clampNum(minutaData.fretePeso ?? 0, 10000000),
+      adValorem: clampNum(minutaData.adValorem ?? 0, 10000000),
+      gris: clampNum(minutaData.gris ?? 0, 10000000),
+      pedagio: clampNum(minutaData.pedagio ?? 0, 1000000),
+      valorFrete: clampNum(minutaData.valorFrete, 10000000),
+      previsaoEntrega: clampStr(minutaData.previsaoEntrega, 20),
+      status: minutaData.status,
+      observacoes: clampStr(minutaData.observacoes, 500),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'minutas', minutaId, 'eventos', eventId), {
+      ownerId: uid,
+      codigo: clampStr(initialEvent.codigo, 16),
+      titulo: clampStr(initialEvent.titulo, 120),
+      local: clampStr(initialEvent.local, 90),
+      detalhe: clampStr(initialEvent.detalhe, 300),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return minutaId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function listMinutaEventos(uid: string, minutaId: string): Promise<MinutaEvento[]> {
+  const path = `minutas/${minutaId}/eventos`;
+  try {
+    const q = query(
+      collection(db, 'minutas', minutaId, 'eventos'),
+      where('ownerId', '==', uid),
+      orderBy('createdAt', 'desc'),
+      limit(50),
+    );
+    const snap = await getDocs(q);
+    return mapDocs<MinutaEvento>(snap);
+  } catch {
+    try {
+      const qFallback = query(
+        collection(db, 'minutas', minutaId, 'eventos'),
+        where('ownerId', '==', uid),
+        limit(50),
+      );
+      const snap = await getDocs(qFallback);
+      return mapDocs<MinutaEvento>(snap);
+    } catch (innerErr) {
+      handleFirestoreError(innerErr, OperationType.LIST, path);
+    }
+  }
+}
+
+export async function listOcorrenciaTratativas(
+  uid: string,
+  ocorrenciaId: string,
+): Promise<OcorrenciaTratativa[]> {
+  const path = `ocorrencias/${ocorrenciaId}/tratativas`;
+  try {
+    const q = query(
+      collection(db, 'ocorrencias', ocorrenciaId, 'tratativas'),
+      where('ownerId', '==', uid),
+      orderBy('createdAt', 'desc'),
+      limit(60),
+    );
+    const snap = await getDocs(q);
+    return mapDocs<OcorrenciaTratativa>(snap);
+  } catch {
+    try {
+      const qFallback = query(
+        collection(db, 'ocorrencias', ocorrenciaId, 'tratativas'),
+        where('ownerId', '==', uid),
+        limit(60),
+      );
+      const snap = await getDocs(qFallback);
+      return mapDocs<OcorrenciaTratativa>(snap);
+    } catch (innerErr) {
+      handleFirestoreError(innerErr, OperationType.LIST, path);
+    }
+  }
+}
+
+export async function addOcorrenciaTratativa(
+  uid: string,
+  ocorrenciaId: string,
+  payload: {
+    autorNome: string;
+    canal: CrmTratativaCanal;
+    mensagem: string;
+    etapaDestino?: OcorrenciaEtapaCrm;
+  },
+  ocorrenciaPatch?: Record<string, unknown>,
+): Promise<void> {
+  const tratativaId = generateDocId('TR');
+  const path = `ocorrencias/${ocorrenciaId}/tratativas/${tratativaId}`;
+  try {
+    const batch = writeBatch(db);
+    if (ocorrenciaPatch && Object.keys(ocorrenciaPatch).length > 0) {
+      batch.update(doc(db, 'ocorrencias', ocorrenciaId), {
+        ...ocorrenciaPatch,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    const tratativaData: Record<string, unknown> = {
+      ownerId: uid,
+      autorNome: clampStr(payload.autorNome, 120) || 'Operador CRM',
+      canal: payload.canal,
+      mensagem: clampStr(payload.mensagem, 600),
+      createdAt: serverTimestamp(),
+    };
+    if (payload.etapaDestino) {
+      tratativaData.etapaDestino = payload.etapaDestino;
+    }
+    batch.set(doc(db, 'ocorrencias', ocorrenciaId, 'tratativas', tratativaId), tratativaData);
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function addMinutaEventAndStatus(
+  uid: string,
+  minutaId: string,
+  nextStatus: Minuta['status'] | null,
+  event: { codigo: string; titulo: string; local: string; detalhe: string },
+  pod?: {
+    recebedorNome?: string;
+    recebedorDoc?: string;
+    dataEntrega?: string;
+    comprovanteNome?: string;
+  },
+): Promise<void> {
+  const eventId = generateDocId('EV');
+  const path = `minutas/${minutaId}`;
+  try {
+    const batch = writeBatch(db);
+    if (nextStatus) {
+      const updatePayload: Record<string, unknown> = {
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      };
+      if (pod && nextStatus === 'entregue') {
+        if (pod.recebedorNome) updatePayload.recebedorNome = clampStr(pod.recebedorNome, 120);
+        if (pod.recebedorDoc) updatePayload.recebedorDoc = clampStr(pod.recebedorDoc, 30);
+        if (pod.dataEntrega) updatePayload.dataEntrega = clampStr(pod.dataEntrega, 30);
+        if (pod.comprovanteNome) updatePayload.comprovanteNome = clampStr(pod.comprovanteNome, 120);
+      }
+      batch.update(doc(db, 'minutas', minutaId), updatePayload);
+    }
+    batch.set(doc(db, 'minutas', minutaId, 'eventos', eventId), {
+      ownerId: uid,
+      codigo: clampStr(event.codigo, 16),
+      titulo: clampStr(event.titulo, 120),
+      local: clampStr(event.local, 90),
+      detalhe: clampStr(event.detalhe, 300),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function createColetaFromCotacao(params: {
+  uid: string;
+  cotacao: Cotacao;
+  nextColetaSeq: number;
+  canal: CotacaoApprovalChannel;
+  dataColeta?: string;
+  janelaColeta?: string;
+  enderecoColeta?: string;
+}): Promise<{ coletaId: string; coletaNumero: string }> {
+  const { uid, cotacao, nextColetaSeq, canal } = params;
+  const coletaId = generateDocId('COL');
+  const coletaNumero = generateSeqCode('COL', nextColetaSeq);
+  const enderecoFinal = clampStr(
+    params.enderecoColeta || cotacao.enderecoColeta || `Coleta conforme cotação ${cotacao.numero}`,
+    200,
+  );
+  const dataFinal = clampStr(params.dataColeta || cotacao.dataColetaPreferida || todayISO(), 20);
+  const janelaFinal = clampStr(
+    mapJanelaColetaToHorario(params.janelaColeta || cotacao.janelaColeta),
+    40,
+  );
+  const canalLabel = canal === 'whatsapp' ? 'WhatsApp' : canal === 'email' ? 'E-mail' : 'Manual';
+  const obsBase = [
+    `Gerada pela Cotação ${cotacao.numero} (${canalLabel}).`,
+    `Destino: ${cotacao.destino}.`,
+    cotacao.observacoes ? cotacao.observacoes : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const path = `coletas/${coletaId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'coletas', coletaId), {
+      ownerId: uid,
+      numero: coletaNumero,
+      solicitante: clampStr(cotacao.clienteNome, 140),
+      contatoCliente: clampStr(cotacao.clienteTelefone || cotacao.clienteEmail || '', 30),
+      endereco: enderecoFinal.length >= 4 ? enderecoFinal : 'Endereço a confirmar',
+      cidadeUf: clampStr(cotacao.origem, 90),
+      destino: clampStr(cotacao.destino, 90),
+      dataColeta: dataFinal,
+      janela: janelaFinal,
+      volumes: 1,
+      pesoKg: clampNum(cotacao.pesoKg, 500000),
+      cubagemM3: clampNum(cotacao.cubagemM3, 1000),
+      valorFrete: clampNum(cotacao.valorFrete, 10000000),
+      modal: cotacao.modal,
+      motoristaNome: '',
+      veiculoPlaca: '',
+      chaveNfe: '',
+      origemCotacaoId: cotacao.id,
+      origemCotacaoNumero: clampStr(cotacao.numero, 24),
+      aprovadoPorCanal: canal,
+      status: 'pendente',
+      observacoes: clampStr(obsBase, 400),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.update(doc(db, 'cotacoes', cotacao.id), {
+      status: 'coleta_gerada',
+      coletaId,
+      coletaNumero,
+      aprovadoPorCanal: canal,
+      enderecoColeta: enderecoFinal,
+      dataColetaPreferida: dataFinal,
+      janelaColeta: clampStr(params.janelaColeta || cotacao.janelaColeta || 'Manhã', 40),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.update(doc(db, 'workspaces', uid), {
+      proximoColeta: Math.max(1, Math.round(nextColetaSeq + 1)),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return { coletaId, coletaNumero };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function seedDemoWorkspace(uid: string): Promise<void> {
+  const path = `workspaces/${uid}`;
+  try {
+    const batch = writeBatch(db);
+
+    const cli1 = generateDocId('CLI');
+    const cli2 = generateDocId('CLI');
+    batch.set(doc(db, 'clients', cli1), {
+      ownerId: uid,
+      razaoSocial: 'Metalúrgica Paulista Ind. e Com. Ltda',
+      nomeFantasia: 'MetalPaulista',
+      documento: '14.289.510/0001-42',
+      tipo: 'remetente',
+      cidade: 'Guarulhos',
+      uf: 'SP',
+      cep: '07220-000',
+      endereco: 'Av. Industrial, 1420 - Cumbica',
+      telefone: '(11) 3482-9100',
+      email: 'logistica@metalpaulista.example',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'clients', cli2), {
+      ownerId: uid,
+      razaoSocial: 'Distribuidora Sul Automotiva S.A.',
+      nomeFantasia: 'SulAuto',
+      documento: '08.932.774/0001-19',
+      tipo: 'destinatario',
+      cidade: 'Curitiba',
+      uf: 'PR',
+      cep: '81450-100',
+      endereco: 'Rod. BR-116, km 108 - CIC',
+      telefone: '(41) 3214-4400',
+      email: 'recebimento@sulauto.example',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'vehicles', generateDocId('VEI')), {
+      ownerId: uid,
+      placa: 'BRA2E19',
+      modelo: 'Volvo FH 540 6x4',
+      tipoVeiculo: 'Carreta',
+      vinculo: 'Próprio',
+      capacidadeKg: 32000,
+      capacidadeM3: 90,
+      kmAtual: 148250,
+      status: 'em_viagem',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'drivers', generateDocId('MOT')), {
+      ownerId: uid,
+      nome: 'Carlos Eduardo Mendes',
+      cpf: '312.488.902-14',
+      cnhCategoria: 'E',
+      telefone: '(11) 99214-7710',
+      vinculo: 'Próprio',
+      status: 'em_viagem',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'tabelas', generateDocId('TAB')), {
+      ownerId: uid,
+      nome: 'Rodoviário Sudeste - Sul Padrão',
+      modal: 'rodoviario',
+      ufOrigem: 'SP',
+      ufDestino: 'PR',
+      valorPorKg: 1.48,
+      freteMinimo: 95,
+      adValoremPct: 0.3,
+      grisPct: 0.2,
+      pedagio: 18.5,
+      prazoDias: 2,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const min1 = generateDocId('MIN');
+    const min2 = generateDocId('MIN');
+    batch.set(doc(db, 'minutas', min1), {
+      ownerId: uid,
+      numero: 'MIN-04821',
+      modal: 'rodoviario',
+      tipoFrete: 'CIF',
+      companhiaAerea: '',
+      awb: '',
+      numeroNfe: '3526121428951000014255001000048211',
+      remetente: 'Metalúrgica Paulista Ind. e Com. Ltda',
+      destinatario: 'Distribuidora Sul Automotiva S.A.',
+      origem: 'Guarulhos / SP',
+      destino: 'Curitiba / PR',
+      volumes: 14,
+      pesoKg: 420,
+      cubagemM3: 1.8,
+      pesoTaxado: 540,
+      valorNota: 28400,
+      fretePeso: 799.2,
+      adValorem: 85.2,
+      gris: 56.8,
+      pedagio: 18.5,
+      valorFrete: 959.7,
+      previsaoEntrega: addDaysISO(2),
+      status: 'em_transito',
+      observacoes: 'Carga paletizada com prioridade de descarga matinal.',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'minutas', min2), {
+      ownerId: uid,
+      numero: 'MIN-04822',
+      modal: 'aereo',
+      tipoFrete: 'FOB',
+      companhiaAerea: 'LATAM Cargo',
+      awb: '957-48102934',
+      numeroNfe: '3526121428951000014255001000048228',
+      remetente: 'Metalúrgica Paulista Ind. e Com. Ltda',
+      destinatario: 'Norte Eletrônicos Ltda',
+      origem: 'Guarulhos / SP',
+      destino: 'Manaus / AM',
+      volumes: 4,
+      pesoKg: 38,
+      cubagemM3: 0.28,
+      pesoTaxado: 46.68,
+      valorNota: 19500,
+      fretePeso: 317.42,
+      adValorem: 87.75,
+      gris: 48.75,
+      pedagio: 0,
+      valorFrete: 453.92,
+      previsaoEntrega: addDaysISO(1),
+      status: 'emitida',
+      observacoes: 'Despacho expresso aeroporto GRU -> MAO.',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'manifestos', generateDocId('MDF')), {
+      ownerId: uid,
+      numero: 'MDF-02041',
+      origem: 'Guarulhos / SP',
+      destino: 'Curitiba / PR',
+      veiculoPlaca: 'BRA2E19',
+      motoristaNome: 'Carlos Eduardo Mendes',
+      ciot: '8829401122',
+      dataSaida: todayISO(),
+      freteTerceiro: 0,
+      minutaIds: [min1],
+      pesoTotalKg: 420,
+      volumesTotal: 14,
+      valorCargaTotal: 28400,
+      status: 'em_viagem',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'coletas', generateDocId('COL')), {
+      ownerId: uid,
+      numero: 'COL-01092',
+      solicitante: 'Metalúrgica Paulista Ind. e Com. Ltda',
+      endereco: 'Av. Industrial, 1420 - Cumbica',
+      cidadeUf: 'Guarulhos / SP',
+      dataColeta: todayISO(),
+      janela: '13:00 às 17:00',
+      volumes: 8,
+      pesoKg: 215,
+      motoristaNome: 'Carlos Eduardo Mendes',
+      veiculoPlaca: 'BRA2E19',
+      status: 'agendada',
+      observacoes: 'Solicitar nota fiscal na portaria 2.',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'financeiro', generateDocId('FIN')), {
+      ownerId: uid,
+      numero: 'FAT-03011',
+      kind: 'receber',
+      categoria: 'Frete Rodoviário',
+      parceiro: 'Metalúrgica Paulista Ind. e Com. Ltda',
+      descricao: 'Faturamento referente à minuta MIN-04821',
+      referencia: 'MIN-04821',
+      vencimento: addDaysISO(15),
+      valor: 959.7,
+      status: 'aberto',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.update(doc(db, 'workspaces', uid), {
+      seeded: true,
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}

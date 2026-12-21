@@ -1,0 +1,415 @@
+import { Timestamp } from 'firebase/firestore';
+
+export type ScreenCode =
+  | '000'
+  | '001'
+  | '126'
+  | '127'
+  | '129'
+  | '130'
+  | '131'
+  | '210'
+  | '220'
+  | '230'
+  | '382'
+  | '410'
+  | '437'
+  | '438'
+  | '439'
+  | '450'
+  | '510'
+  | '610'
+  | '620'
+  | '630'
+  | '700'
+  | '900';
+
+export type ModalType = 'rodoviario' | 'aereo';
+export type FreteType = 'CIF' | 'FOB';
+
+export type MinutaStatus =
+  | 'emitida'
+  | 'em_transito'
+  | 'saiu_entrega'
+  | 'entregue'
+  | 'ocorrencia'
+  | 'cancelada';
+
+export type ColetaStatus =
+  | 'pendente'
+  | 'agendada'
+  | 'em_rota'
+  | 'coletada'
+  | 'cancelada';
+
+export type ManifestoStatus = 'aberto' | 'em_viagem' | 'encerrado' | 'cancelado';
+export type CotacaoStatus =
+  | 'rascunho'
+  | 'em_analise'
+  | 'enviada'
+  | 'aprovada'
+  | 'recusada'
+  | 'coleta_gerada'
+  | 'perdida'
+  | 'convertida';
+export type CotacaoApprovalChannel = 'whatsapp' | 'email' | 'manual';
+export type OcorrenciaStatus = 'aberta' | 'em_tratativa' | 'resolvida';
+export type OcorrenciaEtapaCrm =
+  | 'nova'
+  | 'em_analise'
+  | 'aguardando_cliente'
+  | 'aguardando_operacao'
+  | 'resolvida';
+export type OcorrenciaPrioridade = 'baixa' | 'media' | 'alta' | 'urgente';
+export type CrmCanalContato = 'whatsapp' | 'email' | 'telefone' | 'interno' | '';
+export type CrmTratativaCanal = 'whatsapp' | 'email' | 'telefone' | 'nota_interna' | 'sistema';
+export type CrmUsuarioPerfil = 'comercial' | 'sac' | 'gerente' | 'operacional';
+export type FinanceiroStatus = 'aberto' | 'pago' | 'vencido' | 'cancelado';
+export type FinanceiroKind = 'receber' | 'pagar';
+
+export interface Workspace {
+  id: string;
+  ownerId: string;
+  companyName: string;
+  cnpj?: string;
+  rntrc?: string;
+  city?: string;
+  state?: string;
+  ie?: string;
+  telefone?: string;
+  seguradoraPadrao?: string;
+  apolicePadrao?: string;
+  proximoMinuta?: number;
+  proximoColeta?: number;
+  proximoManifesto?: number;
+  proximoFatura?: number;
+  seeded: boolean;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface Client {
+  id: string;
+  ownerId: string;
+  razaoSocial: string;
+  nomeFantasia?: string;
+  documento: string;
+  tipo: 'remetente' | 'destinatario' | 'pagador' | 'agente';
+  cidade: string;
+  uf: string;
+  cep?: string;
+  endereco?: string;
+  telefone?: string;
+  email?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface Vehicle {
+  id: string;
+  ownerId: string;
+  placa: string;
+  modelo: string;
+  tipoVeiculo: 'VUC' | 'Toco' | 'Truck' | 'Carreta' | 'Utilitário';
+  vinculo: 'Próprio' | 'Agregado' | 'Terceiro';
+  capacidadeKg: number;
+  capacidadeM3: number;
+  kmAtual: number;
+  status: 'disponivel' | 'em_viagem' | 'manutencao';
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface Driver {
+  id: string;
+  ownerId: string;
+  nome: string;
+  cpf: string;
+  cnhCategoria: 'B' | 'C' | 'D' | 'E';
+  telefone?: string;
+  vinculo: 'Próprio' | 'Agregado' | 'Terceiro';
+  status: 'ativo' | 'em_viagem' | 'inativo';
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface Abastecimento {
+  id: string;
+  ownerId: string;
+  veiculoPlaca: string;
+  data: string;
+  combustivel: 'Diesel S10' | 'Diesel S500' | 'Arla 32' | 'Gasolina' | 'Etanol';
+  litros: number;
+  valorTotal: number;
+  kmOdometro: number;
+  posto?: string;
+  observacoes?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface Manutencao {
+  id: string;
+  ownerId: string;
+  veiculoPlaca: string;
+  data: string;
+  tipo: 'Preventiva' | 'Corretiva' | 'Pneus' | 'Pedágio' | 'Seguro' | 'Licenciamento';
+  fornecedor?: string;
+  descricao: string;
+  kmOdometro?: number;
+  valorTotal: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface TabelaFrete {
+  id: string;
+  ownerId: string;
+  nome: string;
+  modal: ModalType;
+  ufOrigem: string;
+  ufDestino: string;
+  valorPorKg: number;
+  freteMinimo: number;
+  adValoremPct: number;
+  grisPct: number;
+  pedagio: number;
+  prazoDias: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface Cotacao {
+  id: string;
+  ownerId: string;
+  numero: string;
+  clienteId?: string;
+  clienteNome: string;
+  clienteTelefone?: string;
+  clienteEmail?: string;
+  enderecoColeta?: string;
+  dataColetaPreferida?: string;
+  janelaColeta?: string;
+  modal: ModalType;
+  origem: string;
+  destino: string;
+  pesoKg: number;
+  cubagemM3: number;
+  pesoTaxado: number;
+  valorNota: number;
+  valorFrete: number;
+  prazoDias: number;
+  status: CotacaoStatus;
+  tokenAprovacao?: string;
+  coletaId?: string;
+  coletaNumero?: string;
+  aprovadoPorCanal?: CotacaoApprovalChannel | '';
+  observacoes?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface Coleta {
+  id: string;
+  ownerId: string;
+  numero: string;
+  solicitante: string;
+  solicitanteDoc?: string;
+  contatoCliente?: string;
+  endereco: string;
+  cidadeUf: string;
+  destinatario?: string;
+  destinatarioDoc?: string;
+  destinatarioEndereco?: string;
+  destino?: string;
+  dataColeta: string;
+  janela?: string;
+  volumes: number;
+  pesoKg: number;
+  cubagemM3?: number;
+  valorFrete?: number;
+  modal?: ModalType | '';
+  motoristaNome?: string;
+  veiculoPlaca?: string;
+  chaveNfe?: string;
+  origemCotacaoId?: string;
+  origemCotacaoNumero?: string;
+  aprovadoPorCanal?: CotacaoApprovalChannel | '';
+  status: ColetaStatus;
+  observacoes?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface Minuta {
+  id: string;
+  ownerId: string;
+  numero: string;
+  modal: ModalType;
+  tipoFrete: FreteType;
+  companhiaAerea?: string;
+  awb?: string;
+  numeroNfe: string;
+  coletaId?: string;
+  coletaNumero?: string;
+  remetente: string;
+  remetenteDoc?: string;
+  remetenteEndereco?: string;
+  destinatario: string;
+  destinatarioDoc?: string;
+  destinatarioEndereco?: string;
+  origem: string;
+  destino: string;
+  volumes: number;
+  pesoKg: number;
+  cubagemM3: number;
+  pesoTaxado: number;
+  valorNota: number;
+  fretePeso?: number;
+  adValorem?: number;
+  gris?: number;
+  pedagio?: number;
+  valorFrete: number;
+  previsaoEntrega: string;
+  status: MinutaStatus;
+  observacoes?: string;
+  recebedorNome?: string;
+  recebedorDoc?: string;
+  dataEntrega?: string;
+  comprovanteNome?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface MinutaEvento {
+  id: string;
+  ownerId: string;
+  codigo: string;
+  titulo: string;
+  local?: string;
+  detalhe?: string;
+  createdAt?: Timestamp;
+}
+
+export interface Manifesto {
+  id: string;
+  ownerId: string;
+  numero: string;
+  origem: string;
+  destino: string;
+  veiculoPlaca: string;
+  motoristaNome: string;
+  ciot?: string;
+  dataSaida: string;
+  previsaoChegada?: string;
+  ufDescarga?: string;
+  kmSaida?: number;
+  kmChegada?: number;
+  freteTerceiro?: number;
+  minutaIds: string[];
+  pesoTotalKg: number;
+  volumesTotal: number;
+  valorCargaTotal: number;
+  status: ManifestoStatus;
+  motoristaCiente?: boolean;
+  motoristaCienteEm?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface Ocorrencia {
+  id: string;
+  ownerId: string;
+  minutaId: string;
+  minutaNumero: string;
+  codigo: string;
+  motivo: string;
+  descricao: string;
+  responsavel?: string;
+  resolucao?: string;
+  status: OcorrenciaStatus;
+  etapaCrm?: OcorrenciaEtapaCrm;
+  prioridade?: OcorrenciaPrioridade;
+  slaLimite?: string;
+  canalContato?: CrmCanalContato;
+  clienteNome?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface OcorrenciaTratativa {
+  id: string;
+  ownerId: string;
+  autorNome: string;
+  canal: CrmTratativaCanal;
+  mensagem: string;
+  etapaDestino?: OcorrenciaEtapaCrm;
+  createdAt?: Timestamp;
+}
+
+export interface CrmUsuario {
+  id: string;
+  ownerId: string;
+  nome: string;
+  email?: string;
+  cargo?: string;
+  perfil: CrmUsuarioPerfil;
+  podeTratarOcorrencias: boolean;
+  ativo: boolean;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface FinanceiroEntry {
+  id: string;
+  ownerId: string;
+  numero: string;
+  kind: FinanceiroKind;
+  categoria: string;
+  parceiro: string;
+  descricao?: string;
+  referencia?: string;
+  vencimento: string;
+  valor: number;
+  status: FinanceiroStatus;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface MinutaPrefill {
+  sourceType: 'coleta' | 'cotacao';
+  sourceId: string;
+  sourceNumero?: string;
+  numeroNfe?: string;
+  remetente?: string;
+  remetenteDoc?: string;
+  remetenteEndereco?: string;
+  destinatario?: string;
+  destinatarioDoc?: string;
+  destinatarioEndereco?: string;
+  origem?: string;
+  destino?: string;
+  modal?: ModalType;
+  volumes?: number;
+  pesoKg?: number;
+  cubagemM3?: number;
+  valorNota?: number;
+  observacoes?: string;
+}
+
+export interface TmsDataState {
+  workspace: Workspace | null;
+  clients: Client[];
+  vehicles: Vehicle[];
+  drivers: Driver[];
+  abastecimentos: Abastecimento[];
+  manutencoes: Manutencao[];
+  tabelas: TabelaFrete[];
+  cotacoes: Cotacao[];
+  coletas: Coleta[];
+  minutas: Minuta[];
+  manifestos: Manifesto[];
+  ocorrencias: Ocorrencia[];
+  financeiro: FinanceiroEntry[];
+  crmUsuarios: CrmUsuario[];
+}

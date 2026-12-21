@@ -1,0 +1,153 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Identidade visual Brudam Desktop ERP (inspirado em MDI clássico) */
+  --color-brudam-orange: #F26522;
+  --color-brudam-orange-hover: #D95314;
+  --color-brudam-dark: #1E3246;
+  --color-brudam-darker: #152536;
+  --color-brudam-navy: #243C54;
+  --color-brudam-blue: #1565C0;
+  --color-brudam-blue-hover: #0D47A1;
+  --color-brudam-sky: #E3EDF8;
+  --color-brudam-chrome: #DCE6F2;
+  --color-brudam-chrome-dark: #C2D2E6;
+  --color-brudam-border: #8FA6C2;
+  --color-brudam-gold: #F5B942;
+  --color-canvas: #D5E1EF;
+  --color-surface: #FFFFFF;
+  --color-hairline: #9CB2CC;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: #0F172A;
+    font-size: 13px;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Superfícies nativas de App Desktop (Win32 / Delphi MDI) */
+.brudam-desktop-canvas {
+  background: linear-gradient(180deg, #B5CBE3 0%, #9EB8D6 55%, #8BA8C9 100%);
+}
+
+.brudam-titlebar-active {
+  background: linear-gradient(180deg, #DCEBFC 0%, #B8D2EE 48%, #9BBCE1 100%);
+  border-bottom: 1px solid #6E8EB4;
+  color: #0E233A;
+}
+
+.brudam-titlebar-inactive {
+  background: linear-gradient(180deg, #E8EEF5 0%, #D3DCE7 52%, #C4D0DF 100%);
+  border-bottom: 1px solid #96A7BA;
+  color: #46586D;
+}
+
+.brudam-app-titlebar {
+  background: linear-gradient(180deg, #2C4866 0%, #1F364E 55%, #172A3D 100%);
+  border-bottom: 1px solid #0E1B28;
+  color: #F4F7FB;
+}
+
+.brudam-menubar {
+  background: linear-gradient(180deg, #F6F9FC 0%, #E2EAF4 100%);
+  border-bottom: 1px solid #9EB4CF;
+}
+
+.brudam-toolbar {
+  background: linear-gradient(180deg, #F0F5FB 0%, #DCE6F2 55%, #CFDCEE 100%);
+  border-bottom: 1px solid #93ABCA;
+}
+
+.brudam-taskbar {
+  background: linear-gradient(180deg, #E8F0F9 0%, #CDDCEB 52%, #B8CCE2 100%);
+  border-top: 1px solid #7C97B8;
+}
+
+.brudam-desk-btn {
+  background: linear-gradient(180deg, #FFFFFF 0%, #EDF2F8 55%, #DAE5F2 100%);
+  border: 1px solid #8EA4BE;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+.brudam-desk-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, #FFFDF8 0%, #FFEFC8 55%, #FAD88E 100%);
+  border-color: #C7922A;
+}
+.brudam-desk-btn:active:not(:disabled) {
+  background: linear-gradient(180deg, #D0DFEF 0%, #E5EDF6 100%);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.18);
+}
+
+.brudam-win-btn {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.85) 0%, rgba(215, 229, 245, 0.8) 100%);
+  border: 1px solid #7E9ABA;
+  color: #1A324B;
+}
+.brudam-win-btn:hover {
+  background: linear-gradient(180deg, #FFFFFF 0%, #DCEBFC 100%);
+  border-color: #4B74A1;
+}
+.brudam-win-btn-close:hover {
+  background: linear-gradient(180deg, #F06C6C 0%, #D13438 100%);
+  border-color: #9A1E22;
+  color: #FFFFFF;
+}
+
+.brudam-window-shadow {
+  box-shadow:
+    0 12px 28px rgba(14, 30, 48, 0.34),
+    0 2px 6px rgba(14, 30, 48, 0.18);
+}
+
+.brudam-scroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.brudam-scroll::-webkit-scrollbar-track {
+  background: #E8EFF6;
+  border-left: 1px solid #C5D4E5;
+}
+.brudam-scroll::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #C7D6E6 0%, #A9BFD6 100%);
+  border: 1px solid #8AA4BF;
+  border-radius: 1px;
+}
+.brudam-scroll::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #B1C5DC 0%, #8FAAC8 100%);
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+}

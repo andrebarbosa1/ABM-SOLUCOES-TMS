@@ -1,0 +1,6 @@
+{
+  "name": "Brudam TMS",
+  "description": "Sistema de gestão de transporte rodoviário e aéreo com emissão de minutas, coletas, despachos, rastreamento, frota, cotações, SAC e financeiro.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

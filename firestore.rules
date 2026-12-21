@@ -1,0 +1,689 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Hardened Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isNonNegNum(val, maxVal) {
+      return (val is int || val is float) && val >= 0 && val <= maxVal;
+    }
+
+    function isOptNum(data, key, maxVal) {
+      return !(key in data) || isNonNegNum(data[key], maxVal);
+    }
+
+    function isUf(val) {
+      return val is string && val.size() == 2 && val.matches('^[A-Z]{2}$');
+    }
+
+    function ownerMatchesAuth(data) {
+      return data.ownerId is string && data.ownerId == request.auth.uid;
+    }
+
+    function ownerAndCreatedImmutable() {
+      return incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt;
+    }
+
+    // ---- Validation Blueprints (No existing()/diff() inside helpers) ----
+    function isValidWorkspace(data) {
+      return data.keys().hasAll(['ownerId', 'companyName', 'seeded', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'companyName', 'cnpj', 'rntrc', 'city', 'state', 'ie', 'telefone', 'seguradoraPadrao', 'apolicePadrao', 'proximoMinuta', 'proximoColeta', 'proximoManifesto', 'proximoFatura', 'seeded', 'createdAt', 'updatedAt'])
+        && ownerMatchesAuth(data)
+        && isStr(data.companyName, 1, 120)
+        && isOptStr(data, 'cnpj', 20)
+        && isOptStr(data, 'rntrc', 20)
+        && isOptStr(data, 'city', 80)
+        && (!('state' in data) || (data.state is string && data.state.size() <= 2))
+        && isOptStr(data, 'ie', 25)
+        && isOptStr(data, 'telefone', 25)
+        && isOptStr(data, 'seguradoraPadrao', 100)
+        && isOptStr(data, 'apolicePadrao', 40)
+        && isOptNum(data, 'proximoMinuta', 9999999)
+        && isOptNum(data, 'proximoColeta', 9999999)
+        && isOptNum(data, 'proximoManifesto', 9999999)
+        && isOptNum(data, 'proximoFatura', 9999999)
+        && data.seeded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClient(data) {
+      return data.keys().hasAll(['ownerId', 'razaoSocial', 'documento', 'tipo', 'cidade', 'uf', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'razaoSocial', 'nomeFantasia', 'documento', 'tipo', 'cidade', 'uf', 'cep', 'endereco', 'telefone', 'email', 'createdAt', 'updatedAt'])
+        && ownerMatchesAuth(data)
+        && isStr(data.razaoSocial, 2, 140)
+        && isOptStr(data, 'nomeFantasia', 100)
+        && isStr(data.documento, 11, 20)
+        && data.tipo in ['remetente', 'destinatario', 'pagador', 'agente']
+        && isStr(data.cidade, 2, 80)
+        && isUf(data.uf)
+        && isOptStr(data, 'cep', 12)
+        && isOptStr(data, 'endereco', 180)
+        && isOptStr(data, 'telefone', 25)
+        && isOptStr(data, 'email', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVehicle(data) {
+      return data.keys().hasAll(['ownerId', 'placa', 'modelo', 'tipoVeiculo', 'vinculo', 'capacidadeKg', 'capacidadeM3', 'kmAtual', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'placa', 'modelo', 'tipoVeiculo', 'vinculo', 'capacidadeKg', 'capacidadeM3', 'kmAtual', 'status', 'createdAt', 'updatedAt'])
+        && ownerMatchesAuth(data)
+        && isStr(data.placa, 7, 8)
+        && isStr(data.modelo, 2, 80)
+        && data.tipoVeiculo in ['VUC', 'Toco', 'Truck', 'Carreta', 'Utilitário']
+        && data.vinculo in ['Próprio', 'Agregado', 'Terceiro']
+        && isNonNegNum(data.capacidadeKg, 200000)
+        && isNonNegNum(data.capacidadeM3, 500)
+        && isNonNegNum(data.kmAtual, 9999999)
+        && data.status in ['disponivel', 'em_viagem', 'manutencao']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDriver(data) {
+      return data.keys().hasAll(['ownerId', 'nome', 'cpf', 'cnhCategoria', 'vinculo', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'nome', 'cpf', 'cnhCategoria', 'telefone', 'vinculo', 'status', 'createdAt', 'updatedAt'])
+        && ownerMatchesAuth(data)
+        && isStr(data.nome, 2, 120)
+        && isStr(data.cpf, 11, 14)
+        && data.cnhCategoria in ['B', 'C', 'D', 'E']
+        && isOptStr(data, 'telefone', 25)
+        && data.vinculo in ['Próprio', 'Agregado', 'Terceiro']
+        && data.status in ['ativo', 'em_viagem', 'inativo']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTabela(data) {
+      return data.keys().hasAll(['ownerId', 'nome', 'modal', 'ufOrigem', 'ufDestino', 'valorPorKg', 'freteMinimo', 'adValoremPct', 'grisPct', 'pedagio', 'prazoDias', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'nome', 'modal', 'ufOrigem', 'ufDestino', 'valorPorKg', 'freteMinimo', 'adValoremPct', 'grisPct', 'pedagio', 'prazoDias', 'createdAt', 'updatedAt'])
+        && ownerMatchesAuth(data)
+        && isStr(data.nome, 2, 100)
+        && data.modal in ['rodoviario', 'aereo']
+        && isUf(data.ufOrigem)
+        && isUf(data.ufDestino)
+        && isNonNegNum(data.valorPorKg, 5000)
+        && isNonNegNum(data.freteMinimo, 100000)
+        && isNonNegNum(data.adValoremPct, 100)
+        && isNonNegNum(data.grisPct, 100)
+        && isNonNegNum(data.pedagio, 100000)
+        && isNonNegNum(data.prazoDias, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCotacao(data) {
+      return data.keys().hasAll(['ownerId', 'numero', 'clienteNome', 'modal', 'origem', 'destino', 'pesoKg', 'cubagemM3', 'pesoTaxado', 'valorNota', 'valorFrete', 'prazoDias', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'numero', 'clienteId', 'clienteNome', 'clienteTelefone', 'clienteEmail', 'enderecoColeta', 'dataColetaPreferida', 'janelaColeta', 'modal', 'origem', 'destino', 'pesoKg', 'cubagemM3', 'pesoTaxado', 'valorNota', 'valorFrete', 'prazoDias', 'status', 'tokenAprovacao', 'coletaId', 'coletaNumero', 'aprovadoPorCanal', 'observacoes', 'createdAt', 'updatedAt'])
+        && ownerMatchesAuth(data)
+        && isStr(data.numero, 3, 24)
+        && isOptStr(data, 'clienteId', 128)
+        && isStr(data.clienteNome, 2, 140)
+        && isOptStr(data, 'clienteTelefone', 30)
+        && isOptStr(data, 'clienteEmail', 120)
+        && isOptStr(data, 'enderecoColeta', 200)
+        && isOptStr(data, 'dataColetaPreferida', 20)
+        && isOptStr(data, 'janelaColeta', 40)
+        && data.modal in ['rodoviario', 'aereo']
+        && isStr(data.origem, 2, 90)
+        && isStr(data.destino, 2, 90)
+        && isNonNegNum(data.pesoKg, 500000)
+        && isNonNegNum(data.cubagemM3, 1000)
+        && isNonNegNum(data.pesoTaxado, 500000)
+        && isNonNegNum(data.valorNota, 100000000)
+        && isNonNegNum(data.valorFrete, 10000000)
+        && isNonNegNum(data.prazoDias, 120)
+        && data.status in ['rascunho', 'em_analise', 'enviada', 'aprovada', 'recusada', 'coleta_gerada', 'perdida', 'convertida']
+        && isOptStr(data, 'tokenAprovacao', 64)
+        && isOptStr(data, 'coletaId', 128)
+        && isOptStr(data, 'coletaNumero', 24)
+        && (!('aprovadoPorCanal' in data) || data.aprovadoPorCanal in ['whatsapp', 'email', 'manual', ''])
+        && isOptStr(data, 'observacoes', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidColeta(data) {
+      return data.keys().hasAll(['ownerId', 'numero', 'solicitante', 'endereco', 'cidadeUf', 'dataColeta', 'volumes', 'pesoKg', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'numero', 'solicitante', 'solicitanteDoc', 'contatoCliente', 'endereco', 'cidadeUf', 'destinatario', 'destinatarioDoc', 'destinatarioEndereco', 'destino', 'dataColeta', 'janela', 'volumes', 'pesoKg', 'cubagemM3', 'valorFrete', 'modal', 'motoristaNome', 'veiculoPlaca', 'chaveNfe', 'origemCotacaoId', 'origemCotacaoNumero', 'aprovadoPorCanal', 'status', 'observacoes', 'createdAt', 'updatedAt'])
+        && ownerMatchesAuth(data)
+        && isStr(data.numero, 3, 24)
+        && isStr(data.solicitante, 2, 140)
+        && isOptStr(data, 'solicitanteDoc', 20)
+        && isOptStr(data, 'contatoCliente', 30)
+        && isStr(data.endereco, 4, 200)
+        && isStr(data.cidadeUf, 2, 90)
+        && isOptStr(data, 'destinatario', 140)
+        && isOptStr(data, 'destinatarioDoc', 20)
+        && isOptStr(data, 'destinatarioEndereco', 200)
+        && isOptStr(data, 'destino', 90)
+        && isStr(data.dataColeta, 4, 20)
+        && isOptStr(data, 'janela', 40)
+        && isNonNegNum(data.volumes, 100000)
+        && isNonNegNum(data.pesoKg, 500000)
+        && isOptNum(data, 'cubagemM3', 1000)
+        && isOptNum(data, 'valorFrete', 10000000)
+        && (!('modal' in data) || data.modal in ['rodoviario', 'aereo', ''])
+        && isOptStr(data, 'motoristaNome', 120)
+        && isOptStr(data, 'veiculoPlaca', 12)
+        && isOptStr(data, 'chaveNfe', 44)
+        && isOptStr(data, 'origemCotacaoId', 128)
+        && isOptStr(data, 'origemCotacaoNumero', 24)
+        && (!('aprovadoPorCanal' in data) || data.aprovadoPorCanal in ['whatsapp', 'email', 'manual', ''])
+        && data.status in ['pendente', 'agendada', 'em_rota', 'coletada', 'cancelada']
+        && isOptStr(data, 'observacoes', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMinuta(data) {
+      return data.keys().hasAll(['ownerId', 'numero', 'modal', 'tipoFrete', 'numeroNfe', 'remetente', 'destinatario', 'origem', 'destino', 'volumes', 'pesoKg', 'cubagemM3', 'pesoTaxado', 'valorNota', 'valorFrete', 'previsaoEntrega', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'numero', 'modal', 'tipoFrete', 'companhiaAerea', 'awb', 'numeroNfe', 'coletaId', 'coletaNumero', 'remetente', 'remetenteDoc', 'remetenteEndereco', 'destinatario', 'destinatarioDoc', 'destinatarioEndereco', 'origem', 'destino', 'volumes', 'pesoKg', 'cubagemM3', 'pesoTaxado', 'valorNota', 'fretePeso', 'adValorem', 'gris', 'pedagio', 'valorFrete', 'previsaoEntrega', 'status', 'observacoes', 'recebedorNome', 'recebedorDoc', 'dataEntrega', 'comprovanteNome', 'createdAt', 'updatedAt'])
+        && ownerMatchesAuth(data)
+        && isStr(data.numero, 3, 24)
+        && data.modal in ['rodoviario', 'aereo']
+        && data.tipoFrete in ['CIF', 'FOB']
+        && isOptStr(data, 'companhiaAerea', 40)
+        && isOptStr(data, 'awb', 30)
+        && isStr(data.numeroNfe, 1, 44)
+        && isOptStr(data, 'coletaId', 128)
+        && isOptStr(data, 'coletaNumero', 24)
+        && isStr(data.remetente, 2, 140)
+        && isOptStr(data, 'remetenteDoc', 20)
+        && isOptStr(data, 'remetenteEndereco', 200)
+        && isStr(data.destinatario, 2, 140)
+        && isOptStr(data, 'destinatarioDoc', 20)
+        && isOptStr(data, 'destinatarioEndereco', 200)
+        && isStr(data.origem, 2, 90)
+        && isStr(data.destino, 2, 90)
+        && isNonNegNum(data.volumes, 100000)
+        && isNonNegNum(data.pesoKg, 500000)
+        && isNonNegNum(data.cubagemM3, 1000)
+        && isNonNegNum(data.pesoTaxado, 500000)
+        && isNonNegNum(data.valorNota, 100000000)
+        && isOptNum(data, 'fretePeso', 10000000)
+        && isOptNum(data, 'adValorem', 10000000)
+        && isOptNum(data, 'gris', 10000000)
+        && isOptNum(data, 'pedagio', 1000000)
+        && isNonNegNum(data.valorFrete, 10000000)
+        && isStr(data.previsaoEntrega, 4, 20)
+        && data.status in ['emitida', 'em_transito', 'saiu_entrega', 'entregue', 'ocorrencia', 'cancelada']
+        && isOptStr(data, 'observacoes', 500)
+        && isOptStr(data, 'recebedorNome', 120)
+        && isOptStr(data, 'recebedorDoc', 30)
+        && isOptStr(data, 'dataEntrega', 30)
+        && isOptStr(data, 'comprovanteNome', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMinutaEvento(data) {
+      return data.keys().hasAll(['ownerId', 'codigo', 'titulo', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'codigo', 'titulo', 'local', 'detalhe', 'createdAt'])
+        && ownerMatchesAuth(data)
+        && isStr(data.codigo, 1, 16)
+        && isStr(data.titulo, 2, 120)
+        && isOptStr(data, 'local', 90)
+        && isOptStr(data, 'detalhe', 300)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidManifesto(data) {
+      return data.keys().hasAll(['ownerId', 'numero', 'origem', 'destino', 'veiculoPlaca', 'motoristaNome', 'dataSaida', 'minutaIds', 'pesoTotalKg', 'volumesTotal', 'valorCargaTotal', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'numero', 'origem', 'destino', 'veiculoPlaca', 'motoristaNome', 'ciot', 'dataSaida', 'previsaoChegada', 'ufDescarga', 'kmSaida', 'kmChegada', 'freteTerceiro', 'minutaIds', 'pesoTotalKg', 'volumesTotal', 'valorCargaTotal', 'status', 'motoristaCiente', 'motoristaCienteEm', 'createdAt', 'updatedAt'])
+        && ownerMatchesAuth(data)
+        && isStr(data.numero, 3, 24)
+        && isStr(data.origem, 2, 90)
+        && isStr(data.destino, 2, 90)
+        && isStr(data.veiculoPlaca, 7, 12)
+        && isStr(data.motoristaNome, 2, 120)
+        && isOptStr(data, 'ciot', 30)
+        && isStr(data.dataSaida, 4, 20)
+        && isOptStr(data, 'previsaoChegada', 20)
+        && (!('ufDescarga' in data) || (data.ufDescarga is string && (data.ufDescarga.size() == 0 || isUf(data.ufDescarga))))
+        && isOptNum(data, 'kmSaida', 9999999)
+        && isOptNum(data, 'kmChegada', 9999999)
+        && isOptNum(data, 'freteTerceiro', 10000000)
+        && data.minutaIds is list
+        && data.minutaIds.size() <= 50
+        && (data.minutaIds.size() == 0 || (data.minutaIds[0] is string && data.minutaIds[0].size() <= 128))
+        && isNonNegNum(data.pesoTotalKg, 1000000)
+        && isNonNegNum(data.volumesTotal, 500000)
+        && isNonNegNum(data.valorCargaTotal, 500000000)
+        && data.status in ['aberto', 'em_viagem', 'encerrado', 'cancelado']
+        && (!('motoristaCiente' in data) || data.motoristaCiente is bool)
+        && isOptStr(data, 'motoristaCienteEm', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOcorrencia(data) {
+      return data.keys().hasAll(['ownerId', 'minutaId', 'minutaNumero', 'codigo', 'motivo', 'descricao', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'minutaId', 'minutaNumero', 'codigo', 'motivo', 'descricao', 'responsavel', 'resolucao', 'status', 'etapaCrm', 'prioridade', 'slaLimite', 'canalContato', 'clienteNome', 'createdAt', 'updatedAt'])
+        && ownerMatchesAuth(data)
+        && isValidId(data.minutaId)
+        && isStr(data.minutaNumero, 3, 24)
+        && isStr(data.codigo, 2, 10)
+        && isStr(data.motivo, 2, 120)
+        && isStr(data.descricao, 2, 500)
+        && isOptStr(data, 'responsavel', 100)
+        && isOptStr(data, 'resolucao', 500)
+        && data.status in ['aberta', 'em_tratativa', 'resolvida']
+        && (!('etapaCrm' in data) || data.etapaCrm in ['nova', 'em_analise', 'aguardando_cliente', 'aguardando_operacao', 'resolvida'])
+        && (!('prioridade' in data) || data.prioridade in ['baixa', 'media', 'alta', 'urgente'])
+        && isOptStr(data, 'slaLimite', 20)
+        && (!('canalContato' in data) || data.canalContato in ['whatsapp', 'email', 'telefone', 'interno', ''])
+        && isOptStr(data, 'clienteNome', 140)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOcorrenciaTratativa(data) {
+      return data.keys().hasAll(['ownerId', 'autorNome', 'canal', 'mensagem', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'autorNome', 'canal', 'mensagem', 'etapaDestino', 'createdAt'])
+        && ownerMatchesAuth(data)
+        && isStr(data.autorNome, 1, 120)
+        && data.canal in ['whatsapp', 'email', 'telefone', 'nota_interna', 'sistema']
+        && isStr(data.mensagem, 1, 600)
+        && (!('etapaDestino' in data) || data.etapaDestino in ['nova', 'em_analise', 'aguardando_cliente', 'aguardando_operacao', 'resolvida'])
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCrmUsuario(data) {
+      return data.keys().hasAll(['ownerId', 'nome', 'perfil', 'podeTratarOcorrencias', 'ativo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'nome', 'email', 'cargo', 'perfil', 'podeTratarOcorrencias', 'ativo', 'createdAt', 'updatedAt'])
+        && ownerMatchesAuth(data)
+        && isStr(data.nome, 2, 120)
+        && isOptStr(data, 'email', 120)
+        && isOptStr(data, 'cargo', 80)
+        && data.perfil in ['comercial', 'sac', 'gerente', 'operacional']
+        && data.podeTratarOcorrencias is bool
+        && data.ativo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFinanceiro(data) {
+      return data.keys().hasAll(['ownerId', 'numero', 'kind', 'categoria', 'parceiro', 'vencimento', 'valor', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'numero', 'kind', 'categoria', 'parceiro', 'descricao', 'referencia', 'vencimento', 'valor', 'status', 'createdAt', 'updatedAt'])
+        && ownerMatchesAuth(data)
+        && isStr(data.numero, 3, 24)
+        && data.kind in ['receber', 'pagar']
+        && isStr(data.categoria, 2, 60)
+        && isStr(data.parceiro, 2, 140)
+        && isOptStr(data, 'descricao', 240)
+        && isOptStr(data, 'referencia', 40)
+        && isStr(data.vencimento, 4, 20)
+        && isNonNegNum(data.valor, 100000000)
+        && data.status in ['aberto', 'pago', 'vencido', 'cancelado']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAbastecimento(data) {
+      return data.keys().hasAll(['ownerId', 'veiculoPlaca', 'data', 'combustivel', 'litros', 'valorTotal', 'kmOdometro', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'veiculoPlaca', 'data', 'combustivel', 'litros', 'valorTotal', 'kmOdometro', 'posto', 'observacoes', 'createdAt', 'updatedAt'])
+        && ownerMatchesAuth(data)
+        && isStr(data.veiculoPlaca, 7, 12)
+        && isStr(data.data, 4, 20)
+        && data.combustivel in ['Diesel S10', 'Diesel S500', 'Arla 32', 'Gasolina', 'Etanol']
+        && isNonNegNum(data.litros, 10000)
+        && isNonNegNum(data.valorTotal, 1000000)
+        && isNonNegNum(data.kmOdometro, 9999999)
+        && isOptStr(data, 'posto', 120)
+        && isOptStr(data, 'observacoes', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidManutencao(data) {
+      return data.keys().hasAll(['ownerId', 'veiculoPlaca', 'data', 'tipo', 'descricao', 'valorTotal', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'veiculoPlaca', 'data', 'tipo', 'fornecedor', 'descricao', 'kmOdometro', 'valorTotal', 'createdAt', 'updatedAt'])
+        && ownerMatchesAuth(data)
+        && isStr(data.veiculoPlaca, 7, 12)
+        && isStr(data.data, 4, 20)
+        && data.tipo in ['Preventiva', 'Corretiva', 'Pneus', 'Pedágio', 'Seguro', 'Licenciamento']
+        && isOptStr(data, 'fornecedor', 120)
+        && isStr(data.descricao, 2, 300)
+        && isOptNum(data, 'kmOdometro', 9999999)
+        && isNonNegNum(data.valorTotal, 10000000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- Collection Rules ----
+    match /workspaces/{workspaceId} {
+      allow get: if isSignedIn() && isValidId(workspaceId) && workspaceId == request.auth.uid;
+      allow list: if false;
+      allow create: if isVerified() && isValidId(workspaceId) && workspaceId == request.auth.uid
+        && isValidWorkspace(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(workspaceId) && workspaceId == request.auth.uid
+        && isValidWorkspace(incoming())
+        && ownerAndCreatedImmutable()
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['proximoMinuta', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['proximoColeta', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['proximoManifesto', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['proximoFatura', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['companyName', 'cnpj', 'rntrc', 'city', 'state', 'ie', 'telefone', 'seguradoraPadrao', 'apolicePadrao', 'proximoMinuta', 'proximoColeta', 'proximoManifesto', 'proximoFatura', 'seeded', 'updatedAt'])
+        );
+      allow delete: if false;
+    }
+
+    match /clients/{clientId} {
+      allow get: if isSignedIn() && isValidId(clientId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(clientId)
+        && isValidClient(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(clientId)
+        && isValidClient(incoming())
+        && existing().ownerId == request.auth.uid
+        && ownerAndCreatedImmutable()
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['razaoSocial', 'nomeFantasia', 'documento', 'tipo', 'cidade', 'uf', 'cep', 'endereco', 'telefone', 'email', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(clientId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /vehicles/{vehicleId} {
+      allow get: if isSignedIn() && isValidId(vehicleId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(vehicleId)
+        && isValidVehicle(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(vehicleId)
+        && isValidVehicle(incoming())
+        && existing().ownerId == request.auth.uid
+        && ownerAndCreatedImmutable()
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kmAtual', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['placa', 'modelo', 'tipoVeiculo', 'vinculo', 'capacidadeKg', 'capacidadeM3', 'kmAtual', 'status', 'updatedAt'])
+        );
+      allow delete: if isVerified() && isValidId(vehicleId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /drivers/{driverId} {
+      allow get: if isSignedIn() && isValidId(driverId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(driverId)
+        && isValidDriver(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(driverId)
+        && isValidDriver(incoming())
+        && existing().ownerId == request.auth.uid
+        && ownerAndCreatedImmutable()
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cpf', 'cnhCategoria', 'telefone', 'vinculo', 'status', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(driverId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /tabelas/{tabelaId} {
+      allow get: if isSignedIn() && isValidId(tabelaId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(tabelaId)
+        && isValidTabela(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(tabelaId)
+        && isValidTabela(incoming())
+        && existing().ownerId == request.auth.uid
+        && ownerAndCreatedImmutable()
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'modal', 'ufOrigem', 'ufDestino', 'valorPorKg', 'freteMinimo', 'adValoremPct', 'grisPct', 'pedagio', 'prazoDias', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(tabelaId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /cotacoes/{cotacaoId} {
+      allow get: if isSignedIn() && isValidId(cotacaoId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(cotacaoId)
+        && isValidCotacao(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(cotacaoId)
+        && isValidCotacao(incoming())
+        && existing().ownerId == request.auth.uid
+        && ownerAndCreatedImmutable()
+        && !(existing().status in ['convertida', 'perdida', 'recusada'])
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'tokenAprovacao', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'aprovadoPorCanal', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'coletaId', 'coletaNumero', 'aprovadoPorCanal', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'coletaId', 'coletaNumero', 'aprovadoPorCanal', 'enderecoColeta', 'dataColetaPreferida', 'janelaColeta', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['clienteId', 'clienteNome', 'clienteTelefone', 'clienteEmail', 'enderecoColeta', 'dataColetaPreferida', 'janelaColeta', 'modal', 'origem', 'destino', 'pesoKg', 'cubagemM3', 'pesoTaxado', 'valorNota', 'valorFrete', 'prazoDias', 'observacoes', 'status', 'tokenAprovacao', 'updatedAt'])
+        );
+      allow delete: if isVerified() && isValidId(cotacaoId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /coletas/{coletaId} {
+      allow get: if isSignedIn() && isValidId(coletaId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(coletaId)
+        && isValidColeta(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(coletaId)
+        && isValidColeta(incoming())
+        && existing().ownerId == request.auth.uid
+        && ownerAndCreatedImmutable()
+        && !(existing().status in ['coletada', 'cancelada'])
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['motoristaNome', 'veiculoPlaca', 'status', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['solicitante', 'solicitanteDoc', 'contatoCliente', 'endereco', 'cidadeUf', 'destinatario', 'destinatarioDoc', 'destinatarioEndereco', 'destino', 'dataColeta', 'janela', 'volumes', 'pesoKg', 'cubagemM3', 'valorFrete', 'modal', 'motoristaNome', 'veiculoPlaca', 'chaveNfe', 'observacoes', 'status', 'updatedAt'])
+        );
+      allow delete: if isVerified() && isValidId(coletaId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /minutas/{minutaId} {
+      allow get: if isSignedIn() && isValidId(minutaId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(minutaId)
+        && isValidMinuta(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(minutaId)
+        && isValidMinuta(incoming())
+        && existing().ownerId == request.auth.uid
+        && ownerAndCreatedImmutable()
+        && !(existing().status in ['entregue', 'cancelada'])
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'recebedorNome', 'recebedorDoc', 'dataEntrega', 'comprovanteNome', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['previsaoEntrega', 'observacoes', 'status', 'updatedAt'])
+        );
+      allow delete: if isVerified() && isValidId(minutaId) && existing().ownerId == request.auth.uid && existing().status == 'emitida';
+
+      // Subcollection: tracking timeline events (Master Gate pattern)
+      match /eventos/{eventoId} {
+        allow get: if isSignedIn() && isValidId(minutaId) && isValidId(eventoId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/minutas/$(minutaId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn()
+          && resource.data.ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/minutas/$(minutaId)).data.ownerId == request.auth.uid;
+        allow create: if isVerified() && isValidId(minutaId) && isValidId(eventoId)
+          && isValidMinutaEvento(incoming())
+          && incoming().createdAt == request.time
+          && getAfter(/databases/$(database)/documents/minutas/$(minutaId)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    match /manifestos/{manifestoId} {
+      allow get: if isSignedIn() && isValidId(manifestoId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(manifestoId)
+        && isValidManifesto(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(manifestoId)
+        && isValidManifesto(incoming())
+        && existing().ownerId == request.auth.uid
+        && ownerAndCreatedImmutable()
+        && !(existing().status in ['encerrado', 'cancelado'])
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['motoristaCiente', 'motoristaCienteEm', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'motoristaCiente', 'motoristaCienteEm', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kmSaida', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kmSaida', 'motoristaCiente', 'motoristaCienteEm', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kmChegada', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kmSaida', 'kmChegada', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['minutaIds', 'pesoTotalKg', 'volumesTotal', 'valorCargaTotal', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['veiculoPlaca', 'motoristaNome', 'ciot', 'dataSaida', 'previsaoChegada', 'ufDescarga', 'kmSaida', 'kmChegada', 'freteTerceiro', 'minutaIds', 'pesoTotalKg', 'volumesTotal', 'valorCargaTotal', 'status', 'motoristaCiente', 'motoristaCienteEm', 'updatedAt'])
+        );
+      allow delete: if isVerified() && isValidId(manifestoId) && existing().ownerId == request.auth.uid && existing().status == 'aberto';
+    }
+
+    match /ocorrencias/{ocorrenciaId} {
+      allow get: if isSignedIn() && isValidId(ocorrenciaId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(ocorrenciaId)
+        && isValidOcorrencia(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/minutas/$(incoming().minutaId))
+        && get(/databases/$(database)/documents/minutas/$(incoming().minutaId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified() && isValidId(ocorrenciaId)
+        && isValidOcorrencia(incoming())
+        && existing().ownerId == request.auth.uid
+        && ownerAndCreatedImmutable()
+        && incoming().minutaId == existing().minutaId
+        && existing().status != 'resolvida'
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'responsavel', 'resolucao', 'etapaCrm', 'prioridade', 'slaLimite', 'canalContato', 'clienteNome', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(ocorrenciaId) && existing().ownerId == request.auth.uid && existing().status == 'aberta';
+
+      // Subcollection: CRM handling timeline (Master Gate pattern)
+      match /tratativas/{tratativaId} {
+        allow get: if isSignedIn() && isValidId(ocorrenciaId) && isValidId(tratativaId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/ocorrencias/$(ocorrenciaId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn()
+          && resource.data.ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/ocorrencias/$(ocorrenciaId)).data.ownerId == request.auth.uid;
+        allow create: if isVerified() && isValidId(ocorrenciaId) && isValidId(tratativaId)
+          && isValidOcorrenciaTratativa(incoming())
+          && incoming().createdAt == request.time
+          && getAfter(/databases/$(database)/documents/ocorrencias/$(ocorrenciaId)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    match /crm_usuarios/{usuarioId} {
+      allow get: if isSignedIn() && isValidId(usuarioId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(usuarioId)
+        && isValidCrmUsuario(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(usuarioId)
+        && isValidCrmUsuario(incoming())
+        && existing().ownerId == request.auth.uid
+        && ownerAndCreatedImmutable()
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'email', 'cargo', 'perfil', 'podeTratarOcorrencias', 'ativo', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(usuarioId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /financeiro/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(entryId)
+        && isValidFinanceiro(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(entryId)
+        && isValidFinanceiro(incoming())
+        && existing().ownerId == request.auth.uid
+        && ownerAndCreatedImmutable()
+        && incoming().kind == existing().kind
+        && !(existing().status in ['pago', 'cancelado'])
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['categoria', 'parceiro', 'descricao', 'referencia', 'vencimento', 'valor', 'status', 'updatedAt'])
+        );
+      allow delete: if isVerified() && isValidId(entryId) && existing().ownerId == request.auth.uid && existing().status == 'aberto';
+    }
+
+    match /abastecimentos/{abastecimentoId} {
+      allow get: if isSignedIn() && isValidId(abastecimentoId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(abastecimentoId)
+        && isValidAbastecimento(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(abastecimentoId)
+        && isValidAbastecimento(incoming())
+        && existing().ownerId == request.auth.uid
+        && ownerAndCreatedImmutable()
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['veiculoPlaca', 'data', 'combustivel', 'litros', 'valorTotal', 'kmOdometro', 'posto', 'observacoes', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(abastecimentoId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /manutencoes/{manutencaoId} {
+      allow get: if isSignedIn() && isValidId(manutencaoId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(manutencaoId)
+        && isValidManutencao(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(manutencaoId)
+        && isValidManutencao(incoming())
+        && existing().ownerId == request.auth.uid
+        && ownerAndCreatedImmutable()
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['veiculoPlaca', 'data', 'tipo', 'fornecedor', 'descricao', 'kmOdometro', 'valorTotal', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(manutencaoId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

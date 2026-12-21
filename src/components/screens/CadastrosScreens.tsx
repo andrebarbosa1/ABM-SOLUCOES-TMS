@@ -1,0 +1,981 @@
+import React, { useMemo, useState } from 'react';
+import { Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import {
+  UFS,
+  clampNum,
+  clampStr,
+  exportToCsv,
+  formatCpfOrCnpj,
+  formatKg,
+  generateDocId,
+  lookupCep,
+  lookupCnpj,
+  todayISO,
+} from '../../lib/tmsUtils';
+import { createRecord, deleteRecord, updateRecord } from '../../lib/tmsService';
+import { Client, Driver, TmsDataState, Vehicle } from '../../lib/types';
+import {
+  EmptyState,
+  Field,
+  ModalShell,
+  PageHeader,
+  Panel,
+  StatusText,
+  btnPrimaryCls,
+  btnSecondaryCls,
+  inputCls,
+} from '../UiPrimitives';
+
+const CLIENT_TIPO_LABEL: Record<Client['tipo'], string> = {
+  remetente: 'Remetente',
+  destinatario: 'Destinatário',
+  pagador: 'Pagador',
+  agente: 'Agente parceiro',
+};
+
+const VEHICLE_STATUS_META: Record<Vehicle['status'], { label: string; colorClass: string }> = {
+  disponivel: { label: 'Disponível', colorClass: 'text-emerald-700' },
+  em_viagem: { label: 'Em viagem', colorClass: 'text-blue-700' },
+  manutencao: { label: 'Manutenção', colorClass: 'text-amber-700' },
+};
+
+const DRIVER_STATUS_META: Record<Driver['status'], { label: string; colorClass: string }> = {
+  ativo: { label: 'Ativo', colorClass: 'text-emerald-700' },
+  em_viagem: { label: 'Em viagem', colorClass: 'text-blue-700' },
+  inativo: { label: 'Inativo', colorClass: 'text-slate-500' },
+};
+
+export function ClientesScreen({
+  uid,
+  data,
+  onRefresh,
+  onNotify,
+  isFavorite,
+  onToggleFavorite,
+}: {
+  uid: string;
+  data: TmsDataState;
+  onRefresh: () => Promise<void>;
+  onNotify: (msg: string, tone?: 'success' | 'error') => void;
+  isFavorite?: boolean;
+  onToggleFavorite?: () => void;
+}) {
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingClientId, setEditingClientId] = useState<string | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterTipo, setFilterTipo] = useState<'todos' | Client['tipo']>('todos');
+  const [razaoSocial, setRazaoSocial] = useState('');
+  const [nomeFantasia, setNomeFantasia] = useState('');
+  const [documento, setDocumento] = useState('');
+  const [tipo, setTipo] = useState<Client['tipo']>('remetente');
+  const [cep, setCep] = useState('');
+  const [endereco, setEndereco] = useState('');
+  const [cidade, setCidade] = useState('São Paulo');
+  const [uf, setUf] = useState('SP');
+  const [telefone, setTelefone] = useState('');
+  const [email, setEmail] = useState('');
+  const [loadingLookup, setLoadingLookup] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const resetForm = () => {
+    setEditingClientId(null);
+    setRazaoSocial('');
+    setNomeFantasia('');
+    setDocumento('');
+    setTipo('remetente');
+    setCep('');
+    setEndereco('');
+    setCidade('São Paulo');
+    setUf('SP');
+    setTelefone('');
+    setEmail('');
+  };
+
+  const openNewModal = () => {
+    resetForm();
+    setModalOpen(true);
+  };
+
+  const openEditModal = (c: Client) => {
+    setEditingClientId(c.id);
+    setRazaoSocial(c.razaoSocial);
+    setNomeFantasia(c.nomeFantasia ?? '');
+    setDocumento(c.documento);
+    setTipo(c.tipo);
+    setCep(c.cep ?? '');
+    setEndereco(c.endereco ?? '');
+    setCidade(c.cidade);
+    setUf(c.uf);
+    setTelefone(c.telefone ?? '');
+    setEmail(c.email ?? '');
+    setModalOpen(true);
+  };
+
+  const filteredClients = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    return data.clients.filter((c) => {
+      if (filterTipo !== 'todos' && c.tipo !== filterTipo) return false;
+      if (!term) return true;
+      return (
+        c.razaoSocial.toLowerCase().includes(term) ||
+        (c.nomeFantasia ?? '').toLowerCase().includes(term) ||
+        c.documento.replace(/\D/g, '').includes(term.replace(/\D/g, '') || '___NO_MATCH___') ||
+        c.documento.toLowerCase().includes(term) ||
+        `${c.cidade} / ${c.uf}`.toLowerCase().includes(term)
+      );
+    });
+  }, [data.clients, filterTipo, searchTerm]);
+
+  const handleLookupCnpj = async () => {
+    setLoadingLookup(true);
+    try {
+      const res = await lookupCnpj(documento);
+      setDocumento(res.cnpj);
+      if (res.razaoSocial) setRazaoSocial(res.razaoSocial);
+      if (res.nomeFantasia) setNomeFantasia(res.nomeFantasia);
+      if (res.cidade) setCidade(res.cidade);
+      if (res.uf) setUf(res.uf);
+      if (res.cep) setCep(res.cep);
+      if (res.endereco) setEndereco(res.endereco.slice(0, 180));
+      if (res.telefone) setTelefone(res.telefone);
+      if (res.email) setEmail(res.email);
+      onNotify('Dados do cliente preenchidos pela Receita Federal (BrasilAPI).');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'CNPJ não localizado.', 'error');
+    } finally {
+      setLoadingLookup(false);
+    }
+  };
+
+  const handleLookupCep = async () => {
+    setLoadingLookup(true);
+    try {
+      const res = await lookupCep(cep);
+      setCep(res.cep);
+      if (res.endereco) setEndereco(res.endereco.slice(0, 180));
+      if (res.cidade) setCidade(res.cidade);
+      if (res.uf) setUf(res.uf);
+      onNotify('Endereço preenchido pelo CEP.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'CEP não localizado.', 'error');
+    } finally {
+      setLoadingLookup(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (documento.trim().length < 11) {
+      onNotify('Informe um CPF ou CNPJ válido (mínimo 11 caracteres).', 'error');
+      return;
+    }
+    setSaving(true);
+    const payload = {
+      razaoSocial: clampStr(razaoSocial, 140),
+      nomeFantasia: clampStr(nomeFantasia, 100),
+      documento: clampStr(documento, 20),
+      tipo,
+      cep: clampStr(cep, 12),
+      endereco: clampStr(endereco, 180),
+      cidade: clampStr(cidade, 80),
+      uf: uf.toUpperCase().slice(0, 2),
+      telefone: clampStr(telefone, 25),
+      email: clampStr(email, 120),
+    };
+    try {
+      if (editingClientId) {
+        await updateRecord('clients', editingClientId, payload);
+        onNotify('Cliente atualizado com sucesso.');
+      } else {
+        await createRecord('clients', generateDocId('CLI'), uid, payload);
+        onNotify('Cliente cadastrado com sucesso.');
+      }
+      setModalOpen(false);
+      resetForm();
+      await onRefresh();
+    } catch {
+      onNotify('Erro ao salvar cliente.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div>
+      <PageHeader
+        code="410"
+        moduleName="Cadastros & Frota"
+        title="Clientes & Parceiros"
+        description="Cadastro completo com edição, busca por CPF/CNPJ, consulta automática na Receita (BrasilAPI) e CEP."
+        isFavorite={isFavorite}
+        onToggleFavorite={onToggleFavorite}
+        actions={
+          <>
+            <button
+              type="button"
+              disabled={filteredClients.length === 0}
+              onClick={() =>
+                exportToCsv(
+                  `clientes-${todayISO()}.csv`,
+                  ['Razão Social', 'Nome Fantasia', 'CPF/CNPJ', 'Tipo', 'CEP', 'Endereço', 'Cidade', 'UF', 'Telefone', 'E-mail'],
+                  filteredClients.map((c) => [
+                    c.razaoSocial,
+                    c.nomeFantasia ?? '',
+                    c.documento,
+                    CLIENT_TIPO_LABEL[c.tipo],
+                    c.cep ?? '',
+                    c.endereco ?? '',
+                    c.cidade,
+                    c.uf,
+                    c.telefone ?? '',
+                    c.email ?? '',
+                  ]),
+                )
+              }
+              className={btnSecondaryCls}
+            >
+              <Download className="w-3.5 h-3.5" />
+              Exportar CSV
+            </button>
+            <button type="button" onClick={openNewModal} className={btnPrimaryCls}>
+              <Plus className="w-4 h-4" />
+              Novo cliente
+            </button>
+          </>
+        }
+      />
+
+      <Panel className="p-2.5 mb-3 flex flex-col sm:flex-row sm:items-center gap-2.5 bg-[#F4F8FD]">
+        <div className="relative flex-1">
+          <Search className="w-3.5 h-3.5 text-[#45607B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Buscar por razão social, fantasia, CPF/CNPJ ou cidade..."
+            className={`${inputCls} pl-8`}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-1">
+          {([
+            ['todos', 'Todos'],
+            ['remetente', 'Remetente'],
+            ['destinatario', 'Destinatário'],
+            ['pagador', 'Pagador'],
+            ['agente', 'Agente'],
+          ] as Array<['todos' | Client['tipo'], string]>).map(([val, label]) => (
+            <button
+              key={val}
+              type="button"
+              onClick={() => setFilterTipo(val)}
+              className={`px-2.5 py-1 text-[11px] font-bold rounded-[2px] border cursor-pointer ${
+                filterTipo === val
+                  ? 'bg-[#1D3550] text-white border-[#0F243B]'
+                  : 'bg-white text-[#1E3B59] border-[#9BB0C6] hover:bg-[#EAF1FA]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </Panel>
+
+      <Panel>
+        {filteredClients.length === 0 ? (
+          <EmptyState
+            title={data.clients.length === 0 ? 'Nenhum cliente cadastrado' : 'Nenhum cliente localizado no filtro'}
+            description="Cadastre empresas remetentes, destinatárias ou agentes parceiros."
+            actionLabel="Cadastrar cliente"
+            onAction={openNewModal}
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-[#232E36] text-white text-[11px] font-semibold">
+                  <th className="py-2.5 px-4">Razão social / Fantasia</th>
+                  <th className="py-2.5 px-4">CNPJ / CPF</th>
+                  <th className="py-2.5 px-4">Tipo</th>
+                  <th className="py-2.5 px-4">Cidade / UF</th>
+                  <th className="py-2.5 px-4">Contato</th>
+                  <th className="py-2.5 px-4 text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EEF2F6] text-xs">
+                {filteredClients.map((c) => (
+                  <tr key={c.id} className="hover:bg-[#FFF7F3]">
+                    <td className="py-2.5 px-4 max-w-[260px]">
+                      <div className="font-semibold text-[#111827] truncate" title={c.razaoSocial}>
+                        {c.razaoSocial}
+                      </div>
+                      {c.nomeFantasia && (
+                        <div className="text-[11px] text-slate-600 truncate">{c.nomeFantasia}</div>
+                      )}
+                      {c.endereco && (
+                        <div className="text-[10px] text-slate-600 truncate" title={c.endereco}>
+                          {c.endereco}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums text-[#0F172A] whitespace-nowrap">
+                      {c.documento}
+                    </td>
+                    <td className="py-2.5 px-4 text-[#1E3B59] font-medium whitespace-nowrap">
+                      {CLIENT_TIPO_LABEL[c.tipo]}
+                    </td>
+                    <td className="py-2.5 px-4 text-[#0F172A] whitespace-nowrap">
+                      {c.cidade} / {c.uf}
+                    </td>
+                    <td className="py-2.5 px-4 text-slate-700 max-w-[200px]">
+                      <div className="truncate">{c.telefone || '—'}</div>
+                      {c.email && <div className="text-[11px] text-slate-600 truncate">{c.email}</div>}
+                    </td>
+                    <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-2.5">
+                      <button
+                        type="button"
+                        aria-label={`Editar ${c.razaoSocial}`}
+                        title="Editar cliente"
+                        onClick={() => openEditModal(c)}
+                        className="text-[#1565C0] hover:text-[#0D47A1] cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5 inline" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Excluir ${c.razaoSocial}`}
+                        title="Excluir cliente"
+                        onClick={() =>
+                          void deleteRecord('clients', c.id).then(() => {
+                            void onRefresh();
+                            onNotify('Cliente excluído.');
+                          })
+                        }
+                        className="text-red-600 hover:text-red-800 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 inline" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="bg-[#EEF1F4] border-t border-[#CBD5E1] text-[11px] font-semibold text-[#232E36]">
+                <tr>
+                  <td colSpan={6} className="py-2 px-4">
+                    Total exibido: <span className="font-mono">{filteredClients.length}</span> de{' '}
+                    <span className="font-mono">{data.clients.length}</span> cliente(s)
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        )}
+      </Panel>
+
+      <ModalShell
+        open={modalOpen}
+        title={editingClientId ? 'Editar Cliente / Parceiro' : 'Novo Cliente / Parceiro'}
+        subtitle="Use a busca automática de CNPJ ou CEP para preencher em segundos"
+        onClose={() => {
+          setModalOpen(false);
+          resetForm();
+        }}
+      >
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Razão social" required>
+              <input
+                type="text"
+                required
+                maxLength={140}
+                value={razaoSocial}
+                onChange={(e) => setRazaoSocial(e.target.value)}
+                className={inputCls}
+              />
+            </Field>
+            <Field label="Nome fantasia">
+              <input
+                type="text"
+                maxLength={100}
+                value={nomeFantasia}
+                onChange={(e) => setNomeFantasia(e.target.value)}
+                className={inputCls}
+              />
+            </Field>
+            <Field label="CNPJ / CPF" required>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  required
+                  minLength={11}
+                  maxLength={20}
+                  value={documento}
+                  onChange={(e) => setDocumento(formatCpfOrCnpj(e.target.value))}
+                  placeholder="00.000.000/0001-00"
+                  className={`${inputCls} font-mono`}
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleLookupCnpj()}
+                  disabled={loadingLookup}
+                  className={btnSecondaryCls}
+                  title="Buscar dados do CNPJ"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  CNPJ
+                </button>
+              </div>
+            </Field>
+            <Field label="Tipo de cadastro">
+              <select
+                value={tipo}
+                onChange={(e) => setTipo(e.target.value as Client['tipo'])}
+                className={inputCls}
+              >
+                <option value="remetente">Remetente</option>
+                <option value="destinatario">Destinatário</option>
+                <option value="pagador">Pagador</option>
+                <option value="agente">Agente parceiro</option>
+              </select>
+            </Field>
+            <Field label="CEP">
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  maxLength={12}
+                  value={cep}
+                  onChange={(e) => setCep(e.target.value)}
+                  placeholder="00000-000"
+                  className={`${inputCls} font-mono`}
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleLookupCep()}
+                  disabled={loadingLookup}
+                  className={btnSecondaryCls}
+                  title="Buscar endereço pelo CEP"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  CEP
+                </button>
+              </div>
+            </Field>
+            <Field label="Endereço">
+              <input
+                type="text"
+                maxLength={180}
+                value={endereco}
+                onChange={(e) => setEndereco(e.target.value)}
+                placeholder="Logradouro, número - bairro"
+                className={inputCls}
+              />
+            </Field>
+            <Field label="Cidade" required>
+              <input
+                type="text"
+                required
+                maxLength={80}
+                value={cidade}
+                onChange={(e) => setCidade(e.target.value)}
+                className={inputCls}
+              />
+            </Field>
+            <Field label="UF">
+              <select value={uf} onChange={(e) => setUf(e.target.value)} className={inputCls}>
+                {UFS.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Telefone">
+              <input
+                type="text"
+                maxLength={25}
+                value={telefone}
+                onChange={(e) => setTelefone(e.target.value)}
+                className={inputCls}
+              />
+            </Field>
+            <Field label="E-mail">
+              <input
+                type="email"
+                maxLength={120}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className={inputCls}
+              />
+            </Field>
+          </div>
+          <div className="flex justify-end gap-2.5 pt-3 border-t border-[#EEF2F6]">
+            <button type="button" onClick={() => setModalOpen(false)} className={btnSecondaryCls}>
+              Cancelar
+            </button>
+            <button type="submit" disabled={saving} className={btnPrimaryCls}>
+              {saving ? 'Salvando...' : 'Salvar cliente'}
+            </button>
+          </div>
+        </form>
+      </ModalShell>
+    </div>
+  );
+}
+
+export function VeiculosScreen({
+  uid,
+  data,
+  onRefresh,
+  onNotify,
+  isFavorite,
+  onToggleFavorite,
+}: {
+  uid: string;
+  data: TmsDataState;
+  onRefresh: () => Promise<void>;
+  onNotify: (msg: string, tone?: 'success' | 'error') => void;
+  isFavorite?: boolean;
+  onToggleFavorite?: () => void;
+}) {
+  const [modalOpen, setModalOpen] = useState(false);
+  const [placa, setPlaca] = useState('');
+  const [modelo, setModelo] = useState('');
+  const [tipoVeiculo, setTipoVeiculo] = useState<Vehicle['tipoVeiculo']>('Truck');
+  const [vinculo, setVinculo] = useState<Vehicle['vinculo']>('Próprio');
+  const [capacidadeKg, setCapacidadeKg] = useState('14000');
+  const [capacidadeM3, setCapacidadeM3] = useState('45');
+  const [kmAtual, setKmAtual] = useState('0');
+  const [saving, setSaving] = useState(false);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (placa.trim().length < 7) {
+      onNotify('Placa deve conter 7 ou 8 caracteres.', 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      await createRecord('vehicles', generateDocId('VEI'), uid, {
+        placa: clampStr(placa.toUpperCase(), 8),
+        modelo: clampStr(modelo, 80),
+        tipoVeiculo,
+        vinculo,
+        capacidadeKg: clampNum(capacidadeKg, 200000),
+        capacidadeM3: clampNum(capacidadeM3, 500),
+        kmAtual: clampNum(kmAtual, 9999999),
+        status: 'disponivel',
+      });
+      setModalOpen(false);
+      setPlaca('');
+      setModelo('');
+      await onRefresh();
+      onNotify('Veículo adicionado à frota.');
+    } catch {
+      onNotify('Erro ao cadastrar veículo.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div>
+      <PageHeader
+        code="437"
+        moduleName="Cadastros & Frota"
+        title="Veículos & Frota"
+        description="Capacidade máxima de peso e cubagem (m³) para montagem de manifestos e roteirização."
+        isFavorite={isFavorite}
+        onToggleFavorite={onToggleFavorite}
+        actions={
+          <button type="button" onClick={() => setModalOpen(true)} className={btnPrimaryCls}>
+            <Plus className="w-4 h-4" />
+            Novo veículo
+          </button>
+        }
+      />
+
+      <Panel>
+        {data.vehicles.length === 0 ? (
+          <EmptyState
+            title="Nenhum veículo cadastrado"
+            description="Registre sua frota própria, agregados ou veículos terceiros."
+            actionLabel="Cadastrar veículo"
+            onAction={() => setModalOpen(true)}
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-[#232E36] text-white text-[11px] font-semibold">
+                  <th className="py-2.5 px-4">Placa</th>
+                  <th className="py-2.5 px-4">Modelo</th>
+                  <th className="py-2.5 px-4">Tipo / Vínculo</th>
+                  <th className="py-2.5 px-4 text-right">Capacidade Kg</th>
+                  <th className="py-2.5 px-4 text-right">Cubagem m³</th>
+                  <th className="py-2.5 px-4 text-right">Km atual</th>
+                  <th className="py-2.5 px-4">Status</th>
+                  <th className="py-2.5 px-4 text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EEF2F6] text-xs">
+                {data.vehicles.map((v) => {
+                  const st = VEHICLE_STATUS_META[v.status];
+                  return (
+                    <tr key={v.id} className="hover:bg-[#FFF7F3]">
+                      <td className="py-2.5 px-4 font-mono font-semibold text-[#F26522] whitespace-nowrap">
+                        {v.placa}
+                      </td>
+                      <td className="py-2.5 px-4 font-medium text-[#232E36]">{v.modelo}</td>
+                      <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
+                        {v.tipoVeiculo} · {v.vinculo}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                        {formatKg(v.capacidadeKg)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                        {v.capacidadeM3} m³
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600">
+                        {v.kmAtual.toLocaleString('pt-BR')}
+                      </td>
+                      <td className="py-2.5 px-4 whitespace-nowrap">
+                        <StatusText label={st.label} colorClass={st.colorClass} />
+                      </td>
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-2">
+                        <select
+                          aria-label={`Alterar status de ${v.placa}`}
+                          value={v.status}
+                          onChange={(e) =>
+                            void updateRecord('vehicles', v.id, {
+                              status: e.target.value,
+                            }).then(() => {
+                              void onRefresh();
+                              onNotify(`Status de ${v.placa} atualizado.`);
+                            })
+                          }
+                          className="text-[11px] border border-[#CBD5E1] rounded px-1.5 py-1 bg-white"
+                        >
+                          <option value="disponivel">Disponível</option>
+                          <option value="em_viagem">Em viagem</option>
+                          <option value="manutencao">Manutenção</option>
+                        </select>
+                        <button
+                          type="button"
+                          aria-label={`Excluir ${v.placa}`}
+                          onClick={() =>
+                            void deleteRecord('vehicles', v.id).then(() => {
+                              void onRefresh();
+                              onNotify('Veículo removido.');
+                            })
+                          }
+                          className="text-red-600 hover:text-red-800 inline-flex align-middle cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Panel>
+
+      <ModalShell open={modalOpen} title="Cadastrar Veículo" onClose={() => setModalOpen(false)}>
+        <form onSubmit={handleCreate} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Placa" required>
+              <input
+                type="text"
+                required
+                minLength={7}
+                maxLength={8}
+                value={placa}
+                onChange={(e) => setPlaca(e.target.value.toUpperCase())}
+                placeholder="Ex: BRA2E19"
+                className={`${inputCls} font-mono`}
+              />
+            </Field>
+            <Field label="Modelo / Marca" required>
+              <input
+                type="text"
+                required
+                maxLength={80}
+                value={modelo}
+                onChange={(e) => setModelo(e.target.value)}
+                placeholder="Ex: Scania R450"
+                className={inputCls}
+              />
+            </Field>
+            <Field label="Tipo">
+              <select
+                value={tipoVeiculo}
+                onChange={(e) => setTipoVeiculo(e.target.value as Vehicle['tipoVeiculo'])}
+                className={inputCls}
+              >
+                <option value="Utilitário">Utilitário</option>
+                <option value="VUC">VUC</option>
+                <option value="Toco">Toco</option>
+                <option value="Truck">Truck</option>
+                <option value="Carreta">Carreta</option>
+              </select>
+            </Field>
+            <Field label="Vínculo">
+              <select
+                value={vinculo}
+                onChange={(e) => setVinculo(e.target.value as Vehicle['vinculo'])}
+                className={inputCls}
+              >
+                <option value="Próprio">Próprio</option>
+                <option value="Agregado">Agregado</option>
+                <option value="Terceiro">Terceiro</option>
+              </select>
+            </Field>
+            <Field label="Capacidade peso (kg)" required>
+              <input
+                type="number"
+                min={0}
+                required
+                value={capacidadeKg}
+                onChange={(e) => setCapacidadeKg(e.target.value)}
+                className={`${inputCls} font-mono tabular-nums`}
+              />
+            </Field>
+            <Field label="Capacidade cubagem (m³)" required>
+              <input
+                type="number"
+                min={0}
+                step={0.1}
+                required
+                value={capacidadeM3}
+                onChange={(e) => setCapacidadeM3(e.target.value)}
+                className={`${inputCls} font-mono tabular-nums`}
+              />
+            </Field>
+            <Field label="Hodômetro atual (km)">
+              <input
+                type="number"
+                min={0}
+                value={kmAtual}
+                onChange={(e) => setKmAtual(e.target.value)}
+                className={`${inputCls} font-mono tabular-nums`}
+              />
+            </Field>
+          </div>
+          <div className="flex justify-end gap-2.5 pt-3 border-t border-[#EEF2F6]">
+            <button type="button" onClick={() => setModalOpen(false)} className={btnSecondaryCls}>
+              Cancelar
+            </button>
+            <button type="submit" disabled={saving} className={btnPrimaryCls}>
+              {saving ? 'Salvando...' : 'Salvar veículo'}
+            </button>
+          </div>
+        </form>
+      </ModalShell>
+    </div>
+  );
+}
+
+export function MotoristasScreen({
+  uid,
+  data,
+  onRefresh,
+  onNotify,
+  isFavorite,
+  onToggleFavorite,
+}: {
+  uid: string;
+  data: TmsDataState;
+  onRefresh: () => Promise<void>;
+  onNotify: (msg: string, tone?: 'success' | 'error') => void;
+  isFavorite?: boolean;
+  onToggleFavorite?: () => void;
+}) {
+  const [modalOpen, setModalOpen] = useState(false);
+  const [nome, setNome] = useState('');
+  const [cpf, setCpf] = useState('');
+  const [cnhCategoria, setCnhCategoria] = useState<Driver['cnhCategoria']>('E');
+  const [telefone, setTelefone] = useState('');
+  const [vinculo, setVinculo] = useState<Driver['vinculo']>('Próprio');
+  const [saving, setSaving] = useState(false);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (cpf.trim().length < 11) {
+      onNotify('Informe um CPF válido.', 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      await createRecord('drivers', generateDocId('MOT'), uid, {
+        nome: clampStr(nome, 120),
+        cpf: clampStr(cpf, 14),
+        cnhCategoria,
+        telefone: clampStr(telefone, 25),
+        vinculo,
+        status: 'ativo',
+      });
+      setModalOpen(false);
+      setNome('');
+      setCpf('');
+      setTelefone('');
+      await onRefresh();
+      onNotify('Motorista cadastrado.');
+    } catch {
+      onNotify('Erro ao cadastrar motorista.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div>
+      <PageHeader
+        code="450"
+        moduleName="Cadastros & Frota"
+        title="Motoristas"
+        description="Gestão de condutores próprios, agregados e terceiros vinculados às coletas e manifestos."
+        isFavorite={isFavorite}
+        onToggleFavorite={onToggleFavorite}
+        actions={
+          <button type="button" onClick={() => setModalOpen(true)} className={btnPrimaryCls}>
+            <Plus className="w-4 h-4" />
+            Novo motorista
+          </button>
+        }
+      />
+
+      <Panel>
+        {data.drivers.length === 0 ? (
+          <EmptyState
+            title="Nenhum motorista cadastrado"
+            description="Adicione condutores para vincular a ordens de coleta e manifestos MDF-e."
+            actionLabel="Cadastrar motorista"
+            onAction={() => setModalOpen(true)}
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-[#232E36] text-white text-[11px] font-semibold">
+                  <th className="py-2.5 px-4">Nome</th>
+                  <th className="py-2.5 px-4">CPF</th>
+                  <th className="py-2.5 px-4">CNH</th>
+                  <th className="py-2.5 px-4">Vínculo</th>
+                  <th className="py-2.5 px-4">Telefone</th>
+                  <th className="py-2.5 px-4">Status</th>
+                  <th className="py-2.5 px-4 text-right">Excluir</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EEF2F6] text-xs">
+                {data.drivers.map((d) => {
+                  const st = DRIVER_STATUS_META[d.status];
+                  return (
+                    <tr key={d.id} className="hover:bg-[#FFF7F3]">
+                      <td className="py-2.5 px-4 font-medium text-[#232E36]">{d.nome}</td>
+                      <td className="py-2.5 px-4 font-mono tabular-nums text-slate-700">
+                        {d.cpf}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono text-slate-700">
+                        Cat. {d.cnhCategoria}
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-600">{d.vinculo}</td>
+                      <td className="py-2.5 px-4 text-slate-600">{d.telefone || '—'}</td>
+                      <td className="py-2.5 px-4 whitespace-nowrap">
+                        <StatusText label={st.label} colorClass={st.colorClass} />
+                      </td>
+                      <td className="py-2.5 px-4 text-right">
+                        <button
+                          type="button"
+                          aria-label={`Excluir ${d.nome}`}
+                          onClick={() =>
+                            void deleteRecord('drivers', d.id).then(() => {
+                              void onRefresh();
+                              onNotify('Motorista excluído.');
+                            })
+                          }
+                          className="text-red-600 hover:text-red-800 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 inline" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Panel>
+
+      <ModalShell open={modalOpen} title="Cadastrar Motorista" onClose={() => setModalOpen(false)}>
+        <form onSubmit={handleCreate} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Nome completo" required>
+              <input
+                type="text"
+                required
+                maxLength={120}
+                value={nome}
+                onChange={(e) => setNome(e.target.value)}
+                className={inputCls}
+              />
+            </Field>
+            <Field label="CPF" required>
+              <input
+                type="text"
+                required
+                minLength={11}
+                maxLength={14}
+                value={cpf}
+                onChange={(e) => setCpf(e.target.value)}
+                placeholder="000.000.000-00"
+                className={`${inputCls} font-mono`}
+              />
+            </Field>
+            <Field label="Categoria CNH">
+              <select
+                value={cnhCategoria}
+                onChange={(e) => setCnhCategoria(e.target.value as Driver['cnhCategoria'])}
+                className={inputCls}
+              >
+                <option value="B">Categoria B</option>
+                <option value="C">Categoria C</option>
+                <option value="D">Categoria D</option>
+                <option value="E">Categoria E</option>
+              </select>
+            </Field>
+            <Field label="Vínculo">
+              <select
+                value={vinculo}
+                onChange={(e) => setVinculo(e.target.value as Driver['vinculo'])}
+                className={inputCls}
+              >
+                <option value="Próprio">Próprio</option>
+                <option value="Agregado">Agregado</option>
+                <option value="Terceiro">Terceiro</option>
+              </select>
+            </Field>
+            <Field label="Telefone / WhatsApp">
+              <input
+                type="text"
+                maxLength={25}
+                value={telefone}
+                onChange={(e) => setTelefone(e.target.value)}
+                className={inputCls}
+              />
+            </Field>
+          </div>
+          <div className="flex justify-end gap-2.5 pt-3 border-t border-[#EEF2F6]">
+            <button type="button" onClick={() => setModalOpen(false)} className={btnSecondaryCls}>
+              Cancelar
+            </button>
+            <button type="submit" disabled={saving} className={btnPrimaryCls}>
+              {saving ? 'Salvando...' : 'Salvar motorista'}
+            </button>
+          </div>
+        </form>
+      </ModalShell>
+    </div>
+  );
+}

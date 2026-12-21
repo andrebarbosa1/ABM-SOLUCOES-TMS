@@ -1,0 +1,443 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Configuração da transportadora e controle de carga de dados de demonstração por usuário.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "cnpj": { "type": "string", "maxLength": 20 },
+        "rntrc": { "type": "string", "maxLength": 20 },
+        "city": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 2 },
+        "ie": { "type": "string", "maxLength": 25 },
+        "telefone": { "type": "string", "maxLength": 25 },
+        "seguradoraPadrao": { "type": "string", "maxLength": 100 },
+        "apolicePadrao": { "type": "string", "maxLength": 40 },
+        "proximoMinuta": { "type": "number" },
+        "proximoColeta": { "type": "number" },
+        "proximoManifesto": { "type": "number" },
+        "proximoFatura": { "type": "number" },
+        "seeded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "companyName", "seeded", "createdAt", "updatedAt"]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Clientes remetentes, destinatários, pagadores e agentes parceiros (tela 410).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "razaoSocial": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "nomeFantasia": { "type": "string", "maxLength": 100 },
+        "documento": { "type": "string", "minLength": 11, "maxLength": 20 },
+        "tipo": { "type": "string", "enum": ["remetente", "destinatario", "pagador", "agente"] },
+        "cidade": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "uf": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[A-Z]{2}$" },
+        "cep": { "type": "string", "maxLength": 12 },
+        "endereco": { "type": "string", "maxLength": 180 },
+        "telefone": { "type": "string", "maxLength": 25 },
+        "email": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "razaoSocial", "documento", "tipo", "cidade", "uf", "createdAt", "updatedAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Veículos da frota própria, agregados ou terceiros (tela 437).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "placa": { "type": "string", "minLength": 7, "maxLength": 8 },
+        "modelo": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "tipoVeiculo": { "type": "string", "enum": ["VUC", "Toco", "Truck", "Carreta", "Utilitário"] },
+        "vinculo": { "type": "string", "enum": ["Próprio", "Agregado", "Terceiro"] },
+        "capacidadeKg": { "type": "number" },
+        "capacidadeM3": { "type": "number" },
+        "kmAtual": { "type": "number" },
+        "status": { "type": "string", "enum": ["disponivel", "em_viagem", "manutencao"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "placa", "modelo", "tipoVeiculo", "vinculo", "capacidadeKg", "capacidadeM3", "kmAtual", "status", "createdAt", "updatedAt"]
+    },
+    "Driver": {
+      "title": "Driver",
+      "description": "Motoristas cadastrados para operação de coleta e viagem (tela 450).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nome": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "cpf": { "type": "string", "minLength": 11, "maxLength": 14 },
+        "cnhCategoria": { "type": "string", "enum": ["B", "C", "D", "E"] },
+        "telefone": { "type": "string", "maxLength": 25 },
+        "vinculo": { "type": "string", "enum": ["Próprio", "Agregado", "Terceiro"] },
+        "status": { "type": "string", "enum": ["ativo", "em_viagem", "inativo"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "nome", "cpf", "cnhCategoria", "vinculo", "status", "createdAt", "updatedAt"]
+    },
+    "TabelaFrete": {
+      "title": "TabelaFrete",
+      "description": "Tabelas de preços de frete rodoviário e aéreo (tela 220).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nome": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "modal": { "type": "string", "enum": ["rodoviario", "aereo"] },
+        "ufOrigem": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[A-Z]{2}$" },
+        "ufDestino": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[A-Z]{2}$" },
+        "valorPorKg": { "type": "number" },
+        "freteMinimo": { "type": "number" },
+        "adValoremPct": { "type": "number" },
+        "grisPct": { "type": "number" },
+        "pedagio": { "type": "number" },
+        "prazoDias": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "nome", "modal", "ufOrigem", "ufDestino", "valorPorKg", "freteMinimo", "adValoremPct", "grisPct", "pedagio", "prazoDias", "createdAt", "updatedAt"]
+    },
+    "Cotacao": {
+      "title": "Cotacao",
+      "description": "Cotações comerciais de frete (tela 210).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numero": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "clienteId": { "type": "string", "maxLength": 128 },
+        "clienteNome": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "clienteTelefone": { "type": "string", "maxLength": 30 },
+        "clienteEmail": { "type": "string", "maxLength": 120 },
+        "enderecoColeta": { "type": "string", "maxLength": 200 },
+        "dataColetaPreferida": { "type": "string", "maxLength": 20 },
+        "janelaColeta": { "type": "string", "maxLength": 40 },
+        "modal": { "type": "string", "enum": ["rodoviario", "aereo"] },
+        "origem": { "type": "string", "minLength": 2, "maxLength": 90 },
+        "destino": { "type": "string", "minLength": 2, "maxLength": 90 },
+        "pesoKg": { "type": "number" },
+        "cubagemM3": { "type": "number" },
+        "pesoTaxado": { "type": "number" },
+        "valorNota": { "type": "number" },
+        "valorFrete": { "type": "number" },
+        "prazoDias": { "type": "number" },
+        "status": { "type": "string", "enum": ["rascunho", "em_analise", "enviada", "aprovada", "recusada", "coleta_gerada", "perdida", "convertida"] },
+        "tokenAprovacao": { "type": "string", "maxLength": 64 },
+        "coletaId": { "type": "string", "maxLength": 128 },
+        "coletaNumero": { "type": "string", "maxLength": 24 },
+        "aprovadoPorCanal": { "type": "string", "enum": ["whatsapp", "email", "manual", ""] },
+        "observacoes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "numero", "clienteNome", "modal", "origem", "destino", "pesoKg", "cubagemM3", "pesoTaxado", "valorNota", "valorFrete", "prazoDias", "status", "createdAt", "updatedAt"]
+    },
+    "Coleta": {
+      "title": "Coleta",
+      "description": "Ordens de coleta de carga (tela 382).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numero": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "solicitante": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "solicitanteDoc": { "type": "string", "maxLength": 20 },
+        "contatoCliente": { "type": "string", "maxLength": 30 },
+        "endereco": { "type": "string", "minLength": 4, "maxLength": 200 },
+        "cidadeUf": { "type": "string", "minLength": 2, "maxLength": 90 },
+        "destinatario": { "type": "string", "maxLength": 140 },
+        "destinatarioDoc": { "type": "string", "maxLength": 20 },
+        "destinatarioEndereco": { "type": "string", "maxLength": 200 },
+        "destino": { "type": "string", "maxLength": 90 },
+        "dataColeta": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "janela": { "type": "string", "maxLength": 40 },
+        "volumes": { "type": "number" },
+        "pesoKg": { "type": "number" },
+        "cubagemM3": { "type": "number" },
+        "valorFrete": { "type": "number" },
+        "modal": { "type": "string", "enum": ["rodoviario", "aereo", ""] },
+        "motoristaNome": { "type": "string", "maxLength": 120 },
+        "veiculoPlaca": { "type": "string", "maxLength": 12 },
+        "chaveNfe": { "type": "string", "maxLength": 44 },
+        "origemCotacaoId": { "type": "string", "maxLength": 128 },
+        "origemCotacaoNumero": { "type": "string", "maxLength": 24 },
+        "aprovadoPorCanal": { "type": "string", "enum": ["whatsapp", "email", "manual", ""] },
+        "status": { "type": "string", "enum": ["pendente", "agendada", "em_rota", "coletada", "cancelada"] },
+        "observacoes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "numero", "solicitante", "endereco", "cidadeUf", "dataColeta", "volumes", "pesoKg", "status", "createdAt", "updatedAt"]
+    },
+    "Minuta": {
+      "title": "Minuta",
+      "description": "Minuta de transporte / CT-e / AWB (telas 001 e 126).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numero": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "modal": { "type": "string", "enum": ["rodoviario", "aereo"] },
+        "tipoFrete": { "type": "string", "enum": ["CIF", "FOB"] },
+        "companhiaAerea": { "type": "string", "maxLength": 40 },
+        "awb": { "type": "string", "maxLength": 30 },
+        "numeroNfe": { "type": "string", "minLength": 1, "maxLength": 44 },
+        "coletaId": { "type": "string", "maxLength": 128 },
+        "coletaNumero": { "type": "string", "maxLength": 24 },
+        "remetente": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "remetenteDoc": { "type": "string", "maxLength": 20 },
+        "remetenteEndereco": { "type": "string", "maxLength": 200 },
+        "destinatario": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "destinatarioDoc": { "type": "string", "maxLength": 20 },
+        "destinatarioEndereco": { "type": "string", "maxLength": 200 },
+        "origem": { "type": "string", "minLength": 2, "maxLength": 90 },
+        "destino": { "type": "string", "minLength": 2, "maxLength": 90 },
+        "volumes": { "type": "number" },
+        "pesoKg": { "type": "number" },
+        "cubagemM3": { "type": "number" },
+        "pesoTaxado": { "type": "number" },
+        "valorNota": { "type": "number" },
+        "fretePeso": { "type": "number" },
+        "adValorem": { "type": "number" },
+        "gris": { "type": "number" },
+        "pedagio": { "type": "number" },
+        "valorFrete": { "type": "number" },
+        "previsaoEntrega": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "status": { "type": "string", "enum": ["emitida", "em_transito", "saiu_entrega", "entregue", "ocorrencia", "cancelada"] },
+        "observacoes": { "type": "string", "maxLength": 500 },
+        "recebedorNome": { "type": "string", "maxLength": 120 },
+        "recebedorDoc": { "type": "string", "maxLength": 30 },
+        "dataEntrega": { "type": "string", "maxLength": 30 },
+        "comprovanteNome": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "numero", "modal", "tipoFrete", "numeroNfe", "remetente", "destinatario", "origem", "destino", "volumes", "pesoKg", "cubagemM3", "pesoTaxado", "valorNota", "valorFrete", "previsaoEntrega", "status", "createdAt", "updatedAt"]
+    },
+    "MinutaEvento": {
+      "title": "MinutaEvento",
+      "description": "Evento individual na linha do tempo de rastreamento de uma minuta (subcoleção).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "codigo": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "titulo": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "local": { "type": "string", "maxLength": 90 },
+        "detalhe": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "codigo", "titulo", "createdAt"]
+    },
+    "Manifesto": {
+      "title": "Manifesto",
+      "description": "Despacho / Manifesto eletrônico de documentos fiscais MDF-e (tela 129).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numero": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "origem": { "type": "string", "minLength": 2, "maxLength": 90 },
+        "destino": { "type": "string", "minLength": 2, "maxLength": 90 },
+        "veiculoPlaca": { "type": "string", "minLength": 7, "maxLength": 12 },
+        "motoristaNome": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "ciot": { "type": "string", "maxLength": 30 },
+        "dataSaida": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "previsaoChegada": { "type": "string", "maxLength": 20 },
+        "ufDescarga": { "type": "string", "maxLength": 2 },
+        "kmSaida": { "type": "number" },
+        "kmChegada": { "type": "number" },
+        "freteTerceiro": { "type": "number" },
+        "minutaIds": { "type": "array" },
+        "pesoTotalKg": { "type": "number" },
+        "volumesTotal": { "type": "number" },
+        "valorCargaTotal": { "type": "number" },
+        "status": { "type": "string", "enum": ["aberto", "em_viagem", "encerrado", "cancelado"] },
+        "motoristaCiente": { "type": "boolean" },
+        "motoristaCienteEm": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "numero", "origem", "destino", "veiculoPlaca", "motoristaNome", "dataSaida", "minutaIds", "pesoTotalKg", "volumesTotal", "valorCargaTotal", "status", "createdAt", "updatedAt"]
+    },
+    "Ocorrencia": {
+      "title": "Ocorrencia",
+      "description": "Ocorrências de entrega e tratativas de SAC / CRM (telas 510 e 230).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "minutaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "minutaNumero": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "codigo": { "type": "string", "minLength": 2, "maxLength": 10 },
+        "motivo": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "descricao": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "responsavel": { "type": "string", "maxLength": 100 },
+        "resolucao": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["aberta", "em_tratativa", "resolvida"] },
+        "etapaCrm": { "type": "string", "enum": ["nova", "em_analise", "aguardando_cliente", "aguardando_operacao", "resolvida"] },
+        "prioridade": { "type": "string", "enum": ["baixa", "media", "alta", "urgente"] },
+        "slaLimite": { "type": "string", "maxLength": 20 },
+        "canalContato": { "type": "string", "enum": ["whatsapp", "email", "telefone", "interno", ""] },
+        "clienteNome": { "type": "string", "maxLength": 140 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "minutaId", "minutaNumero", "codigo", "motivo", "descricao", "status", "createdAt", "updatedAt"]
+    },
+    "OcorrenciaTratativa": {
+      "title": "OcorrenciaTratativa",
+      "description": "Histórico de interações e tratativas CRM vinculadas a uma ocorrência.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "autorNome": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "canal": { "type": "string", "enum": ["whatsapp", "email", "telefone", "nota_interna", "sistema"] },
+        "mensagem": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "etapaDestino": { "type": "string", "enum": ["nova", "em_analise", "aguardando_cliente", "aguardando_operacao", "resolvida"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "autorNome", "canal", "mensagem", "createdAt"]
+    },
+    "CrmUsuario": {
+      "title": "CrmUsuario",
+      "description": "Operadores comerciais e SAC com permissão configurável para tratar ocorrências no CRM.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nome": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 120 },
+        "cargo": { "type": "string", "maxLength": 80 },
+        "perfil": { "type": "string", "enum": ["comercial", "sac", "gerente", "operacional"] },
+        "podeTratarOcorrencias": { "type": "boolean" },
+        "ativo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "nome", "perfil", "podeTratarOcorrencias", "ativo", "createdAt", "updatedAt"]
+    },
+    "FinanceiroEntry": {
+      "title": "FinanceiroEntry",
+      "description": "Lançamentos financeiros de contas a receber/faturas (610) e contas a pagar/despesas (620).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numero": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "kind": { "type": "string", "enum": ["receber", "pagar"] },
+        "categoria": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "parceiro": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "descricao": { "type": "string", "maxLength": 240 },
+        "referencia": { "type": "string", "maxLength": 40 },
+        "vencimento": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "valor": { "type": "number" },
+        "status": { "type": "string", "enum": ["aberto", "pago", "vencido", "cancelado"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "numero", "kind", "categoria", "parceiro", "vencimento", "valor", "status", "createdAt", "updatedAt"]
+    },
+    "Abastecimento": {
+      "title": "Abastecimento",
+      "description": "Registro de abastecimento de frota e cálculo de km/L (tela 438).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "veiculoPlaca": { "type": "string", "minLength": 7, "maxLength": 12 },
+        "data": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "combustivel": { "type": "string", "enum": ["Diesel S10", "Diesel S500", "Arla 32", "Gasolina", "Etanol"] },
+        "litros": { "type": "number" },
+        "valorTotal": { "type": "number" },
+        "kmOdometro": { "type": "number" },
+        "posto": { "type": "string", "maxLength": 120 },
+        "observacoes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "veiculoPlaca", "data", "combustivel", "litros", "valorTotal", "kmOdometro", "createdAt", "updatedAt"]
+    },
+    "Manutencao": {
+      "title": "Manutencao",
+      "description": "Histórico de manutenções, pneus, pedágios e seguros por placa (tela 439).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "veiculoPlaca": { "type": "string", "minLength": 7, "maxLength": 12 },
+        "data": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "tipo": { "type": "string", "enum": ["Preventiva", "Corretiva", "Pneus", "Pedágio", "Seguro", "Licenciamento"] },
+        "fornecedor": { "type": "string", "maxLength": 120 },
+        "descricao": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "kmOdometro": { "type": "number" },
+        "valorTotal": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "veiculoPlaca", "data", "tipo", "descricao", "valorTotal", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Dados da transportadora e flag de seed do usuário."
+    },
+    "/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/Client" },
+      "description": "Cadastro de clientes e parceiros (tela 410)."
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Cadastro de veículos da frota (tela 437)."
+    },
+    "/drivers/{driverId}": {
+      "schema": { "$ref": "#/entities/Driver" },
+      "description": "Cadastro de motoristas (tela 450)."
+    },
+    "/tabelas/{tabelaId}": {
+      "schema": { "$ref": "#/entities/TabelaFrete" },
+      "description": "Tabelas de frete (tela 220)."
+    },
+    "/cotacoes/{cotacaoId}": {
+      "schema": { "$ref": "#/entities/Cotacao" },
+      "description": "Cotações comerciais (tela 210)."
+    },
+    "/coletas/{coletaId}": {
+      "schema": { "$ref": "#/entities/Coleta" },
+      "description": "Ordens de coleta (tela 382)."
+    },
+    "/minutas/{minutaId}": {
+      "schema": { "$ref": "#/entities/Minuta" },
+      "description": "Minutas / CT-e / AWB (telas 001 e 126)."
+    },
+    "/minutas/{minutaId}/eventos/{eventoId}": {
+      "schema": { "$ref": "#/entities/MinutaEvento" },
+      "description": "Histórico de eventos de rastreamento da minuta."
+    },
+    "/manifestos/{manifestoId}": {
+      "schema": { "$ref": "#/entities/Manifesto" },
+      "description": "Manifestos / Despachos MDF-e (tela 129)."
+    },
+    "/ocorrencias/{ocorrenciaId}": {
+      "schema": { "$ref": "#/entities/Ocorrencia" },
+      "description": "Ocorrências e chamados SAC / CRM (telas 510 e 230)."
+    },
+    "/ocorrencias/{ocorrenciaId}/tratativas/{tratativaId}": {
+      "schema": { "$ref": "#/entities/OcorrenciaTratativa" },
+      "description": "Timeline de tratativas e contatos CRM da ocorrência."
+    },
+    "/crm_usuarios/{usuarioId}": {
+      "schema": { "$ref": "#/entities/CrmUsuario" },
+      "description": "Operadores comerciais e SAC com permissões do CRM."
+    },
+    "/financeiro/{entryId}": {
+      "schema": { "$ref": "#/entities/FinanceiroEntry" },
+      "description": "Contas a receber (610) e contas a pagar (620)."
+    },
+    "/abastecimentos/{abastecimentoId}": {
+      "schema": { "$ref": "#/entities/Abastecimento" },
+      "description": "Controle de abastecimentos da frota (tela 438)."
+    },
+    "/manutencoes/{manutencaoId}": {
+      "schema": { "$ref": "#/entities/Manutencao" },
+      "description": "Controle de manutenções e pedágios da frota (tela 439)."
+    }
+  }
+}
