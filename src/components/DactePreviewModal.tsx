@@ -56,7 +56,7 @@ export function DactePreviewModal({
     }
   };
 
-  const carrierName = workspace?.companyName || 'Brudam TMS';
+  const carrierName = workspace?.companyName || 'Transportadora';
   const carrierCityUf = [workspace?.city, workspace?.state].filter(Boolean).join(' / ');
   const emissaoLabel = minuta.createdAt
     ? formatTimestampBR(minuta.createdAt)

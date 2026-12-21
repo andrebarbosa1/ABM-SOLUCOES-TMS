@@ -33,6 +33,16 @@ import {
   X,
 } from 'lucide-react';
 import { auth } from './lib/firebase';
+import {
+  BrandingConfig,
+  cacheBranding,
+  formatBrandTabTitle,
+  getBrandInitial,
+  getCachedBranding,
+  loadPublicBranding,
+  normalizeBranding,
+  sanitizeHexColor,
+} from './lib/branding';
 import { getEffectiveScreens, ROLE_META } from './lib/permissions';
 import { getMyAppUserProfile } from './lib/userService';
 import {
@@ -242,6 +252,7 @@ function TmsWorkspace() {
   const [loadingData, setLoadingData] = useState(false);
   const [dataLoaded, setDataLoaded] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [branding, setBranding] = useState<BrandingConfig>(() => getCachedBranding());
 
   // Desktop MDI Window Manager state
   const [mdiMode, setMdiMode] = useState<MdiMode>(loadMdiModeLocal);
@@ -293,6 +304,34 @@ function TmsWorkspace() {
       // ignore storage failure
     }
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void loadPublicBranding().then((loaded) => {
+      if (active) setBranding(loaded);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const ws = data.workspace;
+    if (!ws) return;
+    if (ws.nomeSistema || ws.logoUrl || ws.corPrimaria) {
+      setBranding((prev) => {
+        const merged = normalizeBranding({
+          nomeEmpresa: prev.nomeEmpresa || ws.companyName,
+          nomeSistema: ws.nomeSistema || prev.nomeSistema,
+          subtitulo: prev.subtitulo,
+          logoUrl: ws.logoUrl ?? prev.logoUrl,
+          corPrimaria: ws.corPrimaria || prev.corPrimaria,
+        });
+        cacheBranding(merged);
+        return merged;
+      });
+    }
+  }, [data.workspace]);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (nextUser) => {
@@ -865,11 +904,36 @@ function TmsWorkspace() {
     }
   };
 
+  const brandPrimary = sanitizeHexColor(branding.corPrimaria);
+  const brandInitial = getBrandInitial(branding.nomeEmpresa);
+  const brandHeaderLabel = /\btms\b/i.test(branding.nomeEmpresa)
+    ? branding.nomeEmpresa
+    : `${branding.nomeEmpresa} TMS`;
+
+  useEffect(() => {
+    if (!authReady) {
+      document.title = formatBrandTabTitle(branding, 'Carregando');
+      return;
+    }
+    if (!user) {
+      document.title = formatBrandTabTitle(branding, 'Autenticação');
+      return;
+    }
+    if (isDriverStandaloneApp || isMotoristaOnly) {
+      document.title = `${branding.nomeEmpresa} - App Motorista`;
+      return;
+    }
+    const meta = activeScreen ? SCREENS.find((s) => s.code === activeScreen) : null;
+    document.title = meta
+      ? formatBrandTabTitle(branding, `${meta.label} [${meta.code}]`)
+      : formatBrandTabTitle(branding, 'Área de Trabalho');
+  }, [authReady, user, branding, activeScreen, isDriverStandaloneApp, isMotoristaOnly]);
+
   if (!authReady) {
     return (
       <div className="min-h-screen brudam-desktop-canvas flex items-center justify-center">
         <div className="bg-[#F2F6FB] border border-[#6E8EB4] px-5 py-3 rounded-[2px] brudam-window-shadow text-xs font-semibold text-[#173049]">
-          Inicializando Brudam TMS Desktop...
+          Inicializando {brandHeaderLabel}...
         </div>
       </div>
     );
@@ -878,7 +942,7 @@ function TmsWorkspace() {
   if (!user) {
     return (
       <>
-        <LoginView />
+        <LoginView branding={branding} />
         <OfflineIndicator />
       </>
     );
@@ -899,9 +963,20 @@ function TmsWorkspace() {
       <div className="min-h-screen brudam-desktop-canvas flex items-center justify-center p-4">
         <div className="w-full max-w-md bg-[#EBF1F8] border border-[#5B7A9E] rounded-[2px] brudam-window-shadow overflow-hidden">
           <div className="brudam-titlebar-active px-3 py-1.5 flex items-center gap-2">
-            <span className="w-4 h-4 rounded-[2px] bg-[#F26522] text-white text-[10px] font-extrabold flex items-center justify-center">
-              B
-            </span>
+            {branding.logoUrl ? (
+              <img
+                src={branding.logoUrl}
+                alt={branding.nomeEmpresa}
+                className="w-4 h-4 rounded-[2px] object-contain bg-white p-[1px]"
+              />
+            ) : (
+              <span
+                className="w-4 h-4 rounded-[2px] text-white text-[10px] font-extrabold flex items-center justify-center"
+                style={{ backgroundColor: brandPrimary }}
+              >
+                {brandInitial}
+              </span>
+            )}
             <span className="text-[12px] font-bold text-[#0E233A]">Acesso Bloqueado</span>
           </div>
           <div className="p-5 bg-white space-y-3 text-center">
@@ -934,10 +1009,13 @@ function TmsWorkspace() {
         {!dataLoaded && !data.workspace ? (
           <div className="fixed inset-0 bg-[#232E36] flex items-center justify-center p-6">
             <div className="bg-white rounded-xl px-5 py-4 text-xs font-bold text-[#173049] shadow-xl flex items-center gap-2.5">
-              <div className="w-6 h-6 rounded bg-[#F26522] text-white font-extrabold flex items-center justify-center">
-                B
+              <div
+                className="w-6 h-6 rounded text-white font-extrabold flex items-center justify-center"
+                style={{ backgroundColor: brandPrimary }}
+              >
+                {brandInitial}
               </div>
-              <span>Carregando Brudam Motorista...</span>
+              <span>Carregando {branding.nomeEmpresa} Motorista...</span>
             </div>
           </div>
         ) : (
@@ -1271,6 +1349,11 @@ function TmsWorkspace() {
           <ConfiguracoesScreen
             uid={effectiveOwnerId}
             workspace={data.workspace}
+            branding={branding}
+            onBrandingChanged={(next) => {
+              setBranding(next);
+              cacheBranding(next);
+            }}
             onChanged={refreshData}
             onNotify={notify}
             isFavorite={isFav}
@@ -1308,15 +1391,26 @@ function TmsWorkspace() {
             >
               <Menu className="w-4 h-4" />
             </button>
-            <span className="w-4 h-4 rounded-[2px] bg-[#F26522] flex items-center justify-center font-extrabold text-[10px] text-white shrink-0">
-              B
-            </span>
+            {branding.logoUrl ? (
+              <img
+                src={branding.logoUrl}
+                alt={branding.nomeEmpresa}
+                className="w-4 h-4 rounded-[2px] object-contain bg-white p-[1px] shrink-0"
+              />
+            ) : (
+              <span
+                className="w-4 h-4 rounded-[2px] flex items-center justify-center font-extrabold text-[10px] text-white shrink-0"
+                style={{ backgroundColor: brandPrimary }}
+              >
+                {brandInitial}
+              </span>
+            )}
             <span className="text-[12px] font-bold tracking-tight text-white whitespace-nowrap truncate">
-              brudam TMS
+              {brandHeaderLabel}
               {activeMeta ? ` — ${activeMeta.label} [${activeMeta.code}]` : ' — Área de Trabalho'}
             </span>
             <span className="text-[11px] text-slate-300 hidden md:inline truncate">
-              ({data.workspace?.companyName || 'Matriz'})
+              ({data.workspace?.companyName || branding.nomeEmpresa})
             </span>
           </div>
 

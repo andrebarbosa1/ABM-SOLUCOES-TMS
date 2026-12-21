@@ -58,7 +58,7 @@ export function PWAInstallButton({
               <div className="bg-[#232E36] text-white px-4 py-3 flex items-center justify-between">
                 <div className="flex items-center gap-2 text-xs font-bold">
                   <Smartphone className="w-4 h-4 text-[#F26522]" />
-                  <span>Instalar Brudam Motorista</span>
+                  <span>Instalar App do Motorista</span>
                 </div>
                 <button
                   type="button"

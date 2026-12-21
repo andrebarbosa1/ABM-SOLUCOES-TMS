@@ -59,7 +59,7 @@ export function CotacaoApprovalModal({
   const isColetaGerada = Boolean(cotacao.coletaId || cotacao.status === 'coleta_gerada' || createdColetaNumero);
   const coletaNumeroFinal = createdColetaNumero || cotacao.coletaNumero || '';
   const isRecusada = cotacao.status === 'recusada' || cotacao.status === 'perdida' || rejectedDone;
-  const companyLabel = workspace?.companyName || 'Brudam TMS';
+  const companyLabel = workspace?.companyName || 'Transportadora';
 
   const handleApproveClick = async () => {
     const res = await onApprove(cotacao, channel);

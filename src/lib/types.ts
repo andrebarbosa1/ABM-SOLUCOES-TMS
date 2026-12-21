@@ -97,6 +97,9 @@ export interface Workspace {
   id: string;
   ownerId: string;
   companyName: string;
+  nomeSistema?: string;
+  logoUrl?: string;
+  corPrimaria?: string;
   cnpj?: string;
   rntrc?: string;
   city?: string;

@@ -1,18 +1,33 @@
 import React, { useState } from 'react';
 import { signInWithEmailAndPassword, signInWithPopup } from 'firebase/auth';
 import { ArrowRight, Eye, EyeOff, Lock, ShieldCheck, User } from 'lucide-react';
+import hubImageUrl from '../assets/images/brudam_login_hub_1797619600082.jpg';
+import {
+  BrandingConfig,
+  formatBrandTabTitle,
+  getBrandInitial,
+  sanitizeHexColor,
+  shiftHexColor,
+} from '../lib/branding';
 import { auth, formatAuthErrorPtBr, googleProvider } from '../lib/firebase';
 import { resolveLoginEmail } from '../lib/permissions';
 
-const HUB_IMAGE_URL = '/src/assets/images/brudam_login_hub_1797619600082.jpg';
-
-export function LoginView() {
+export function LoginView({ branding }: { branding: BrandingConfig }) {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loadingMode, setLoadingMode] = useState<'none' | 'credentials' | 'google'>('none');
   const [error, setError] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
+
+  const primary = sanitizeHexColor(branding.corPrimaria);
+  const primaryLight = shiftHexColor(primary, 0.14);
+  const primaryDark = shiftHexColor(primary, -0.14);
+  const primaryBorder = shiftHexColor(primary, -0.22);
+  const initial = getBrandInitial(branding.nomeEmpresa);
+  const hasLogo = Boolean(branding.logoUrl) && !logoFailed;
+  const authTitle = formatBrandTabTitle(branding, 'Autenticação');
 
   const handleCredentialsSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,87 +68,122 @@ export function LoginView() {
   const busy = loadingMode !== 'none';
 
   return (
-    <div className="relative min-h-screen brudam-desktop-canvas flex flex-col items-center justify-center p-4 overflow-hidden">
+    <div className="relative min-h-screen bg-[#081526] flex flex-col items-center justify-center p-4 overflow-hidden">
       {!imgFailed && (
         <img
-          src={HUB_IMAGE_URL}
+          src={hubImageUrl}
           alt="Centro de distribuição logística"
           referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
-          className="absolute inset-0 w-full h-full object-cover opacity-20 mix-blend-multiply"
+          className="absolute inset-0 w-full h-full object-cover brightness-50 contrast-110"
         />
       )}
+      {/* Degradê azul escuro para alto contraste com o card branco */}
+      <div className="absolute inset-0 bg-gradient-to-br from-[#061121]/88 via-[#0B203B]/78 to-[#050E1C]/92" />
 
-      {/* Classic Desktop Login Dialog */}
-      <div className="relative z-10 w-full max-w-[420px] bg-[#EBF1F8] rounded-[2px] overflow-hidden border border-[#5B7A9E] brudam-window-shadow">
-        <div className="brudam-app-titlebar px-3 py-1.5 flex items-center justify-between select-none">
-          <div className="flex items-center gap-2">
-            <span className="w-4 h-4 rounded-[2px] bg-[#F26522] text-white text-[10px] font-extrabold flex items-center justify-center">
-              B
+      {/* Card centralizado de autenticação */}
+      <div className="relative z-10 w-full max-w-[420px] bg-white rounded-[3px] overflow-hidden border border-[#243B55] shadow-2xl">
+        <div className="bg-[#0F233A] px-3.5 py-2 flex items-center gap-2 select-none">
+          {hasLogo ? (
+            <img
+              src={branding.logoUrl}
+              alt={branding.nomeEmpresa}
+              onError={() => setLogoFailed(true)}
+              className="w-5 h-5 rounded-[2px] object-contain bg-white p-[1px] shrink-0"
+            />
+          ) : (
+            <span
+              className="w-5 h-5 rounded-[2px] text-white text-[10px] font-extrabold flex items-center justify-center shrink-0"
+              style={{ backgroundColor: primary }}
+            >
+              {initial}
             </span>
-            <span className="text-[12px] font-bold tracking-tight text-white">
-              Brudam TMS — Autenticação
-            </span>
-          </div>
-          <span className="text-[10px] text-slate-300 font-mono">Desktop MDI</span>
+          )}
+          <span className="text-[12px] font-bold tracking-tight text-white truncate">
+            {authTitle}
+          </span>
         </div>
-        <div className="h-[2px] bg-[#F26522]" />
+        <div className="h-[3px]" style={{ backgroundColor: primary }} />
 
-        <div className="px-6 pt-5 pb-5 bg-[#F4F7FC]">
-          {/* Brudam Signature Wordmark */}
-          <div className="flex items-center gap-3 pb-4 mb-4 border-b border-[#B9CAE0]">
-            <div className="w-11 h-11 rounded-[2px] bg-[#F26522] border border-[#C2410C] text-white flex items-center justify-center font-extrabold text-2xl tracking-tight shrink-0">
-              B
-            </div>
-            <div className="leading-tight">
-              <div className="text-xl font-extrabold tracking-tight text-[#162C42]">
-                brudam
+        <div className="px-6 pt-5 pb-5 bg-[#F8FAFC]">
+          {/* Cabeçalho dinâmico da empresa */}
+          <div className="flex items-center gap-3 pb-4 mb-4 border-b border-[#CBD5E1]">
+            {hasLogo ? (
+              <div className="w-12 h-12 rounded-[3px] bg-white border border-[#CBD5E1] flex items-center justify-center p-1 shrink-0 overflow-hidden">
+                <img
+                  src={branding.logoUrl}
+                  alt={branding.nomeEmpresa}
+                  onError={() => setLogoFailed(true)}
+                  className="w-full h-full object-contain"
+                />
               </div>
-              <div className="text-[11px] font-bold text-[#F26522]">
-                TMS Rodoviário &amp; Aéreo
+            ) : (
+              <div
+                className="w-12 h-12 rounded-[3px] text-white flex items-center justify-center font-extrabold text-2xl tracking-tight shrink-0 border"
+                style={{ backgroundColor: primary, borderColor: primaryBorder }}
+              >
+                {initial}
               </div>
-              <div className="text-[11px] text-[#45607B]">
-                Sistema Integrado de Gestão de Transportes
+            )}
+            <div className="leading-tight min-w-0">
+              <div className="text-xl font-extrabold tracking-tight text-[#0F233A] truncate">
+                {branding.nomeEmpresa}
+              </div>
+              {branding.nomeSistema && (
+                <div className="text-[11px] font-bold truncate" style={{ color: primary }}>
+                  {branding.nomeSistema}
+                </div>
+              )}
+              <div className="text-[11px] text-[#475569] truncate">
+                {branding.subtitulo || 'Sistema Integrado de Gestão de Transportes'}
               </div>
             </div>
           </div>
 
-          <form onSubmit={(e) => void handleCredentialsSignIn(e)} className="space-y-3">
+          <form
+            onSubmit={(e) => void handleCredentialsSignIn(e)}
+            autoComplete="off"
+            className="space-y-3"
+          >
             <div>
               <label
-                htmlFor="login-identifier"
-                className="block text-[11px] font-bold text-[#28425C] mb-1"
+                htmlFor="tms-login-user"
+                className="block text-[11px] font-bold text-[#1E3A5F] mb-1"
               >
                 Usuário ou e-mail
               </label>
               <div className="relative">
-                <User className="w-3.5 h-3.5 text-[#45607B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <User className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
-                  id="login-identifier"
+                  id="tms-login-user"
+                  name="tms_user_identifier"
                   type="text"
-                  autoComplete="username"
+                  autoComplete="off"
+                  data-lpignore="true"
+                  data-form-type="other"
                   value={identifier}
                   onChange={(e) => {
                     setIdentifier(e.target.value);
                     if (error) setError(null);
                   }}
-                  placeholder="Ex.: joao.silva ou joao@empresa.com"
-                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-white text-[#0F172A] border border-[#8EA4BE] rounded-[2px] focus:outline-none focus:border-[#F26522]"
+                  placeholder="Digite seu usuário ou e-mail"
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-white text-[#0F172A] border border-[#94A3B8] rounded-[2px] focus:outline-none focus:ring-1 focus:ring-[#0F233A]/30 focus:border-[#0F233A]"
                 />
               </div>
             </div>
 
             <div>
               <label
-                htmlFor="login-password"
-                className="block text-[11px] font-bold text-[#28425C] mb-1"
+                htmlFor="tms-login-pass"
+                className="block text-[11px] font-bold text-[#1E3A5F] mb-1"
               >
                 Senha
               </label>
               <div className="relative">
-                <Lock className="w-3.5 h-3.5 text-[#45607B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Lock className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
-                  id="login-password"
+                  id="tms-login-pass"
+                  name="tms_user_password"
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="current-password"
                   value={password}
@@ -142,13 +192,13 @@ export function LoginView() {
                     if (error) setError(null);
                   }}
                   placeholder="Digite sua senha"
-                  className="w-full pl-8 pr-9 py-1.5 text-xs bg-white text-[#0F172A] border border-[#8EA4BE] rounded-[2px] focus:outline-none focus:border-[#F26522]"
+                  className="w-full pl-8 pr-9 py-1.5 text-xs bg-white text-[#0F172A] border border-[#94A3B8] rounded-[2px] focus:outline-none focus:ring-1 focus:ring-[#0F233A]/30 focus:border-[#0F233A]"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
                   aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#45607B] hover:text-[#162C42] cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F233A] cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
@@ -167,7 +217,11 @@ export function LoginView() {
             <button
               type="submit"
               disabled={busy}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-gradient-to-b from-[#FF7B3B] to-[#E55615] hover:from-[#F26522] hover:to-[#C8470F] border border-[#C2410C] rounded-[2px] shadow-[inset_0_1px_0_rgba(255,255,255,0.35)] transition-colors cursor-pointer disabled:opacity-60"
+              style={{
+                background: `linear-gradient(to bottom, ${primaryLight}, ${primaryDark})`,
+                borderColor: primaryBorder,
+              }}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white border rounded-[2px] shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] hover:brightness-95 transition cursor-pointer disabled:opacity-60"
             >
               <Lock className="w-3.5 h-3.5" />
               <span>{loadingMode === 'credentials' ? 'Entrando...' : 'Entrar com Usuário e Senha'}</span>
@@ -175,17 +229,17 @@ export function LoginView() {
             </button>
           </form>
 
-          <div className="my-3.5 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wide text-[#5B7A9E]">
-            <span className="h-[1px] flex-1 bg-[#B9CAE0]" />
+          <div className="my-3.5 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wide text-[#64748B]">
+            <span className="h-[1px] flex-1 bg-[#CBD5E1]" />
             <span>ou</span>
-            <span className="h-[1px] flex-1 bg-[#B9CAE0]" />
+            <span className="h-[1px] flex-1 bg-[#CBD5E1]" />
           </div>
 
           <button
             type="button"
             onClick={() => void handleGoogleSignIn()}
             disabled={busy}
-            className="w-full flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-[#173049] bg-white hover:bg-[#E7F0FA] border border-[#8EA4BE] rounded-[2px] transition-colors cursor-pointer disabled:opacity-60"
+            className="w-full flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-[#0F233A] bg-white hover:bg-[#EFF6FF] border border-[#94A3B8] rounded-[2px] transition-colors cursor-pointer disabled:opacity-60"
           >
             <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -208,28 +262,28 @@ export function LoginView() {
             <span>{loadingMode === 'google' ? 'Autenticando...' : 'Entrar com Google'}</span>
           </button>
 
-          <div className="mt-4 pt-3 border-t border-[#C5D4E5] grid grid-cols-2 gap-y-1.5 text-[11px] text-[#2B4662]">
+          <div className="mt-4 pt-3 border-t border-[#CBD5E1] grid grid-cols-2 gap-y-1.5 text-[11px] text-[#1E3A5F]">
             <div>
-              <span className="font-mono font-bold text-[#F26522]">#001</span> Emitir Minuta / CT-e
+              <span className="font-mono font-bold" style={{ color: primary }}>#001</span> Emitir Minuta / CT-e
             </div>
             <div>
-              <span className="font-mono font-bold text-[#F26522]">#126</span> Rastreamento
+              <span className="font-mono font-bold" style={{ color: primary }}>#126</span> Rastreamento
             </div>
             <div>
-              <span className="font-mono font-bold text-[#F26522]">#130</span> Controle de Viagens
+              <span className="font-mono font-bold" style={{ color: primary }}>#130</span> Controle de Viagens
             </div>
             <div>
-              <span className="font-mono font-bold text-[#F26522]">#910</span> Usuários &amp; Acesso
+              <span className="font-mono font-bold" style={{ color: primary }}>#910</span> Usuários &amp; Acesso
             </div>
           </div>
         </div>
 
-        <div className="px-4 py-2 bg-[#DCE6F2] border-t border-[#9EB4CF] flex items-center justify-between text-[11px] text-[#28425C]">
+        <div className="px-4 py-2 bg-[#E2E8F0] border-t border-[#CBD5E1] flex items-center justify-between text-[11px] text-[#334155]">
           <span className="inline-flex items-center gap-1.5 font-medium">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
             Acesso autenticado
           </span>
-          <span className="font-mono text-[#45607B]">Ctrl + Espaço</span>
+          <span className="font-mono text-[#475569]">Ctrl + Espaço</span>
         </div>
       </div>
     </div>

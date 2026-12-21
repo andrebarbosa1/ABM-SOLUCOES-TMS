@@ -621,6 +621,12 @@ export function AppMotoristaScreen({
   const handleConfirmPod = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!podMinuta) return;
+    if (podMinuta.status === 'entregue') {
+      onNotify('Esta entrega já foi baixada anteriormente.', 'error');
+      setPodMinuta(null);
+      await onRefresh();
+      return;
+    }
     if (!recebedorNome.trim()) {
       onNotify('Informe o nome de quem recebeu a carga.', 'error');
       return;
@@ -631,8 +637,9 @@ export function AppMotoristaScreen({
       const gpsSuffix = gpsText ? ` · GPS: ${gpsText}` : '';
       const obsSuffix = podObs.trim() ? ` · ${podObs.trim()}` : '';
       const sigSuffix = podSigUrl ? ' · Assinado digitalmente' : '';
+      const targetOwnerId = podMinuta.ownerId || uid;
       await addMinutaEventAndStatus(
-        uid,
+        targetOwnerId,
         podMinuta.id,
         'entregue',
         {
@@ -653,8 +660,31 @@ export function AppMotoristaScreen({
       setPodMinuta(null);
       await onRefresh();
       onNotify(`Entrega ${podMinuta.numero} baixada com sucesso!`);
-    } catch {
-      onNotify('Erro ao baixar entrega. Tente novamente.', 'error');
+    } catch (err) {
+      console.error('Erro ao baixar entrega (POD):', err);
+      const raw = err instanceof Error ? err.message : String(err);
+      let stepLabel = '';
+      try {
+        const parsed = JSON.parse(raw) as { path?: string; operationType?: string; error?: string };
+        if (parsed.path?.includes('/eventos/')) {
+          stepLabel = ' [evento]';
+        } else if (parsed.path?.startsWith('minutas/')) {
+          stepLabel = ' [minuta]';
+        }
+      } catch {
+        // non-JSON error
+      }
+      let detailMsg = `Erro ao baixar entrega${stepLabel}. Tente novamente.`;
+      if (raw.toLowerCase().includes('permission') || raw.includes('PERMISSION_DENIED')) {
+        detailMsg = `Sem permissão para baixar esta entrega${stepLabel}. Verifique seu acesso com a central.`;
+      } else if (raw.toLowerCase().includes('not-found') || raw.includes('NOT_FOUND')) {
+        detailMsg = 'Documento não encontrado no servidor. Atualize a lista de viagens.';
+      } else if (raw.toLowerCase().includes('offline') || raw.toLowerCase().includes('network')) {
+        detailMsg = 'Sem conexão com a internet. Tente novamente ao recuperar o sinal.';
+      } else if (raw.toLowerCase().includes('quota')) {
+        detailMsg = 'Limite diário do banco atingido. Avise o administrador da central.';
+      }
+      onNotify(detailMsg, 'error');
     } finally {
       setSavingPod(false);
     }
@@ -876,11 +906,11 @@ export function AppMotoristaScreen({
         <div className="bg-white rounded-2xl p-6 shadow-xl space-y-5 text-[#0F172A]">
           <div className="text-center space-y-2">
             <div className="w-14 h-14 rounded-2xl bg-[#232E36] border-2 border-[#F26522] flex items-center justify-center font-extrabold text-2xl text-white mx-auto shadow-md">
-              B
+              {(data.workspace?.companyName?.trim()?.[0] || 'T').toUpperCase()}
             </div>
             <div>
               <h1 className="text-lg font-extrabold text-[#173049] leading-tight">
-                Brudam Motorista
+                {data.workspace?.companyName ? `${data.workspace.companyName} · Motorista` : 'App do Motorista'}
               </h1>
               <p className="text-xs text-slate-600 mt-1 leading-relaxed">
                 Informe a <strong>placa do seu veículo</strong> cadastrada no sistema para ativar e vincular sua rota.
@@ -963,11 +993,11 @@ export function AppMotoristaScreen({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-[#F26522] flex items-center justify-center font-extrabold text-sm shrink-0">
-              B
+              {(data.workspace?.companyName?.trim()?.[0] || 'T').toUpperCase()}
             </div>
             <div className="min-w-0">
               <div className="text-[13px] font-bold leading-tight truncate">
-                Brudam Motorista
+                {data.workspace?.companyName ? `${data.workspace.companyName} · Motorista` : 'App do Motorista'}
               </div>
               <div className="text-[10px] text-slate-300 truncate">
                 {selectedDriver || 'Sem motorista'} · {selectedPlate || 'Sem placa'}
@@ -1376,22 +1406,12 @@ export function AppMotoristaScreen({
                         <Navigation className="w-3.5 h-3.5" />
                         Rota
                       </a>
-                      {!done && c.status !== 'em_rota' && (
-                        <button
-                          type="button"
-                          disabled={busyId === c.id}
-                          onClick={() => void handleColetaStatus(c, 'em_rota')}
-                          className="flex-1 py-1.5 px-2 rounded-lg bg-[#1565C0] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
-                        >
-                          A caminho
-                        </button>
-                      )}
                       {!done && (
                         <button
                           type="button"
                           disabled={busyId === c.id}
                           onClick={() => void handleColetaStatus(c, 'coletada')}
-                          className="flex-1 py-1.5 px-2 rounded-lg bg-emerald-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                          className="flex-1 py-1.5 px-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
                         >
                           Coletada
                         </button>
@@ -2208,7 +2228,7 @@ export function AppMotoristaScreen({
 
           <Panel className="p-5 overflow-hidden">
             <h2 className="text-sm font-bold text-[#1E293B] mb-2 break-words">
-              Integrado em tempo real ao Brudam TMS
+              Integrado em tempo real ao {data.workspace?.companyName || 'TMS'}
             </h2>
             <p className="text-xs text-slate-700 leading-relaxed break-words">
               Tudo o que o motorista realiza neste aplicativo atualiza instantaneamente as telas de
@@ -2220,7 +2240,7 @@ export function AppMotoristaScreen({
                   <Truck className="w-3.5 h-3.5 text-[#1565C0] shrink-0" /> Coletas (#382)
                 </div>
                 <p className="text-[11px] text-slate-700 mt-1">
-                  Botões &ldquo;A caminho&rdquo; e &ldquo;Coletado&rdquo;, além de rota direta no Google Maps.
+                  Opção &ldquo;Coletada&rdquo; para confirmação de retirada, além de rota direta no Google Maps.
                 </p>
               </div>
               <div className="border border-[#CBD5E1] rounded p-3 bg-[#F8FAFC]">

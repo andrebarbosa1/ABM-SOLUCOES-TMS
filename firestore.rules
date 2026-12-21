@@ -102,11 +102,41 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidHexColor(val) {
+      return val is string && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidLogoUrl(val) {
+      return val is string && (
+        val == ''
+        || (val.size() <= 120000 && (
+          val.matches('^https://.*')
+          || val.matches('^data:image/(png|jpeg|jpg|webp);base64,.*')
+        ))
+      );
+    }
+
+    function isValidBranding(data) {
+      return data.keys().hasAll(['ownerId', 'nomeEmpresa', 'corPrimaria', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'nomeEmpresa', 'nomeSistema', 'subtitulo', 'logoUrl', 'corPrimaria', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && isStr(data.nomeEmpresa, 1, 80)
+        && isOptStr(data, 'nomeSistema', 100)
+        && isOptStr(data, 'subtitulo', 120)
+        && (!('logoUrl' in data) || isValidLogoUrl(data.logoUrl))
+        && isValidHexColor(data.corPrimaria)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidWorkspace(data) {
       return data.keys().hasAll(['ownerId', 'companyName', 'seeded', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'companyName', 'cnpj', 'rntrc', 'city', 'state', 'ie', 'telefone', 'seguradoraPadrao', 'apolicePadrao', 'proximoMinuta', 'proximoColeta', 'proximoManifesto', 'proximoFatura', 'seeded', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'companyName', 'nomeSistema', 'logoUrl', 'corPrimaria', 'cnpj', 'rntrc', 'city', 'state', 'ie', 'telefone', 'seguradoraPadrao', 'apolicePadrao', 'proximoMinuta', 'proximoColeta', 'proximoManifesto', 'proximoFatura', 'seeded', 'createdAt', 'updatedAt'])
         && ownerMatchesAuth(data)
         && isStr(data.companyName, 1, 120)
+        && isOptStr(data, 'nomeSistema', 100)
+        && (!('logoUrl' in data) || isValidLogoUrl(data.logoUrl))
+        && (!('corPrimaria' in data) || data.corPrimaria == '' || isValidHexColor(data.corPrimaria))
         && isOptStr(data, 'cnpj', 20)
         && isOptStr(data, 'rntrc', 20)
         && isOptStr(data, 'city', 80)
@@ -469,8 +499,25 @@ service cloud.firestore {
           || incoming().diff(existing()).affectedKeys().hasOnly(['proximoColeta', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['proximoManifesto', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['proximoFatura', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['companyName', 'cnpj', 'rntrc', 'city', 'state', 'ie', 'telefone', 'seguradoraPadrao', 'apolicePadrao', 'proximoMinuta', 'proximoColeta', 'proximoManifesto', 'proximoFatura', 'seeded', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['companyName', 'nomeSistema', 'logoUrl', 'corPrimaria', 'cnpj', 'rntrc', 'city', 'state', 'ie', 'telefone', 'seguradoraPadrao', 'apolicePadrao', 'proximoMinuta', 'proximoColeta', 'proximoManifesto', 'proximoFatura', 'seeded', 'updatedAt'])
         );
+      allow delete: if false;
+    }
+
+    match /branding/{brandingId} {
+      allow get: if isValidId(brandingId);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(brandingId)
+        && isValidBranding(incoming())
+        && isWorkspaceAdmin(incoming().ownerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(brandingId)
+        && isValidBranding(incoming())
+        && isWorkspaceAdmin(existing().ownerId)
+        && ownerAndCreatedImmutable()
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nomeEmpresa', 'nomeSistema', 'subtitulo', 'logoUrl', 'corPrimaria', 'updatedAt']);
       allow delete: if false;
     }
 
@@ -594,11 +641,17 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isSignedIn() && isValidId(minutaId)
-        && isValidMinuta(incoming())
         && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && !(existing().status in ['entregue', 'cancelada'])
         && incoming().updatedAt == request.time
+        && incoming().status in ['emitida', 'em_transito', 'saiu_entrega', 'entregue', 'ocorrencia', 'cancelada']
+        && isOptStr(incoming(), 'recebedorNome', 120)
+        && isOptStr(incoming(), 'recebedorDoc', 30)
+        && isOptStr(incoming(), 'dataEntrega', 30)
+        && isOptStr(incoming(), 'comprovanteNome', 120)
+        && isOptStr(incoming(), 'previsaoEntrega', 20)
+        && isOptStr(incoming(), 'observacoes', 500)
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'recebedorNome', 'recebedorDoc', 'dataEntrega', 'comprovanteNome', 'updatedAt'])
@@ -617,7 +670,11 @@ service cloud.firestore {
         allow create: if isSignedIn() && isValidId(minutaId) && isValidId(eventoId)
           && isValidMinutaEvento(incoming())
           && incoming().createdAt == request.time
-          && isWorkspaceMember(getAfter(/databases/$(database)/documents/minutas/$(minutaId)).data.ownerId);
+          && (
+            (exists(/databases/$(database)/documents/minutas/$(minutaId))
+              && get(/databases/$(database)/documents/minutas/$(minutaId)).data.ownerId == incoming().ownerId)
+            || getAfter(/databases/$(database)/documents/minutas/$(minutaId)).data.ownerId == incoming().ownerId
+          );
         allow update: if false;
         allow delete: if false;
       }

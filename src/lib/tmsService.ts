@@ -398,33 +398,44 @@ export async function addMinutaEventAndStatus(
   },
 ): Promise<void> {
   const eventId = generateDocId('EV');
-  const path = `minutas/${minutaId}`;
-  try {
-    const batch = writeBatch(db);
-    if (nextStatus) {
-      const updatePayload: Record<string, unknown> = {
-        status: nextStatus,
-        updatedAt: serverTimestamp(),
-      };
-      if (pod && nextStatus === 'entregue') {
-        if (pod.recebedorNome) updatePayload.recebedorNome = clampStr(pod.recebedorNome, 120);
-        if (pod.recebedorDoc) updatePayload.recebedorDoc = clampStr(pod.recebedorDoc, 30);
-        if (pod.dataEntrega) updatePayload.dataEntrega = clampStr(pod.dataEntrega, 30);
-        if (pod.comprovanteNome) updatePayload.comprovanteNome = clampStr(pod.comprovanteNome, 120);
-      }
-      batch.update(doc(db, 'minutas', minutaId), updatePayload);
+  const minutaPath = `minutas/${minutaId}`;
+  const eventPath = `minutas/${minutaId}/eventos/${eventId}`;
+
+  if (nextStatus) {
+    const updatePayload: Record<string, unknown> = {
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    };
+    if (pod && nextStatus === 'entregue') {
+      const nome = clampStr(pod.recebedorNome, 120);
+      const docNum = clampStr(pod.recebedorDoc, 30);
+      const dataEnt = clampStr(pod.dataEntrega, 30);
+      const comp = clampStr(pod.comprovanteNome, 120);
+      if (nome) updatePayload.recebedorNome = nome;
+      if (docNum) updatePayload.recebedorDoc = docNum;
+      if (dataEnt) updatePayload.dataEntrega = dataEnt;
+      if (comp) updatePayload.comprovanteNome = comp;
     }
-    batch.set(doc(db, 'minutas', minutaId, 'eventos', eventId), {
+    try {
+      await updateDoc(doc(db, 'minutas', minutaId), updatePayload);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, minutaPath);
+    }
+  }
+
+  const safeCodigo = clampStr(event.codigo, 16) || '01';
+  const safeTitulo = clampStr(event.titulo, 120);
+  try {
+    await setDoc(doc(db, 'minutas', minutaId, 'eventos', eventId), {
       ownerId: uid,
-      codigo: clampStr(event.codigo, 16),
-      titulo: clampStr(event.titulo, 120),
+      codigo: safeCodigo,
+      titulo: safeTitulo.length >= 2 ? safeTitulo : 'Atualização de status',
       local: clampStr(event.local, 90),
       detalhe: clampStr(event.detalhe, 300),
       createdAt: serverTimestamp(),
     });
-    await batch.commit();
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, path);
+    handleFirestoreError(err, OperationType.CREATE, eventPath);
   }
 }
 

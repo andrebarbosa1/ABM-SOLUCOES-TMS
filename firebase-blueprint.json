@@ -7,6 +7,9 @@
       "properties": {
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "companyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nomeSistema": { "type": "string", "maxLength": 100 },
+        "logoUrl": { "type": "string", "maxLength": 120000 },
+        "corPrimaria": { "type": "string", "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
         "cnpj": { "type": "string", "maxLength": 20 },
         "rntrc": { "type": "string", "maxLength": 20 },
         "city": { "type": "string", "maxLength": 80 },
@@ -392,6 +395,22 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "workspaceOwnerId", "authUid", "nome", "username", "email", "cargo", "permissoesExtras", "permissoesBloqueadas", "ativo", "createdAt", "updatedAt"]
+    },
+    "Branding": {
+      "title": "Branding",
+      "description": "Configuração pública de identidade visual (white-label) exibida na tela de autenticação e cabeçalho.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nomeEmpresa": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "nomeSistema": { "type": "string", "maxLength": 100 },
+        "subtitulo": { "type": "string", "maxLength": 120 },
+        "logoUrl": { "type": "string", "maxLength": 120000 },
+        "corPrimaria": { "type": "string", "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "nomeEmpresa", "corPrimaria", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -462,6 +481,10 @@
     "/app_users/{userId}": {
       "schema": { "$ref": "#/entities/AppUser" },
       "description": "Usuários internos do TMS, cargos e permissões individuais por tela (tela 910)."
+    },
+    "/branding/{brandingId}": {
+      "schema": { "$ref": "#/entities/Branding" },
+      "description": "Identidade visual pública (nome da empresa, nome do sistema, logo e cor primária) para login e interface."
     }
   }
 }

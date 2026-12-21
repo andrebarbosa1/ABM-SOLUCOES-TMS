@@ -98,7 +98,7 @@ export function DriverAppShareContent({
     const phone = normalizeWhatsPhone(targetDriver?.telefone);
     const greeting = targetDriver ? `Olá, ${targetDriver.nome.split(' ')[0]}!` : 'Olá!';
     const msg =
-      `${greeting} Baixe e instale o *Brudam Motorista* pelo link:\n${driverAppUrl}\n\n` +
+      `${greeting} Baixe e instale o *App do Motorista* pelo link:\n${driverAppUrl}\n\n` +
       'Ao abrir o app pela primeira vez, digite a *placa do seu veículo* cadastrada no sistema para vincular automaticamente suas viagens, entregas e coletas.';
     return phone
       ? `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`
@@ -309,7 +309,7 @@ export function DriverAppShareModal({
               B
             </div>
             <div>
-              <div className="text-xs font-bold">Baixar App do Motorista (Brudam Mobile)</div>
+              <div className="text-xs font-bold">Baixar App do Motorista (Mobile)</div>
               <div className="text-[10px] text-slate-300">
                 QR Code e link direto com ativação obrigatória pela placa do veículo
               </div>

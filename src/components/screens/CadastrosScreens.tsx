@@ -64,6 +64,7 @@ export function ClientesScreen({
   const [editingClientId, setEditingClientId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterTipo, setFilterTipo] = useState<'todos' | Client['tipo']>('todos');
+  const [docType, setDocType] = useState<'cnpj' | 'cpf'>('cnpj');
   const [razaoSocial, setRazaoSocial] = useState('');
   const [nomeFantasia, setNomeFantasia] = useState('');
   const [documento, setDocumento] = useState('');
@@ -79,6 +80,7 @@ export function ClientesScreen({
 
   const resetForm = () => {
     setEditingClientId(null);
+    setDocType('cnpj');
     setRazaoSocial('');
     setNomeFantasia('');
     setDocumento('');
@@ -97,10 +99,12 @@ export function ClientesScreen({
   };
 
   const openEditModal = (c: Client) => {
+    const docDigits = c.documento.replace(/\D/g, '');
     setEditingClientId(c.id);
+    setDocType(docDigits.length === 11 ? 'cpf' : 'cnpj');
     setRazaoSocial(c.razaoSocial);
     setNomeFantasia(c.nomeFantasia ?? '');
-    setDocumento(c.documento);
+    setDocumento(formatCpfOrCnpj(c.documento));
     setTipo(c.tipo);
     setCep(c.cep ?? '');
     setEndereco(c.endereco ?? '');
@@ -109,6 +113,16 @@ export function ClientesScreen({
     setTelefone(c.telefone ?? '');
     setEmail(c.email ?? '');
     setModalOpen(true);
+  };
+
+  const handleDocTypeChange = (next: 'cnpj' | 'cpf') => {
+    setDocType(next);
+    const digits = documento.replace(/\D/g, '');
+    if (next === 'cpf') {
+      setDocumento(formatCpfOrCnpj(digits.slice(0, 11)));
+    } else {
+      setDocumento(formatCpfOrCnpj(digits.slice(0, 14)));
+    }
   };
 
   const filteredClients = useMemo(() => {
@@ -165,15 +179,21 @@ export function ClientesScreen({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (documento.trim().length < 11) {
-      onNotify('Informe um CPF ou CNPJ válido (mínimo 11 caracteres).', 'error');
+    const docDigits = documento.replace(/\D/g, '');
+    if (docType === 'cpf' && docDigits.length !== 11) {
+      onNotify('Informe um CPF válido com 11 dígitos.', 'error');
+      return;
+    }
+    if (docType === 'cnpj' && docDigits.length !== 14) {
+      onNotify('Informe um CNPJ válido com 14 dígitos (ou selecione Pessoa Física / CPF).', 'error');
       return;
     }
     setSaving(true);
+    const formattedDoc = formatCpfOrCnpj(docDigits);
     const payload = {
       razaoSocial: clampStr(razaoSocial, 140),
       nomeFantasia: clampStr(nomeFantasia, 100),
-      documento: clampStr(documento, 20),
+      documento: clampStr(formattedDoc || documento, 20),
       tipo,
       cep: clampStr(cep, 12),
       endereco: clampStr(endereco, 180),
@@ -319,6 +339,9 @@ export function ClientesScreen({
                     </td>
                     <td className="py-2.5 px-4 font-mono tabular-nums text-[#0F172A] whitespace-nowrap">
                       {c.documento}
+                      <span className="ml-1.5 text-[10px] font-sans font-bold text-[#45607B]">
+                        {c.documento.replace(/\D/g, '').length === 11 ? 'PF' : 'PJ'}
+                      </span>
                     </td>
                     <td className="py-2.5 px-4 text-[#1E3B59] font-medium whitespace-nowrap">
                       {CLIENT_TIPO_LABEL[c.tipo]}
@@ -374,25 +397,52 @@ export function ClientesScreen({
       <ModalShell
         open={modalOpen}
         title={editingClientId ? 'Editar Cliente / Parceiro' : 'Novo Cliente / Parceiro'}
-        subtitle="Use a busca automática de CNPJ ou CEP para preencher em segundos"
+        subtitle="Cadastre Pessoa Jurídica (CNPJ com consulta automática) ou Pessoa Física (CPF)"
         onClose={() => {
           setModalOpen(false);
           resetForm();
         }}
       >
         <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="flex items-center gap-2 p-2 bg-[#F4F8FD] border border-[#CBD5E1] rounded-[2px]">
+            <span className="text-[11px] font-bold text-[#1E3B59] mr-1">Tipo de pessoa:</span>
+            <button
+              type="button"
+              onClick={() => handleDocTypeChange('cnpj')}
+              className={`px-3 py-1 text-[11px] font-bold rounded-[2px] border cursor-pointer transition-colors ${
+                docType === 'cnpj'
+                  ? 'bg-[#1D3550] text-white border-[#0F243B]'
+                  : 'bg-white text-[#1E3B59] border-[#9BB0C6] hover:bg-[#EAF1FA]'
+              }`}
+            >
+              Pessoa Jurídica (CNPJ)
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDocTypeChange('cpf')}
+              className={`px-3 py-1 text-[11px] font-bold rounded-[2px] border cursor-pointer transition-colors ${
+                docType === 'cpf'
+                  ? 'bg-[#1D3550] text-white border-[#0F243B]'
+                  : 'bg-white text-[#1E3B59] border-[#9BB0C6] hover:bg-[#EAF1FA]'
+              }`}
+            >
+              Pessoa Física (CPF)
+            </button>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Razão social" required>
+            <Field label={docType === 'cpf' ? 'Nome completo' : 'Razão social'} required>
               <input
                 type="text"
                 required
                 maxLength={140}
                 value={razaoSocial}
                 onChange={(e) => setRazaoSocial(e.target.value)}
+                placeholder={docType === 'cpf' ? 'Ex.: João da Silva' : 'Ex.: Empresa Ltda'}
                 className={inputCls}
               />
             </Field>
-            <Field label="Nome fantasia">
+            <Field label={docType === 'cpf' ? 'Apelido / Referência' : 'Nome fantasia'}>
               <input
                 type="text"
                 maxLength={100}
@@ -401,28 +451,39 @@ export function ClientesScreen({
                 className={inputCls}
               />
             </Field>
-            <Field label="CNPJ / CPF" required>
+            <Field
+              label={docType === 'cpf' ? 'CPF' : 'CNPJ'}
+              hint={docType === 'cpf' ? '11 dígitos — use a busca de CEP ao lado para o endereço' : undefined}
+              required
+            >
               <div className="flex gap-1.5">
                 <input
                   type="text"
                   required
                   minLength={11}
-                  maxLength={20}
+                  maxLength={docType === 'cpf' ? 14 : 18}
                   value={documento}
-                  onChange={(e) => setDocumento(formatCpfOrCnpj(e.target.value))}
-                  placeholder="00.000.000/0001-00"
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '');
+                    setDocumento(
+                      formatCpfOrCnpj(docType === 'cpf' ? digits.slice(0, 11) : digits.slice(0, 14)),
+                    );
+                  }}
+                  placeholder={docType === 'cpf' ? '000.000.000-00' : '00.000.000/0001-00'}
                   className={`${inputCls} font-mono`}
                 />
-                <button
-                  type="button"
-                  onClick={() => void handleLookupCnpj()}
-                  disabled={loadingLookup}
-                  className={btnSecondaryCls}
-                  title="Buscar dados do CNPJ"
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  CNPJ
-                </button>
+                {docType === 'cnpj' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleLookupCnpj()}
+                    disabled={loadingLookup}
+                    className={btnSecondaryCls}
+                    title="Buscar dados do CNPJ"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    CNPJ
+                  </button>
+                )}
               </div>
             </Field>
             <Field label="Tipo de cadastro">

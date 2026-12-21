@@ -84,7 +84,7 @@ export function VolumeLabelsModal({
   const totalVolumes = Math.max(1, Math.round(minuta.volumes || 1));
   const maxRendered = Math.min(totalVolumes, 20);
   const labels = Array.from({ length: maxRendered }, (_, i) => i + 1);
-  const company = workspace?.companyName || 'Brudam TMS';
+  const company = workspace?.companyName || 'Transportadora';
 
   const handlePrint = () => {
     window.print();
@@ -248,7 +248,7 @@ export function RomaneioColetaModal({
     <div className="space-y-4 text-[#0F172A]">
       <div className="flex items-start justify-between border-b-2 border-[#1E293B] pb-3">
         <div>
-          <div className="text-base font-bold">{workspace?.companyName || 'Brudam TMS'}</div>
+          <div className="text-base font-bold">{workspace?.companyName || 'Transportadora'}</div>
           <div className="text-[11px] text-slate-600">
             {workspace?.cnpj ? `CNPJ: ${workspace.cnpj}` : 'Transportadora'}
             {workspace?.rntrc ? ` · RNTRC: ${workspace.rntrc}` : ''}
@@ -367,7 +367,7 @@ export function ManifestoPrintModal({
     <div className="space-y-4 text-[#0F172A]">
       <div className="flex items-start justify-between border-b-2 border-[#1E293B] pb-3">
         <div>
-          <div className="text-base font-bold">{workspace?.companyName || 'Brudam TMS'}</div>
+          <div className="text-base font-bold">{workspace?.companyName || 'Transportadora'}</div>
           <div className="text-[11px] text-slate-600">
             {workspace?.cnpj ? `CNPJ: ${workspace.cnpj}` : 'Transportadora'}
             {workspace?.ie ? ` · IE: ${workspace.ie}` : ''}
