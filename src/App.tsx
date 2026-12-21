@@ -27,11 +27,14 @@ import {
   Smartphone,
   Star,
   Truck,
+  UserCog,
   Users,
   Wrench,
   X,
 } from 'lucide-react';
 import { auth } from './lib/firebase';
+import { getEffectiveScreens, ROLE_META } from './lib/permissions';
+import { getMyAppUserProfile } from './lib/userService';
 import {
   createColetaFromCotacao,
   loadAllTmsData,
@@ -47,6 +50,7 @@ import {
   todayISO,
 } from './lib/tmsUtils';
 import {
+  AppUser,
   Cotacao,
   CotacaoApprovalChannel,
   CrmUsuario,
@@ -82,6 +86,7 @@ import { FinanceiroScreen } from './components/screens/FinanceiroScreen';
 import { FechamentoScreen } from './components/screens/FechamentoScreen';
 import { AppMotoristaScreen } from './components/screens/AppMotoristaScreen';
 import { ConfiguracoesScreen } from './components/screens/ConfiguracoesScreen';
+import { UsuariosPermissoesScreen } from './components/screens/UsuariosPermissoesScreen';
 
 type MdiMode = 'tabbed' | 'windowed';
 
@@ -107,7 +112,7 @@ const COMMERCIAL_ALLOWED_CODES: ScreenCode[] = ['230', '210', '410', '126', '127
 const DEFAULT_FAVORITES: ScreenCode[] = ['000', '001', '126', '129', '130', '131', '382', '210', '230', '410', '610', '700'];
 
 const DESKTOP_SHORTCUTS: ScreenCode[] = [
-  '000', '001', '126', '127', '129', '130', '131', '382', '210', '230', '410', '437', '610', '700', '900',
+  '000', '001', '126', '127', '129', '130', '131', '382', '210', '230', '410', '437', '610', '700', '900', '910',
 ];
 
 function getScreenIcon(code: ScreenCode, className = 'w-4 h-4') {
@@ -150,6 +155,8 @@ function getScreenIcon(code: ScreenCode, className = 'w-4 h-4') {
       return <Smartphone className={`${className} text-[#F26522]`} />;
     case '900':
       return <Settings className={`${className} text-[#475569]`} />;
+    case '910':
+      return <UserCog className={`${className} text-[#1565C0]`} />;
     default:
       return <AppWindow className={`${className} text-[#1565C0]`} />;
   }
@@ -227,6 +234,10 @@ function makeDefaultGeom(
 function TmsWorkspace() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [appUserProfile, setAppUserProfile] = useState<AppUser | null>(null);
+  const [profileLoaded, setProfileLoaded] = useState(false);
+  const [workspaceOwnerId, setWorkspaceOwnerId] = useState<string | null>(null);
+  const [isWorkspaceOwner, setIsWorkspaceOwner] = useState(false);
   const [data, setData] = useState<TmsDataState>(EMPTY_DATA);
   const [loadingData, setLoadingData] = useState(false);
   const [dataLoaded, setDataLoaded] = useState(false);
@@ -289,7 +300,45 @@ function TmsWorkspace() {
       setAuthReady(true);
       if (nextUser) {
         setFavoriteScreens(loadFavoritesLocal(nextUser.uid));
+        setProfileLoaded(false);
+        setData(EMPTY_DATA);
+        setDataLoaded(false);
+        void (async () => {
+          try {
+            const profile = await getMyAppUserProfile(nextUser.uid);
+            setAppUserProfile(profile);
+            setWorkspaceOwnerId(profile?.workspaceOwnerId ?? nextUser.uid);
+            setIsWorkspaceOwner(!profile);
+            const effective = getEffectiveScreens(profile, !profile);
+            if (effective.length > 0 && !effective.includes('000')) {
+              const first = effective[0];
+              setOpenTabs([first]);
+              setActiveScreen(first);
+              setWindowGeoms({
+                [first]: {
+                  x: 24,
+                  y: 18,
+                  w: 1020,
+                  h: 580,
+                  zIndex: 10,
+                  minimized: false,
+                  maximized: loadMdiModeLocal() === 'tabbed',
+                },
+              });
+            }
+          } catch {
+            setAppUserProfile(null);
+            setWorkspaceOwnerId(nextUser.uid);
+            setIsWorkspaceOwner(true);
+          } finally {
+            setProfileLoaded(true);
+          }
+        })();
       } else {
+        setAppUserProfile(null);
+        setProfileLoaded(false);
+        setWorkspaceOwnerId(null);
+        setIsWorkspaceOwner(false);
         setData(EMPTY_DATA);
         setDataLoaded(false);
         setActiveCrmUser(null);
@@ -312,11 +361,31 @@ function TmsWorkspace() {
     return unsub;
   }, []);
 
+  const effectiveOwnerId = workspaceOwnerId ?? user?.uid ?? '';
+  const operatorDisplayName =
+    appUserProfile?.nome || user?.displayName || user?.email?.split('@')[0] || 'Operador';
+  const currentRoleLabel = isWorkspaceOwner
+    ? 'Proprietário'
+    : appUserProfile
+      ? ROLE_META[appUserProfile.cargo].label
+      : 'Usuário';
+
+  const allowedByRole = useMemo(
+    () => getEffectiveScreens(appUserProfile, isWorkspaceOwner),
+    [appUserProfile, isWorkspaceOwner],
+  );
+  const allowedByRoleSet = useMemo(() => new Set<ScreenCode>(allowedByRole), [allowedByRole]);
+  const isMotoristaOnly =
+    !isWorkspaceOwner &&
+    appUserProfile !== null &&
+    allowedByRole.length === 1 &&
+    allowedByRole[0] === '700';
+
   const refreshData = useCallback(async () => {
-    if (!user) return;
+    if (!user || !effectiveOwnerId || (appUserProfile && !appUserProfile.ativo)) return;
     setLoadingData(true);
     try {
-      const loaded = await loadAllTmsData(user.uid, user.displayName);
+      const loaded = await loadAllTmsData(effectiveOwnerId, operatorDisplayName);
       setData(loaded);
       setDataLoaded(true);
     } catch {
@@ -324,13 +393,14 @@ function TmsWorkspace() {
     } finally {
       setLoadingData(false);
     }
-  }, [user, notify]);
+  }, [user, effectiveOwnerId, appUserProfile, operatorDisplayName, notify]);
 
   useEffect(() => {
-    if (authReady && user) {
+    if (authReady && user && profileLoaded && effectiveOwnerId) {
+      if (appUserProfile && !appUserProfile.ativo) return;
       void refreshData();
     }
-  }, [authReady, user, refreshData]);
+  }, [authReady, user, profileLoaded, effectiveOwnerId, appUserProfile, refreshData]);
 
   // Keep activeCrmUser synced with latest Firestore record
   useEffect(() => {
@@ -490,10 +560,10 @@ function TmsWorkspace() {
   }, [data.ocorrencias, data.manifestos, data.coletas, data.financeiro, commercialOnlyMode]);
 
   const handleSeedDemo = async () => {
-    if (!user || seeding || data.workspace?.seeded) return;
+    if (!user || !effectiveOwnerId || seeding || data.workspace?.seeded) return;
     setSeeding(true);
     try {
-      await seedDemoWorkspace(user.uid);
+      await seedDemoWorkspace(effectiveOwnerId);
       await refreshData();
       notify('Base de demonstração carregada com 10 registros.');
     } catch {
@@ -552,13 +622,17 @@ function TmsWorkspace() {
 
   const handleNavigate = useCallback(
     (code: ScreenCode) => {
+      if (!allowedByRoleSet.has(code)) {
+        notify(`Acesso à rotina #${code} não está liberado para o seu usuário.`, 'error');
+        return;
+      }
       if (commercialOnlyMode && !COMMERCIAL_ALLOWED_CODES.includes(code)) {
         notify(`Rotina #${code} bloqueada na Área Exclusiva Comercial.`, 'error');
         return;
       }
       openScreenRaw(code);
     },
-    [commercialOnlyMode, notify, openScreenRaw],
+    [allowedByRoleSet, commercialOnlyMode, notify, openScreenRaw],
   );
 
   const handleToggleCommercialMode = useCallback(
@@ -810,7 +884,51 @@ function TmsWorkspace() {
     );
   }
 
-  if (isDriverStandaloneApp) {
+  if (!profileLoaded) {
+    return (
+      <div className="min-h-screen brudam-desktop-canvas flex items-center justify-center">
+        <div className="bg-[#F2F6FB] border border-[#6E8EB4] px-5 py-3 rounded-[2px] brudam-window-shadow text-xs font-semibold text-[#173049]">
+          Verificando permissões do usuário...
+        </div>
+      </div>
+    );
+  }
+
+  if (appUserProfile && !appUserProfile.ativo) {
+    return (
+      <div className="min-h-screen brudam-desktop-canvas flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-[#EBF1F8] border border-[#5B7A9E] rounded-[2px] brudam-window-shadow overflow-hidden">
+          <div className="brudam-titlebar-active px-3 py-1.5 flex items-center gap-2">
+            <span className="w-4 h-4 rounded-[2px] bg-[#F26522] text-white text-[10px] font-extrabold flex items-center justify-center">
+              B
+            </span>
+            <span className="text-[12px] font-bold text-[#0E233A]">Acesso Bloqueado</span>
+          </div>
+          <div className="p-5 bg-white space-y-3 text-center">
+            <div className="w-10 h-10 rounded-full bg-red-50 border border-red-200 flex items-center justify-center mx-auto text-red-700">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <h2 className="text-sm font-bold text-[#0F2438]">
+              Sua conta está temporariamente bloqueada
+            </h2>
+            <p className="text-xs text-[#45607B] leading-relaxed">
+              O usuário <span className="font-mono font-bold text-[#173049]">{appUserProfile.username}</span> está inativo no momento. Solicite a liberação ao administrador da transportadora.
+            </p>
+            <button
+              type="button"
+              onClick={() => void signOut(auth)}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white bg-[#232E36] hover:bg-[#173049] rounded-[2px] cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Sair e trocar de usuário
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (isDriverStandaloneApp || isMotoristaOnly) {
     return (
       <div className="min-h-screen bg-[#232E36] text-[#0F172A]">
         {!dataLoaded && !data.workspace ? (
@@ -824,13 +942,25 @@ function TmsWorkspace() {
           </div>
         ) : (
           <AppMotoristaScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             data={data}
             onRefresh={refreshData}
             onNotify={notify}
             fullscreen
             standalone
           />
+        )}
+
+        {isMotoristaOnly && (
+          <button
+            type="button"
+            onClick={() => void signOut(auth)}
+            title="Sair da conta"
+            className="fixed bottom-3 right-3 z-[110] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#232E36]/90 text-white border border-white/20 text-[11px] font-bold shadow-lg hover:bg-red-700 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Sair
+          </button>
         )}
 
         {toast && (
@@ -859,22 +989,21 @@ function TmsWorkspace() {
     );
   }
 
-  const allowedScreenSet = commercialOnlyMode ? new Set<ScreenCode>(COMMERCIAL_ALLOWED_CODES) : null;
-  const visibleScreens = allowedScreenSet
-    ? SCREENS.filter((s) => allowedScreenSet.has(s.code))
-    : SCREENS;
+  const effectiveAllowedCodes: ScreenCode[] = commercialOnlyMode
+    ? COMMERCIAL_ALLOWED_CODES.filter((c) => allowedByRoleSet.has(c))
+    : allowedByRole;
+  const allowedScreenSet = new Set<ScreenCode>(effectiveAllowedCodes);
+  const visibleScreens = SCREENS.filter((s) => allowedScreenSet.has(s.code));
   const visibleModules = SCREEN_MODULES.filter((mod) =>
     visibleScreens.some((s) => s.module === mod),
   );
-  const visibleFavorites = allowedScreenSet
-    ? COMMERCIAL_ALLOWED_CODES
-    : favoriteScreens;
-  const visibleDesktopShortcuts = allowedScreenSet
-    ? COMMERCIAL_ALLOWED_CODES
-    : DESKTOP_SHORTCUTS;
-  const visibleOpenTabs = allowedScreenSet
-    ? openTabs.filter((c) => allowedScreenSet.has(c))
-    : openTabs;
+  const visibleFavorites = (commercialOnlyMode ? COMMERCIAL_ALLOWED_CODES : favoriteScreens).filter(
+    (c) => allowedScreenSet.has(c),
+  );
+  const visibleDesktopShortcuts = (
+    commercialOnlyMode ? COMMERCIAL_ALLOWED_CODES : DESKTOP_SHORTCUTS
+  ).filter((c) => allowedScreenSet.has(c));
+  const visibleOpenTabs = openTabs.filter((c) => allowedScreenSet.has(c));
 
   const activeMeta = activeScreen ? SCREENS.find((s) => s.code === activeScreen) : null;
   const anyVisibleMaximized =
@@ -903,7 +1032,7 @@ function TmsWorkspace() {
       case '001':
         return (
           <EmitirMinutaScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             data={data}
             prefill={prefill}
             onClearPrefill={() => setPrefill(null)}
@@ -917,7 +1046,7 @@ function TmsWorkspace() {
       case '126':
         return (
           <RastreamentoScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             data={data}
             onRefresh={refreshData}
             onNotify={notify}
@@ -929,7 +1058,7 @@ function TmsWorkspace() {
       case '127':
         return (
           <PortalRastreioScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             minutas={data.minutas}
             onNotify={notify}
             isFavorite={isFav}
@@ -939,7 +1068,7 @@ function TmsWorkspace() {
       case '129':
         return (
           <ManifestosScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             data={data}
             onRefresh={refreshData}
             onNotify={notify}
@@ -950,8 +1079,8 @@ function TmsWorkspace() {
       case '130':
         return (
           <ControleViagensScreen
-            uid={user.uid}
-            operatorName={user.displayName || user.email?.split('@')[0] || 'Operador'}
+            uid={effectiveOwnerId}
+            operatorName={operatorDisplayName}
             data={data}
             onRefresh={refreshData}
             onNotify={notify}
@@ -963,7 +1092,7 @@ function TmsWorkspace() {
       case '131':
         return (
           <CriarViagemScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             data={data}
             onRefresh={refreshData}
             onNotify={notify}
@@ -975,7 +1104,7 @@ function TmsWorkspace() {
       case '382':
         return (
           <ColetasScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             data={data}
             onRefresh={refreshData}
             onNotify={notify}
@@ -987,7 +1116,7 @@ function TmsWorkspace() {
       case '210':
         return (
           <CotacoesScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             data={data}
             onRefresh={refreshData}
             onNotify={notify}
@@ -998,7 +1127,7 @@ function TmsWorkspace() {
       case '220':
         return (
           <TabelasScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             data={data}
             onRefresh={refreshData}
             onNotify={notify}
@@ -1007,7 +1136,7 @@ function TmsWorkspace() {
       case '230':
         return (
           <CrmComercialScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             operatorEmail={user.email ?? ''}
             data={data}
             activeCrmUser={activeCrmUser}
@@ -1023,7 +1152,7 @@ function TmsWorkspace() {
       case '410':
         return (
           <ClientesScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             data={data}
             onRefresh={refreshData}
             onNotify={notify}
@@ -1034,7 +1163,7 @@ function TmsWorkspace() {
       case '437':
         return (
           <VeiculosScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             data={data}
             onRefresh={refreshData}
             onNotify={notify}
@@ -1045,7 +1174,7 @@ function TmsWorkspace() {
       case '438':
         return (
           <AbastecimentosScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             abastecimentos={data.abastecimentos}
             vehicles={data.vehicles}
             onChanged={refreshData}
@@ -1057,7 +1186,7 @@ function TmsWorkspace() {
       case '439':
         return (
           <ManutencoesScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             manutencoes={data.manutencoes}
             vehicles={data.vehicles}
             onChanged={refreshData}
@@ -1069,7 +1198,7 @@ function TmsWorkspace() {
       case '450':
         return (
           <MotoristasScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             data={data}
             onRefresh={refreshData}
             onNotify={notify}
@@ -1080,7 +1209,7 @@ function TmsWorkspace() {
       case '510':
         return (
           <OcorrenciasScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             data={data}
             onRefresh={refreshData}
             onNotify={notify}
@@ -1089,7 +1218,7 @@ function TmsWorkspace() {
       case '610':
         return (
           <FinanceiroScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             kind="receber"
             data={data}
             onRefresh={refreshData}
@@ -1101,7 +1230,7 @@ function TmsWorkspace() {
       case '620':
         return (
           <FinanceiroScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             kind="pagar"
             data={data}
             onRefresh={refreshData}
@@ -1113,7 +1242,7 @@ function TmsWorkspace() {
       case '630':
         return (
           <FechamentoScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             drivers={data.drivers}
             minutas={data.minutas}
             manifestos={data.manifestos}
@@ -1127,7 +1256,7 @@ function TmsWorkspace() {
       case '700':
         return (
           <AppMotoristaScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             data={data}
             onRefresh={refreshData}
             onNotify={notify}
@@ -1140,9 +1269,21 @@ function TmsWorkspace() {
       case '900':
         return (
           <ConfiguracoesScreen
-            uid={user.uid}
+            uid={effectiveOwnerId}
             workspace={data.workspace}
             onChanged={refreshData}
+            onNotify={notify}
+            isFavorite={isFav}
+            onToggleFavorite={onToggleFav}
+          />
+        );
+      case '910':
+        return (
+          <UsuariosPermissoesScreen
+            workspaceOwnerId={effectiveOwnerId}
+            currentAuthUid={user.uid}
+            currentUserName={operatorDisplayName}
+            isWorkspaceOwner={isWorkspaceOwner}
             onNotify={notify}
             isFavorite={isFav}
             onToggleFavorite={onToggleFav}
@@ -1180,36 +1321,40 @@ function TmsWorkspace() {
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => handleToggleCommercialMode(!commercialOnlyMode)}
-              title={
-                commercialOnlyMode
-                  ? 'Sair da Área Exclusiva Comercial e exibir todos os módulos'
-                  : 'Entrar na Área Exclusiva Comercial / CRM (#230)'
-              }
-              className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-[2px] cursor-pointer transition-colors border ${
-                commercialOnlyMode
-                  ? 'bg-[#F26522] border-[#FFB088] text-white hover:bg-[#D95314]'
-                  : 'bg-[#2C4764] border-[#5D7EA1] text-orange-200 hover:bg-[#36577B] hover:text-white'
-              }`}
-            >
-              <Headset className="w-3 h-3" />
-              <span className="hidden sm:inline">
-                {commercialOnlyMode
-                  ? `Comercial${activeCrmUser ? `: ${activeCrmUser.nome.split(' ')[0]}` : ''} · Sair`
-                  : 'Área Comercial'}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setDriverShareModalOpen(true)}
-              title="Link e QR Code para baixar o App do Motorista"
-              className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-[2px] cursor-pointer transition-colors border bg-[#2C4764] border-[#5D7EA1] text-white hover:bg-[#36577B]"
-            >
-              <QrCode className="w-3 h-3 text-[#F26522]" />
-              <span className="hidden sm:inline">QR App</span>
-            </button>
+            {allowedByRoleSet.has('230') && (
+              <button
+                type="button"
+                onClick={() => handleToggleCommercialMode(!commercialOnlyMode)}
+                title={
+                  commercialOnlyMode
+                    ? 'Sair da Área Exclusiva Comercial e exibir todos os módulos'
+                    : 'Entrar na Área Exclusiva Comercial / CRM (#230)'
+                }
+                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-[2px] cursor-pointer transition-colors border ${
+                  commercialOnlyMode
+                    ? 'bg-[#F26522] border-[#FFB088] text-white hover:bg-[#D95314]'
+                    : 'bg-[#2C4764] border-[#5D7EA1] text-orange-200 hover:bg-[#36577B] hover:text-white'
+                }`}
+              >
+                <Headset className="w-3 h-3" />
+                <span className="hidden sm:inline">
+                  {commercialOnlyMode
+                    ? `Comercial${activeCrmUser ? `: ${activeCrmUser.nome.split(' ')[0]}` : ''} · Sair`
+                    : 'Área Comercial'}
+                </span>
+              </button>
+            )}
+            {(isWorkspaceOwner || appUserProfile?.cargo === 'admin' || allowedByRoleSet.has('700')) && (
+              <button
+                type="button"
+                onClick={() => setDriverShareModalOpen(true)}
+                title="Link e QR Code para baixar o App do Motorista"
+                className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-[2px] cursor-pointer transition-colors border bg-[#2C4764] border-[#5D7EA1] text-white hover:bg-[#36577B]"
+              >
+                <QrCode className="w-3 h-3 text-[#F26522]" />
+                <span className="hidden sm:inline">QR App</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={arrangeCascade}
@@ -1822,8 +1967,9 @@ function TmsWorkspace() {
             </button>
           </div>
           <div className="h-[16px] w-[1px] bg-[#8EA6C2]" />
-          <span className="truncate max-w-[140px] font-medium">
-            {user.displayName?.split(' ')[0] || 'Operador'}
+          <span className="truncate max-w-[160px] font-medium" title={`${operatorDisplayName} (${currentRoleLabel})`}>
+            {operatorDisplayName.split(' ')[0]}
+            <span className="ml-1 text-[10px] text-[#45607B] font-normal">({currentRoleLabel})</span>
           </span>
           <div className="h-[16px] w-[1px] bg-[#8EA6C2]" />
           <span className="font-mono tabular-nums font-semibold">
@@ -1836,7 +1982,7 @@ function TmsWorkspace() {
         open={quickOpen}
         onClose={() => setQuickOpen(false)}
         onSelect={handleNavigate}
-        allowedCodes={commercialOnlyMode ? COMMERCIAL_ALLOWED_CODES : undefined}
+        allowedCodes={effectiveAllowedCodes}
       />
 
       <CotacaoApprovalModal
@@ -1850,7 +1996,7 @@ function TmsWorkspace() {
           try {
             const seqCol = data.workspace?.proximoColeta ?? 1001;
             const { coletaId, coletaNumero } = await createColetaFromCotacao({
-              uid: user.uid,
+              uid: effectiveOwnerId,
               cotacao: cot,
               nextColetaSeq: seqCol,
               canal,

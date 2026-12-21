@@ -196,6 +196,14 @@ export const SCREENS: ScreenMeta[] = [
     description: 'CNPJ, RNTRC, apólice de seguro e numeração sequencial.',
     keywords: 'configuracao empresa cnpj rntrc apolice seguro numeracao sequencial',
   },
+  {
+    code: '910',
+    module: 'Sistema',
+    label: 'Usuários & Permissões',
+    shortLabel: 'Usuários',
+    description: 'Cadastro de usuários (login e senha), cargos e liberação individual de acesso por rotina.',
+    keywords: 'usuario usuarios senha login permissao permissoes cargo acesso controle rbac',
+  },
 ];
 
 export const SCREEN_MODULES = [

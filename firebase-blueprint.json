@@ -372,6 +372,26 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "veiculoPlaca", "data", "tipo", "descricao", "valorTotal", "createdAt", "updatedAt"]
+    },
+    "AppUser": {
+      "title": "AppUser",
+      "description": "Usuários internos do TMS com login por usuário/e-mail e senha, cargo base e permissões individuais por tela (tela 910).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nome": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 60 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "cargo": { "type": "string", "enum": ["admin", "gerente", "operacional", "comercial", "sac", "financeiro", "frota", "motorista"] },
+        "permissoesExtras": { "type": "array" },
+        "permissoesBloqueadas": { "type": "array" },
+        "ativo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "workspaceOwnerId", "authUid", "nome", "username", "email", "cargo", "permissoesExtras", "permissoesBloqueadas", "ativo", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -438,6 +458,10 @@
     "/manutencoes/{manutencaoId}": {
       "schema": { "$ref": "#/entities/Manutencao" },
       "description": "Controle de manutenções e pedágios da frota (tela 439)."
+    },
+    "/app_users/{userId}": {
+      "schema": { "$ref": "#/entities/AppUser" },
+      "description": "Usuários internos do TMS, cargos e permissões individuais por tela (tela 910)."
     }
   }
 }

@@ -23,8 +23,30 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+    function isWorkspaceOwner(wsId) {
+      return isSignedIn() && request.auth.uid == wsId && request.auth.token.email_verified == true;
+    }
+
+    function hasActiveMemberDoc() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/app_users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/app_users/$(request.auth.uid)).data.ativo == true;
+    }
+
+    function memberWorkspaceOwnerId() {
+      return get(/databases/$(database)/documents/app_users/$(request.auth.uid)).data.workspaceOwnerId;
+    }
+
+    function isWorkspaceMember(wsOwnerId) {
+      return isWorkspaceOwner(wsOwnerId)
+        || (hasActiveMemberDoc() && memberWorkspaceOwnerId() == wsOwnerId);
+    }
+
+    function isWorkspaceAdmin(wsOwnerId) {
+      return isWorkspaceOwner(wsOwnerId)
+        || (hasActiveMemberDoc()
+          && memberWorkspaceOwnerId() == wsOwnerId
+          && get(/databases/$(database)/documents/app_users/$(request.auth.uid)).data.cargo == 'admin');
     }
 
     function isStr(val, minLen, maxLen) {
@@ -47,8 +69,14 @@ service cloud.firestore {
       return val is string && val.size() == 2 && val.matches('^[A-Z]{2}$');
     }
 
+    function isValidScreenCodeList(listVal) {
+      return listVal is list
+        && listVal.size() <= 30
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 6));
+    }
+
     function ownerMatchesAuth(data) {
-      return data.ownerId is string && data.ownerId == request.auth.uid;
+      return isValidId(data.ownerId) && isWorkspaceMember(data.ownerId);
     }
 
     function ownerAndCreatedImmutable() {
@@ -56,6 +84,24 @@ service cloud.firestore {
     }
 
     // ---- Validation Blueprints (No existing()/diff() inside helpers) ----
+    function isValidAppUser(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceOwnerId', 'authUid', 'nome', 'username', 'email', 'cargo', 'permissoesExtras', 'permissoesBloqueadas', 'ativo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceOwnerId', 'authUid', 'nome', 'username', 'email', 'cargo', 'permissoesExtras', 'permissoesBloqueadas', 'ativo', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && isValidId(data.workspaceOwnerId)
+        && isValidId(data.authUid)
+        && data.ownerId == data.workspaceOwnerId
+        && isStr(data.nome, 2, 120)
+        && isStr(data.username, 3, 60)
+        && isStr(data.email, 3, 120)
+        && data.cargo in ['admin', 'gerente', 'operacional', 'comercial', 'sac', 'financeiro', 'frota', 'motorista']
+        && isValidScreenCodeList(data.permissoesExtras)
+        && isValidScreenCodeList(data.permissoesBloqueadas)
+        && data.ativo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidWorkspace(data) {
       return data.keys().hasAll(['ownerId', 'companyName', 'seeded', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'companyName', 'cnpj', 'rntrc', 'city', 'state', 'ie', 'telefone', 'seguradoraPadrao', 'apolicePadrao', 'proximoMinuta', 'proximoColeta', 'proximoManifesto', 'proximoFatura', 'seeded', 'createdAt', 'updatedAt'])
@@ -384,14 +430,37 @@ service cloud.firestore {
     }
 
     // ---- Collection Rules ----
+    match /app_users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId)
+        && (userId == request.auth.uid || isWorkspaceAdmin(existing().workspaceOwnerId));
+      allow list: if isSignedIn() && isWorkspaceAdmin(resource.data.workspaceOwnerId);
+      allow create: if isSignedIn() && isValidId(userId)
+        && isValidAppUser(incoming())
+        && isWorkspaceAdmin(incoming().workspaceOwnerId)
+        && incoming().authUid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(userId)
+        && isValidAppUser(incoming())
+        && isWorkspaceAdmin(existing().workspaceOwnerId)
+        && ownerAndCreatedImmutable()
+        && incoming().workspaceOwnerId == existing().workspaceOwnerId
+        && incoming().authUid == existing().authUid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cargo', 'permissoesExtras', 'permissoesBloqueadas', 'ativo', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(userId)
+        && isWorkspaceAdmin(existing().workspaceOwnerId)
+        && userId != request.auth.uid;
+    }
+
     match /workspaces/{workspaceId} {
-      allow get: if isSignedIn() && isValidId(workspaceId) && workspaceId == request.auth.uid;
+      allow get: if isValidId(workspaceId) && isWorkspaceMember(workspaceId);
       allow list: if false;
-      allow create: if isVerified() && isValidId(workspaceId) && workspaceId == request.auth.uid
+      allow create: if isWorkspaceOwner(workspaceId) && isValidId(workspaceId)
         && isValidWorkspace(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(workspaceId) && workspaceId == request.auth.uid
+      allow update: if isValidId(workspaceId) && isWorkspaceMember(workspaceId)
         && isValidWorkspace(incoming())
         && ownerAndCreatedImmutable()
         && incoming().updatedAt == request.time
@@ -406,82 +475,82 @@ service cloud.firestore {
     }
 
     match /clients/{clientId} {
-      allow get: if isSignedIn() && isValidId(clientId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-      allow create: if isVerified() && isValidId(clientId)
+      allow get: if isValidId(clientId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(clientId)
         && isValidClient(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(clientId)
+      allow update: if isSignedIn() && isValidId(clientId)
         && isValidClient(incoming())
-        && existing().ownerId == request.auth.uid
+        && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['razaoSocial', 'nomeFantasia', 'documento', 'tipo', 'cidade', 'uf', 'cep', 'endereco', 'telefone', 'email', 'updatedAt']);
-      allow delete: if isVerified() && isValidId(clientId) && existing().ownerId == request.auth.uid;
+      allow delete: if isValidId(clientId) && isWorkspaceMember(existing().ownerId);
     }
 
     match /vehicles/{vehicleId} {
-      allow get: if isSignedIn() && isValidId(vehicleId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-      allow create: if isVerified() && isValidId(vehicleId)
+      allow get: if isValidId(vehicleId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(vehicleId)
         && isValidVehicle(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(vehicleId)
+      allow update: if isSignedIn() && isValidId(vehicleId)
         && isValidVehicle(incoming())
-        && existing().ownerId == request.auth.uid
+        && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && incoming().updatedAt == request.time
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kmAtual', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['placa', 'modelo', 'tipoVeiculo', 'vinculo', 'capacidadeKg', 'capacidadeM3', 'kmAtual', 'status', 'updatedAt'])
         );
-      allow delete: if isVerified() && isValidId(vehicleId) && existing().ownerId == request.auth.uid;
+      allow delete: if isValidId(vehicleId) && isWorkspaceMember(existing().ownerId);
     }
 
     match /drivers/{driverId} {
-      allow get: if isSignedIn() && isValidId(driverId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-      allow create: if isVerified() && isValidId(driverId)
+      allow get: if isValidId(driverId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(driverId)
         && isValidDriver(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(driverId)
+      allow update: if isSignedIn() && isValidId(driverId)
         && isValidDriver(incoming())
-        && existing().ownerId == request.auth.uid
+        && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cpf', 'cnhCategoria', 'telefone', 'vinculo', 'status', 'updatedAt']);
-      allow delete: if isVerified() && isValidId(driverId) && existing().ownerId == request.auth.uid;
+      allow delete: if isValidId(driverId) && isWorkspaceMember(existing().ownerId);
     }
 
     match /tabelas/{tabelaId} {
-      allow get: if isSignedIn() && isValidId(tabelaId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-      allow create: if isVerified() && isValidId(tabelaId)
+      allow get: if isValidId(tabelaId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(tabelaId)
         && isValidTabela(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(tabelaId)
+      allow update: if isSignedIn() && isValidId(tabelaId)
         && isValidTabela(incoming())
-        && existing().ownerId == request.auth.uid
+        && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'modal', 'ufOrigem', 'ufDestino', 'valorPorKg', 'freteMinimo', 'adValoremPct', 'grisPct', 'pedagio', 'prazoDias', 'updatedAt']);
-      allow delete: if isVerified() && isValidId(tabelaId) && existing().ownerId == request.auth.uid;
+      allow delete: if isValidId(tabelaId) && isWorkspaceMember(existing().ownerId);
     }
 
     match /cotacoes/{cotacaoId} {
-      allow get: if isSignedIn() && isValidId(cotacaoId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-      allow create: if isVerified() && isValidId(cotacaoId)
+      allow get: if isValidId(cotacaoId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(cotacaoId)
         && isValidCotacao(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(cotacaoId)
+      allow update: if isSignedIn() && isValidId(cotacaoId)
         && isValidCotacao(incoming())
-        && existing().ownerId == request.auth.uid
+        && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && !(existing().status in ['convertida', 'perdida', 'recusada'])
         && incoming().updatedAt == request.time
@@ -493,19 +562,19 @@ service cloud.firestore {
           || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'coletaId', 'coletaNumero', 'aprovadoPorCanal', 'enderecoColeta', 'dataColetaPreferida', 'janelaColeta', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['clienteId', 'clienteNome', 'clienteTelefone', 'clienteEmail', 'enderecoColeta', 'dataColetaPreferida', 'janelaColeta', 'modal', 'origem', 'destino', 'pesoKg', 'cubagemM3', 'pesoTaxado', 'valorNota', 'valorFrete', 'prazoDias', 'observacoes', 'status', 'tokenAprovacao', 'updatedAt'])
         );
-      allow delete: if isVerified() && isValidId(cotacaoId) && existing().ownerId == request.auth.uid;
+      allow delete: if isValidId(cotacaoId) && isWorkspaceMember(existing().ownerId);
     }
 
     match /coletas/{coletaId} {
-      allow get: if isSignedIn() && isValidId(coletaId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-      allow create: if isVerified() && isValidId(coletaId)
+      allow get: if isValidId(coletaId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(coletaId)
         && isValidColeta(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(coletaId)
+      allow update: if isSignedIn() && isValidId(coletaId)
         && isValidColeta(incoming())
-        && existing().ownerId == request.auth.uid
+        && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && !(existing().status in ['coletada', 'cancelada'])
         && incoming().updatedAt == request.time
@@ -514,19 +583,19 @@ service cloud.firestore {
           || incoming().diff(existing()).affectedKeys().hasOnly(['motoristaNome', 'veiculoPlaca', 'status', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['solicitante', 'solicitanteDoc', 'contatoCliente', 'endereco', 'cidadeUf', 'destinatario', 'destinatarioDoc', 'destinatarioEndereco', 'destino', 'dataColeta', 'janela', 'volumes', 'pesoKg', 'cubagemM3', 'valorFrete', 'modal', 'motoristaNome', 'veiculoPlaca', 'chaveNfe', 'observacoes', 'status', 'updatedAt'])
         );
-      allow delete: if isVerified() && isValidId(coletaId) && existing().ownerId == request.auth.uid;
+      allow delete: if isValidId(coletaId) && isWorkspaceMember(existing().ownerId);
     }
 
     match /minutas/{minutaId} {
-      allow get: if isSignedIn() && isValidId(minutaId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-      allow create: if isVerified() && isValidId(minutaId)
+      allow get: if isValidId(minutaId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(minutaId)
         && isValidMinuta(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(minutaId)
+      allow update: if isSignedIn() && isValidId(minutaId)
         && isValidMinuta(incoming())
-        && existing().ownerId == request.auth.uid
+        && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && !(existing().status in ['entregue', 'cancelada'])
         && incoming().updatedAt == request.time
@@ -535,35 +604,35 @@ service cloud.firestore {
           || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'recebedorNome', 'recebedorDoc', 'dataEntrega', 'comprovanteNome', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['previsaoEntrega', 'observacoes', 'status', 'updatedAt'])
         );
-      allow delete: if isVerified() && isValidId(minutaId) && existing().ownerId == request.auth.uid && existing().status == 'emitida';
+      allow delete: if isValidId(minutaId) && isWorkspaceMember(existing().ownerId) && existing().status == 'emitida';
 
       // Subcollection: tracking timeline events (Master Gate pattern)
       match /eventos/{eventoId} {
-        allow get: if isSignedIn() && isValidId(minutaId) && isValidId(eventoId)
-          && existing().ownerId == request.auth.uid
-          && get(/databases/$(database)/documents/minutas/$(minutaId)).data.ownerId == request.auth.uid;
+        allow get: if isValidId(minutaId) && isValidId(eventoId)
+          && isWorkspaceMember(existing().ownerId)
+          && isWorkspaceMember(get(/databases/$(database)/documents/minutas/$(minutaId)).data.ownerId);
         allow list: if isSignedIn()
-          && resource.data.ownerId == request.auth.uid
-          && get(/databases/$(database)/documents/minutas/$(minutaId)).data.ownerId == request.auth.uid;
-        allow create: if isVerified() && isValidId(minutaId) && isValidId(eventoId)
+          && isWorkspaceMember(resource.data.ownerId)
+          && isWorkspaceMember(get(/databases/$(database)/documents/minutas/$(minutaId)).data.ownerId);
+        allow create: if isSignedIn() && isValidId(minutaId) && isValidId(eventoId)
           && isValidMinutaEvento(incoming())
           && incoming().createdAt == request.time
-          && getAfter(/databases/$(database)/documents/minutas/$(minutaId)).data.ownerId == request.auth.uid;
+          && isWorkspaceMember(getAfter(/databases/$(database)/documents/minutas/$(minutaId)).data.ownerId);
         allow update: if false;
         allow delete: if false;
       }
     }
 
     match /manifestos/{manifestoId} {
-      allow get: if isSignedIn() && isValidId(manifestoId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-      allow create: if isVerified() && isValidId(manifestoId)
+      allow get: if isValidId(manifestoId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(manifestoId)
         && isValidManifesto(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(manifestoId)
+      allow update: if isSignedIn() && isValidId(manifestoId)
         && isValidManifesto(incoming())
-        && existing().ownerId == request.auth.uid
+        && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && !(existing().status in ['encerrado', 'cancelado'])
         && incoming().updatedAt == request.time
@@ -578,71 +647,71 @@ service cloud.firestore {
           || incoming().diff(existing()).affectedKeys().hasOnly(['minutaIds', 'pesoTotalKg', 'volumesTotal', 'valorCargaTotal', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['veiculoPlaca', 'motoristaNome', 'ciot', 'dataSaida', 'previsaoChegada', 'ufDescarga', 'kmSaida', 'kmChegada', 'freteTerceiro', 'minutaIds', 'pesoTotalKg', 'volumesTotal', 'valorCargaTotal', 'status', 'motoristaCiente', 'motoristaCienteEm', 'updatedAt'])
         );
-      allow delete: if isVerified() && isValidId(manifestoId) && existing().ownerId == request.auth.uid && existing().status == 'aberto';
+      allow delete: if isValidId(manifestoId) && isWorkspaceMember(existing().ownerId) && existing().status == 'aberto';
     }
 
     match /ocorrencias/{ocorrenciaId} {
-      allow get: if isSignedIn() && isValidId(ocorrenciaId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-      allow create: if isVerified() && isValidId(ocorrenciaId)
+      allow get: if isValidId(ocorrenciaId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(ocorrenciaId)
         && isValidOcorrencia(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/minutas/$(incoming().minutaId))
-        && get(/databases/$(database)/documents/minutas/$(incoming().minutaId)).data.ownerId == request.auth.uid;
-      allow update: if isVerified() && isValidId(ocorrenciaId)
+        && isWorkspaceMember(get(/databases/$(database)/documents/minutas/$(incoming().minutaId)).data.ownerId);
+      allow update: if isSignedIn() && isValidId(ocorrenciaId)
         && isValidOcorrencia(incoming())
-        && existing().ownerId == request.auth.uid
+        && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && incoming().minutaId == existing().minutaId
         && existing().status != 'resolvida'
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'responsavel', 'resolucao', 'etapaCrm', 'prioridade', 'slaLimite', 'canalContato', 'clienteNome', 'updatedAt']);
-      allow delete: if isVerified() && isValidId(ocorrenciaId) && existing().ownerId == request.auth.uid && existing().status == 'aberta';
+      allow delete: if isValidId(ocorrenciaId) && isWorkspaceMember(existing().ownerId) && existing().status == 'aberta';
 
       // Subcollection: CRM handling timeline (Master Gate pattern)
       match /tratativas/{tratativaId} {
-        allow get: if isSignedIn() && isValidId(ocorrenciaId) && isValidId(tratativaId)
-          && existing().ownerId == request.auth.uid
-          && get(/databases/$(database)/documents/ocorrencias/$(ocorrenciaId)).data.ownerId == request.auth.uid;
+        allow get: if isValidId(ocorrenciaId) && isValidId(tratativaId)
+          && isWorkspaceMember(existing().ownerId)
+          && isWorkspaceMember(get(/databases/$(database)/documents/ocorrencias/$(ocorrenciaId)).data.ownerId);
         allow list: if isSignedIn()
-          && resource.data.ownerId == request.auth.uid
-          && get(/databases/$(database)/documents/ocorrencias/$(ocorrenciaId)).data.ownerId == request.auth.uid;
-        allow create: if isVerified() && isValidId(ocorrenciaId) && isValidId(tratativaId)
+          && isWorkspaceMember(resource.data.ownerId)
+          && isWorkspaceMember(get(/databases/$(database)/documents/ocorrencias/$(ocorrenciaId)).data.ownerId);
+        allow create: if isSignedIn() && isValidId(ocorrenciaId) && isValidId(tratativaId)
           && isValidOcorrenciaTratativa(incoming())
           && incoming().createdAt == request.time
-          && getAfter(/databases/$(database)/documents/ocorrencias/$(ocorrenciaId)).data.ownerId == request.auth.uid;
+          && isWorkspaceMember(getAfter(/databases/$(database)/documents/ocorrencias/$(ocorrenciaId)).data.ownerId);
         allow update: if false;
         allow delete: if false;
       }
     }
 
     match /crm_usuarios/{usuarioId} {
-      allow get: if isSignedIn() && isValidId(usuarioId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-      allow create: if isVerified() && isValidId(usuarioId)
+      allow get: if isValidId(usuarioId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(usuarioId)
         && isValidCrmUsuario(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(usuarioId)
+      allow update: if isSignedIn() && isValidId(usuarioId)
         && isValidCrmUsuario(incoming())
-        && existing().ownerId == request.auth.uid
+        && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'email', 'cargo', 'perfil', 'podeTratarOcorrencias', 'ativo', 'updatedAt']);
-      allow delete: if isVerified() && isValidId(usuarioId) && existing().ownerId == request.auth.uid;
+      allow delete: if isValidId(usuarioId) && isWorkspaceMember(existing().ownerId);
     }
 
     match /financeiro/{entryId} {
-      allow get: if isSignedIn() && isValidId(entryId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-      allow create: if isVerified() && isValidId(entryId)
+      allow get: if isValidId(entryId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(entryId)
         && isValidFinanceiro(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(entryId)
+      allow update: if isSignedIn() && isValidId(entryId)
         && isValidFinanceiro(incoming())
-        && existing().ownerId == request.auth.uid
+        && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && incoming().kind == existing().kind
         && !(existing().status in ['pago', 'cancelado'])
@@ -651,39 +720,39 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['categoria', 'parceiro', 'descricao', 'referencia', 'vencimento', 'valor', 'status', 'updatedAt'])
         );
-      allow delete: if isVerified() && isValidId(entryId) && existing().ownerId == request.auth.uid && existing().status == 'aberto';
+      allow delete: if isValidId(entryId) && isWorkspaceMember(existing().ownerId) && existing().status == 'aberto';
     }
 
     match /abastecimentos/{abastecimentoId} {
-      allow get: if isSignedIn() && isValidId(abastecimentoId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-      allow create: if isVerified() && isValidId(abastecimentoId)
+      allow get: if isValidId(abastecimentoId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(abastecimentoId)
         && isValidAbastecimento(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(abastecimentoId)
+      allow update: if isSignedIn() && isValidId(abastecimentoId)
         && isValidAbastecimento(incoming())
-        && existing().ownerId == request.auth.uid
+        && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['veiculoPlaca', 'data', 'combustivel', 'litros', 'valorTotal', 'kmOdometro', 'posto', 'observacoes', 'updatedAt']);
-      allow delete: if isVerified() && isValidId(abastecimentoId) && existing().ownerId == request.auth.uid;
+      allow delete: if isValidId(abastecimentoId) && isWorkspaceMember(existing().ownerId);
     }
 
     match /manutencoes/{manutencaoId} {
-      allow get: if isSignedIn() && isValidId(manutencaoId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-      allow create: if isVerified() && isValidId(manutencaoId)
+      allow get: if isValidId(manutencaoId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(manutencaoId)
         && isValidManutencao(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(manutencaoId)
+      allow update: if isSignedIn() && isValidId(manutencaoId)
         && isValidManutencao(incoming())
-        && existing().ownerId == request.auth.uid
+        && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['veiculoPlaca', 'data', 'tipo', 'fornecedor', 'descricao', 'kmOdometro', 'valorTotal', 'updatedAt']);
-      allow delete: if isVerified() && isValidId(manutencaoId) && existing().ownerId == request.auth.uid;
+      allow delete: if isValidId(manutencaoId) && isWorkspaceMember(existing().ownerId);
     }
   }
 }

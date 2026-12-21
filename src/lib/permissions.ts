@@ -1,0 +1,144 @@
+import { AppUser, AppUserRole, ScreenCode } from './types';
+
+export const USERNAME_EMAIL_DOMAIN = 'abmtms.local';
+
+export const ALL_SCREEN_CODES: ScreenCode[] = [
+  '000',
+  '001',
+  '126',
+  '127',
+  '129',
+  '130',
+  '131',
+  '382',
+  '210',
+  '220',
+  '230',
+  '410',
+  '437',
+  '438',
+  '439',
+  '450',
+  '510',
+  '610',
+  '620',
+  '630',
+  '700',
+  '900',
+  '910',
+];
+
+export const ROLE_META: Record<
+  AppUserRole,
+  { label: string; description: string; colorClass: string; defaultScreens: ScreenCode[] }
+> = {
+  admin: {
+    label: 'Administrador',
+    description: 'Acesso total ao sistema, configurações e gestão de usuários/permissões.',
+    colorClass: 'bg-[#232E36] text-white border-[#232E36]',
+    defaultScreens: [...ALL_SCREEN_CODES],
+  },
+  gerente: {
+    label: 'Gerente',
+    description: 'Acesso gerencial a todas as rotinas operacionais, comerciais e financeiras.',
+    colorClass: 'bg-blue-50 text-[#1565C0] border-blue-300',
+    defaultScreens: ALL_SCREEN_CODES.filter((c) => c !== '910'),
+  },
+  operacional: {
+    label: 'Operacional',
+    description: 'Minutas, CT-e, coletas, manifestos, viagens, rastreamento e cadastros básicos.',
+    colorClass: 'bg-orange-50 text-[#C2410C] border-orange-300',
+    defaultScreens: ['000', '001', '126', '127', '129', '130', '131', '382', '410', '437', '450', '510'],
+  },
+  comercial: {
+    label: 'Comercial / CRM',
+    description: 'Cotações, tabelas de preço, CRM de ocorrências, clientes e rastreamento.',
+    colorClass: 'bg-amber-50 text-amber-900 border-amber-300',
+    defaultScreens: ['210', '220', '230', '410', '126', '127'],
+  },
+  sac: {
+    label: 'SAC / Atendimento',
+    description: 'Tratativa de ocorrências, CRM comercial, rastreamento e consulta de clientes.',
+    colorClass: 'bg-purple-50 text-purple-800 border-purple-300',
+    defaultScreens: ['126', '127', '230', '510', '410'],
+  },
+  financeiro: {
+    label: 'Financeiro',
+    description: 'Contas a receber, contas a pagar, fechamento, dashboard e consulta de clientes.',
+    colorClass: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+    defaultScreens: ['000', '610', '620', '630', '410', '210', '126'],
+  },
+  frota: {
+    label: 'Frota & Manutenção',
+    description: 'Veículos, abastecimentos, manutenção, motoristas e acompanhamento de viagens.',
+    colorClass: 'bg-slate-100 text-slate-800 border-slate-300',
+    defaultScreens: ['437', '438', '439', '450', '129', '130'],
+  },
+  motorista: {
+    label: 'Motorista (App)',
+    description: 'Acesso exclusivo ao App do Motorista (#700) para coletas, baixas e ocorrências.',
+    colorClass: 'bg-[#FFF7F3] text-[#D95314] border-[#F26522]/50',
+    defaultScreens: ['700'],
+  },
+};
+
+export const ROLE_ORDER: AppUserRole[] = [
+  'admin',
+  'gerente',
+  'operacional',
+  'comercial',
+  'sac',
+  'financeiro',
+  'frota',
+  'motorista',
+];
+
+export function sanitizeUsername(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9._-]/g, '');
+}
+
+/**
+ * Converte "usuário" (ex.: joao.silva) ou e-mail completo para o e-mail usado no Firebase Auth.
+ */
+export function resolveLoginEmail(rawIdentifier: string): string {
+  const cleaned = rawIdentifier.trim().toLowerCase();
+  if (cleaned.includes('@')) return cleaned;
+  const userPart = sanitizeUsername(cleaned);
+  return userPart ? `${userPart}@${USERNAME_EMAIL_DOMAIN}` : '';
+}
+
+export function getEffectiveScreens(
+  profile: Pick<AppUser, 'cargo' | 'permissoesExtras' | 'permissoesBloqueadas'> | null,
+  isWorkspaceOwner: boolean,
+): ScreenCode[] {
+  if (isWorkspaceOwner) return [...ALL_SCREEN_CODES];
+  if (!profile) return [];
+  const base = new Set<ScreenCode>(ROLE_META[profile.cargo]?.defaultScreens ?? []);
+  for (const extra of profile.permissoesExtras ?? []) {
+    base.add(extra);
+  }
+  for (const blocked of profile.permissoesBloqueadas ?? []) {
+    base.delete(blocked);
+  }
+  return ALL_SCREEN_CODES.filter((code) => base.has(code));
+}
+
+export function getScreenPermissionState(
+  cargo: AppUserRole,
+  extras: ScreenCode[],
+  blocked: ScreenCode[],
+  code: ScreenCode,
+): 'role' | 'extra' | 'blocked' | 'none' {
+  const inRole = ROLE_META[cargo].defaultScreens.includes(code);
+  const inExtras = extras.includes(code);
+  const inBlocked = blocked.includes(code);
+  if (inBlocked) return 'blocked';
+  if (inExtras && !inRole) return 'extra';
+  if (inRole) return 'role';
+  return 'none';
+}

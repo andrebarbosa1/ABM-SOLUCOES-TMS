@@ -22,7 +22,8 @@ export type ScreenCode =
   | '620'
   | '630'
   | '700'
-  | '900';
+  | '900'
+  | '910';
 
 export type ModalType = 'rodoviario' | 'aereo';
 export type FreteType = 'CIF' | 'FOB';
@@ -66,6 +67,31 @@ export type CrmTratativaCanal = 'whatsapp' | 'email' | 'telefone' | 'nota_intern
 export type CrmUsuarioPerfil = 'comercial' | 'sac' | 'gerente' | 'operacional';
 export type FinanceiroStatus = 'aberto' | 'pago' | 'vencido' | 'cancelado';
 export type FinanceiroKind = 'receber' | 'pagar';
+export type AppUserRole =
+  | 'admin'
+  | 'gerente'
+  | 'operacional'
+  | 'comercial'
+  | 'sac'
+  | 'financeiro'
+  | 'frota'
+  | 'motorista';
+
+export interface AppUser {
+  id: string;
+  ownerId: string;
+  workspaceOwnerId: string;
+  authUid: string;
+  nome: string;
+  username: string;
+  email: string;
+  cargo: AppUserRole;
+  permissoesExtras: ScreenCode[];
+  permissoesBloqueadas: ScreenCode[];
+  ativo: boolean;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
 
 export interface Workspace {
   id: string;

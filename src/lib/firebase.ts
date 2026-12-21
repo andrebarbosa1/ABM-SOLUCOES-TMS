@@ -1,5 +1,10 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getApp, getApps, initializeApp } from 'firebase/app';
+import {
+  createUserWithEmailAndPassword,
+  getAuth,
+  GoogleAuthProvider,
+  signOut as firebaseSignOut,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -21,6 +26,66 @@ const app = initializeApp(resolvedFirebaseConfig);
 export const db = getFirestore(app, resolvedDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+
+/**
+ * Cria um usuário com e-mail e senha usando uma instância secundária do Firebase Auth,
+ * evitando encerrar a sessão atual do administrador.
+ */
+export async function createAuthUserWithSecondaryApp(
+  email: string,
+  password: string,
+): Promise<string> {
+  const secondaryName = 'brudam-user-creator';
+  const secondaryApp = getApps().some((a) => a.name === secondaryName)
+    ? getApp(secondaryName)
+    : initializeApp(resolvedFirebaseConfig, secondaryName);
+  const secondaryAuth = getAuth(secondaryApp);
+  try {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+    return cred.user.uid;
+  } finally {
+    await firebaseSignOut(secondaryAuth).catch(() => {});
+  }
+}
+
+export function formatAuthErrorPtBr(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code: unknown }).code)
+      : err instanceof Error
+        ? err.message
+        : '';
+
+  if (code.includes('operation-not-allowed')) {
+    return 'O login por Usuário/Senha ainda não está ativado no Firebase Console (Authentication → Sign-in method → E-mail/senha).';
+  }
+  if (
+    code.includes('invalid-credential') ||
+    code.includes('wrong-password') ||
+    code.includes('user-not-found')
+  ) {
+    return 'Usuário ou senha incorretos.';
+  }
+  if (code.includes('invalid-email')) {
+    return 'Informe um usuário ou e-mail válido.';
+  }
+  if (code.includes('email-already-in-use')) {
+    return 'Este usuário ou e-mail já está cadastrado no sistema.';
+  }
+  if (code.includes('weak-password')) {
+    return 'A senha deve ter pelo menos 6 caracteres.';
+  }
+  if (code.includes('too-many-requests')) {
+    return 'Muitas tentativas seguidas. Aguarde alguns instantes e tente novamente.';
+  }
+  if (code.includes('network-request-failed')) {
+    return 'Sem conexão com o servidor de autenticação.';
+  }
+  if (code.includes('popup-closed-by-user')) {
+    return '';
+  }
+  return 'Não foi possível concluir a autenticação. Verifique os dados e tente novamente.';
+}
 
 export enum OperationType {
   CREATE = 'create',
