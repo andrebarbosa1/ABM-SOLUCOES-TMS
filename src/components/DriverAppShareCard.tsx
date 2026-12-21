@@ -14,8 +14,9 @@ import { Driver } from '../lib/types';
 import { PWAInstallButton } from './PWAInstallButton';
 import { btnSecondaryCls, inputCls, Panel } from './UiPrimitives';
 
-export const SHARED_APP_ORIGIN =
-  'https://ais-pre-jlpxn3oojxkmg4hexpc6d6-47092608107.us-east5.run.app';
+export const SHARED_APP_ORIGIN = (
+  import.meta.env.VITE_APP_URL || 'https://abmsolucoes-tms.vercel.app'
+).replace(/\/$/, '');
 
 function getInitialOriginMode(): 'current' | 'public' {
   if (typeof window === 'undefined') return 'public';
