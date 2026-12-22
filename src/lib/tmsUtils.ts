@@ -79,10 +79,10 @@ export const SCREENS: ScreenMeta[] = [
   {
     code: '382',
     module: 'Operacional',
-    label: 'Coletas & Ordens',
-    shortLabel: 'Coletas',
-    description: 'Agendamento com busca de CEP, romaneio e conversão em minuta.',
-    keywords: 'coleta ordem retirada agendar cep romaneio',
+    label: 'Operacional',
+    shortLabel: 'Operacional',
+    description: 'Central operacional unificada: Emissão, Coletas, Rastreamento, Manifestos, Despachos, CT-e e Ferramentas.',
+    keywords: 'operacional coleta ordem minuta cte manifesto despacho rastreamento ferramentas',
   },
   {
     code: '210',
@@ -191,10 +191,10 @@ export const SCREENS: ScreenMeta[] = [
   {
     code: '900',
     module: 'Sistema',
-    label: 'Configurações da Transportadora',
-    shortLabel: 'Configurações',
-    description: 'CNPJ, RNTRC, apólice de seguro e numeração sequencial.',
-    keywords: 'configuracao empresa cnpj rntrc apolice seguro numeracao sequencial',
+    label: 'Sistema',
+    shortLabel: 'Sistema',
+    description: 'Configurações da empresa, white-label, usuários, grupos e portal de clientes.',
+    keywords: 'sistema configuracao empresa usuarios grupos clientes permissoes',
   },
   {
     code: '910',

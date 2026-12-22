@@ -89,6 +89,62 @@ export interface AppUser {
   permissoesExtras: ScreenCode[];
   permissoesBloqueadas: ScreenCode[];
   ativo: boolean;
+  primeiroNome?: string;
+  dataNascimento?: string;
+  celular?: string;
+  unidadePrincipal?: string;
+  grupoNome?: string;
+  tiposAcesso?: string;
+  ipsPermitidos?: string;
+  sessaoExpiraMin?: number;
+  validadeSenhaDias?: number;
+  vigencia?: string;
+  controleHorario?: string;
+  trocarSenhaPrimeiroAcesso?: boolean;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface UserGroup {
+  id: string;
+  ownerId: string;
+  nome: string;
+  descricao?: string;
+  cargoBase: AppUserRole;
+  horarioInicio?: string;
+  horarioFim?: string;
+  ativo: boolean;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface ClientPortalUser {
+  id: string;
+  ownerId: string;
+  nomeCompleto: string;
+  email: string;
+  clienteId?: string;
+  clienteNome: string;
+  login: string;
+  validade?: string;
+  ativo: boolean;
+  visRemetente: boolean;
+  visDestinatario: boolean;
+  visTomador: boolean;
+  visControlador: boolean;
+  permAnaliseFaturamento: boolean;
+  permGraficoNegocio: boolean;
+  permPerformanceEntrega: boolean;
+  permVisualizaTabela: boolean;
+  permEstoque: boolean;
+  permEmitirCotacao: boolean;
+  permVisualizaCotacoes: boolean;
+  permEmiteColeta: boolean;
+  permVisualizaColetasEmitidas: boolean;
+  permVisualizaObsMinuta: boolean;
+  permVisualizaAnexos: boolean;
+  permDownloadXmlCte: boolean;
+  permImprimirDacte: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -144,7 +200,18 @@ export interface Vehicle {
   capacidadeKg: number;
   capacidadeM3: number;
   kmAtual: number;
-  status: 'disponivel' | 'em_viagem' | 'manutencao';
+  status: 'disponivel' | 'em_viagem' | 'manutencao' | 'inativo';
+  codigo?: string;
+  marca?: string;
+  cor?: string;
+  unidade?: string;
+  tipoCarroceria?: string;
+  tipoRodado?: string;
+  uf?: string;
+  rastreador?: boolean;
+  itensAdicionais?: string;
+  proprietario?: string;
+  renavam?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -266,6 +333,38 @@ export interface Coleta {
   aprovadoPorCanal?: CotacaoApprovalChannel | '';
   status: ColetaStatus;
   observacoes?: string;
+  filialInclusao?: string;
+  filialColeta?: string;
+  numeroAct?: string;
+  serieAct?: string;
+  servico?: string;
+  ddd?: string;
+  contatoNome?: string;
+  contatoComplemento?: string;
+  contatoEmail?: string;
+  contatoLocalColeta?: string;
+  pedidoRef?: string;
+  dataConclusao?: string;
+  dataSolicitacao?: string;
+  coletarAte?: string;
+  previsaoEntrega?: string;
+  tomadorServico?: string;
+  negociacao?: string;
+  operacao?: string;
+  tipoVeiculo?: string;
+  subtipoVeiculo?: string;
+  redespachador?: boolean;
+  redespachadorNome?: string;
+  cartaCorrecao?: boolean;
+  concluidoRadio?: boolean;
+  cargaPaletizada?: boolean;
+  fobDirigido?: boolean;
+  utilizadoCalendario?: boolean;
+  clienteEpp?: boolean;
+  participanteTipo?: string;
+  participanteNome?: string;
+  participanteEndereco?: string;
+  rota?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

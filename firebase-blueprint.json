@@ -62,7 +62,18 @@
         "capacidadeKg": { "type": "number" },
         "capacidadeM3": { "type": "number" },
         "kmAtual": { "type": "number" },
-        "status": { "type": "string", "enum": ["disponivel", "em_viagem", "manutencao"] },
+        "status": { "type": "string", "enum": ["disponivel", "em_viagem", "manutencao", "inativo"] },
+        "codigo": { "type": "string", "maxLength": 16 },
+        "marca": { "type": "string", "maxLength": 40 },
+        "cor": { "type": "string", "maxLength": 30 },
+        "unidade": { "type": "string", "maxLength": 60 },
+        "tipoCarroceria": { "type": "string", "maxLength": 40 },
+        "tipoRodado": { "type": "string", "maxLength": 40 },
+        "uf": { "type": "string", "maxLength": 2 },
+        "rastreador": { "type": "boolean" },
+        "itensAdicionais": { "type": "string", "maxLength": 200 },
+        "proprietario": { "type": "string", "maxLength": 100 },
+        "renavam": { "type": "string", "maxLength": 20 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -171,6 +182,38 @@
         "aprovadoPorCanal": { "type": "string", "enum": ["whatsapp", "email", "manual", ""] },
         "status": { "type": "string", "enum": ["pendente", "agendada", "em_rota", "coletada", "cancelada"] },
         "observacoes": { "type": "string", "maxLength": 400 },
+        "filialInclusao": { "type": "string", "maxLength": 80 },
+        "filialColeta": { "type": "string", "maxLength": 80 },
+        "numeroAct": { "type": "string", "maxLength": 30 },
+        "serieAct": { "type": "string", "maxLength": 16 },
+        "servico": { "type": "string", "maxLength": 40 },
+        "ddd": { "type": "string", "maxLength": 6 },
+        "contatoNome": { "type": "string", "maxLength": 80 },
+        "contatoComplemento": { "type": "string", "maxLength": 100 },
+        "contatoEmail": { "type": "string", "maxLength": 120 },
+        "contatoLocalColeta": { "type": "string", "maxLength": 100 },
+        "pedidoRef": { "type": "string", "maxLength": 40 },
+        "dataConclusao": { "type": "string", "maxLength": 30 },
+        "dataSolicitacao": { "type": "string", "maxLength": 30 },
+        "coletarAte": { "type": "string", "maxLength": 30 },
+        "previsaoEntrega": { "type": "string", "maxLength": 30 },
+        "tomadorServico": { "type": "string", "maxLength": 40 },
+        "negociacao": { "type": "string", "maxLength": 30 },
+        "operacao": { "type": "string", "maxLength": 40 },
+        "tipoVeiculo": { "type": "string", "maxLength": 40 },
+        "subtipoVeiculo": { "type": "string", "maxLength": 40 },
+        "redespachador": { "type": "boolean" },
+        "redespachadorNome": { "type": "string", "maxLength": 120 },
+        "cartaCorrecao": { "type": "boolean" },
+        "concluidoRadio": { "type": "boolean" },
+        "cargaPaletizada": { "type": "boolean" },
+        "fobDirigido": { "type": "boolean" },
+        "utilizadoCalendario": { "type": "boolean" },
+        "clienteEpp": { "type": "boolean" },
+        "participanteTipo": { "type": "string", "maxLength": 40 },
+        "participanteNome": { "type": "string", "maxLength": 140 },
+        "participanteEndereco": { "type": "string", "maxLength": 200 },
+        "rota": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -411,6 +454,58 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "nomeEmpresa", "corPrimaria", "createdAt", "updatedAt"]
+    },
+    "UserGroup": {
+      "title": "UserGroup",
+      "description": "Grupos de usuários do sistema (telas 253 e 254).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nome": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "descricao": { "type": "string", "maxLength": 200 },
+        "cargoBase": { "type": "string", "enum": ["admin", "gerente", "operacional", "comercial", "sac", "financeiro", "frota", "motorista"] },
+        "horarioInicio": { "type": "string", "maxLength": 10 },
+        "horarioFim": { "type": "string", "maxLength": 10 },
+        "ativo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "nome", "cargoBase", "ativo", "createdAt", "updatedAt"]
+    },
+    "ClientPortalUser": {
+      "title": "ClientPortalUser",
+      "description": "Usuários externos de clientes para acesso ao portal (aba Clientes em Sistema).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nomeCompleto": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "clienteId": { "type": "string", "maxLength": 128 },
+        "clienteNome": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "login": { "type": "string", "minLength": 3, "maxLength": 60 },
+        "validade": { "type": "string", "maxLength": 20 },
+        "ativo": { "type": "boolean" },
+        "visRemetente": { "type": "boolean" },
+        "visDestinatario": { "type": "boolean" },
+        "visTomador": { "type": "boolean" },
+        "visControlador": { "type": "boolean" },
+        "permAnaliseFaturamento": { "type": "boolean" },
+        "permGraficoNegocio": { "type": "boolean" },
+        "permPerformanceEntrega": { "type": "boolean" },
+        "permVisualizaTabela": { "type": "boolean" },
+        "permEstoque": { "type": "boolean" },
+        "permEmitirCotacao": { "type": "boolean" },
+        "permVisualizaCotacoes": { "type": "boolean" },
+        "permEmiteColeta": { "type": "boolean" },
+        "permVisualizaColetasEmitidas": { "type": "boolean" },
+        "permVisualizaObsMinuta": { "type": "boolean" },
+        "permVisualizaAnexos": { "type": "boolean" },
+        "permDownloadXmlCte": { "type": "boolean" },
+        "permImprimirDacte": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "nomeCompleto", "email", "clienteNome", "login", "ativo", "visRemetente", "visDestinatario", "visTomador", "visControlador", "permAnaliseFaturamento", "permGraficoNegocio", "permPerformanceEntrega", "permVisualizaTabela", "permEstoque", "permEmitirCotacao", "permVisualizaCotacoes", "permEmiteColeta", "permVisualizaColetasEmitidas", "permVisualizaObsMinuta", "permVisualizaAnexos", "permDownloadXmlCte", "permImprimirDacte", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -485,6 +580,14 @@
     "/branding/{brandingId}": {
       "schema": { "$ref": "#/entities/Branding" },
       "description": "Identidade visual pública (nome da empresa, nome do sistema, logo e cor primária) para login e interface."
+    },
+    "/user_groups/{groupId}": {
+      "schema": { "$ref": "#/entities/UserGroup" },
+      "description": "Grupos de usuários e controle de horário (telas 253 e 254)."
+    },
+    "/client_portal_users/{portalUserId}": {
+      "schema": { "$ref": "#/entities/ClientPortalUser" },
+      "description": "Usuários externos vinculados a clientes e suas permissões SIM/NÃO."
     }
   }
 }

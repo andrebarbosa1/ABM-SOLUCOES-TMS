@@ -65,6 +65,10 @@ service cloud.firestore {
       return !(key in data) || isNonNegNum(data[key], maxVal);
     }
 
+    function isOptBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
     function isUf(val) {
       return val is string && val.size() == 2 && val.matches('^[A-Z]{2}$');
     }
@@ -86,7 +90,14 @@ service cloud.firestore {
     // ---- Validation Blueprints (No existing()/diff() inside helpers) ----
     function isValidAppUser(data) {
       return data.keys().hasAll(['ownerId', 'workspaceOwnerId', 'authUid', 'nome', 'username', 'email', 'cargo', 'permissoesExtras', 'permissoesBloqueadas', 'ativo', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'workspaceOwnerId', 'authUid', 'nome', 'username', 'email', 'cargo', 'permissoesExtras', 'permissoesBloqueadas', 'ativo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'workspaceOwnerId', 'authUid', 'nome', 'username', 'email', 'cargo',
+          'permissoesExtras', 'permissoesBloqueadas', 'ativo',
+          'primeiroNome', 'dataNascimento', 'celular', 'unidadePrincipal', 'grupoNome',
+          'tiposAcesso', 'ipsPermitidos', 'sessaoExpiraMin', 'validadeSenhaDias',
+          'vigencia', 'controleHorario', 'trocarSenhaPrimeiroAcesso',
+          'createdAt', 'updatedAt'
+        ])
         && isValidId(data.ownerId)
         && isValidId(data.workspaceOwnerId)
         && isValidId(data.authUid)
@@ -98,6 +109,78 @@ service cloud.firestore {
         && isValidScreenCodeList(data.permissoesExtras)
         && isValidScreenCodeList(data.permissoesBloqueadas)
         && data.ativo is bool
+        && isOptStr(data, 'primeiroNome', 60)
+        && isOptStr(data, 'dataNascimento', 20)
+        && isOptStr(data, 'celular', 30)
+        && isOptStr(data, 'unidadePrincipal', 60)
+        && isOptStr(data, 'grupoNome', 60)
+        && isOptStr(data, 'tiposAcesso', 120)
+        && isOptStr(data, 'ipsPermitidos', 200)
+        && isOptNum(data, 'sessaoExpiraMin', 10080)
+        && isOptNum(data, 'validadeSenhaDias', 3650)
+        && isOptStr(data, 'vigencia', 20)
+        && isOptStr(data, 'controleHorario', 80)
+        && isOptBool(data, 'trocarSenhaPrimeiroAcesso')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserGroup(data) {
+      return data.keys().hasAll(['ownerId', 'nome', 'cargoBase', 'ativo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'nome', 'descricao', 'cargoBase', 'horarioInicio', 'horarioFim', 'ativo', 'createdAt', 'updatedAt'])
+        && ownerMatchesAuth(data)
+        && isStr(data.nome, 2, 60)
+        && isOptStr(data, 'descricao', 200)
+        && data.cargoBase in ['admin', 'gerente', 'operacional', 'comercial', 'sac', 'financeiro', 'frota', 'motorista']
+        && isOptStr(data, 'horarioInicio', 10)
+        && isOptStr(data, 'horarioFim', 10)
+        && data.ativo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClientPortalUser(data) {
+      return data.keys().hasAll([
+          'ownerId', 'nomeCompleto', 'email', 'clienteNome', 'login', 'ativo',
+          'visRemetente', 'visDestinatario', 'visTomador', 'visControlador',
+          'permAnaliseFaturamento', 'permGraficoNegocio', 'permPerformanceEntrega', 'permVisualizaTabela', 'permEstoque',
+          'permEmitirCotacao', 'permVisualizaCotacoes',
+          'permEmiteColeta', 'permVisualizaColetasEmitidas', 'permVisualizaObsMinuta', 'permVisualizaAnexos', 'permDownloadXmlCte', 'permImprimirDacte',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'nomeCompleto', 'email', 'clienteId', 'clienteNome', 'login', 'validade', 'ativo',
+          'visRemetente', 'visDestinatario', 'visTomador', 'visControlador',
+          'permAnaliseFaturamento', 'permGraficoNegocio', 'permPerformanceEntrega', 'permVisualizaTabela', 'permEstoque',
+          'permEmitirCotacao', 'permVisualizaCotacoes',
+          'permEmiteColeta', 'permVisualizaColetasEmitidas', 'permVisualizaObsMinuta', 'permVisualizaAnexos', 'permDownloadXmlCte', 'permImprimirDacte',
+          'createdAt', 'updatedAt'
+        ])
+        && ownerMatchesAuth(data)
+        && isStr(data.nomeCompleto, 2, 120)
+        && isStr(data.email, 3, 120)
+        && isOptStr(data, 'clienteId', 128)
+        && isStr(data.clienteNome, 2, 140)
+        && isStr(data.login, 3, 60)
+        && isOptStr(data, 'validade', 20)
+        && data.ativo is bool
+        && data.visRemetente is bool
+        && data.visDestinatario is bool
+        && data.visTomador is bool
+        && data.visControlador is bool
+        && data.permAnaliseFaturamento is bool
+        && data.permGraficoNegocio is bool
+        && data.permPerformanceEntrega is bool
+        && data.permVisualizaTabela is bool
+        && data.permEstoque is bool
+        && data.permEmitirCotacao is bool
+        && data.permVisualizaCotacoes is bool
+        && data.permEmiteColeta is bool
+        && data.permVisualizaColetasEmitidas is bool
+        && data.permVisualizaObsMinuta is bool
+        && data.permVisualizaAnexos is bool
+        && data.permDownloadXmlCte is bool
+        && data.permImprimirDacte is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -174,7 +257,11 @@ service cloud.firestore {
 
     function isValidVehicle(data) {
       return data.keys().hasAll(['ownerId', 'placa', 'modelo', 'tipoVeiculo', 'vinculo', 'capacidadeKg', 'capacidadeM3', 'kmAtual', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'placa', 'modelo', 'tipoVeiculo', 'vinculo', 'capacidadeKg', 'capacidadeM3', 'kmAtual', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'placa', 'modelo', 'tipoVeiculo', 'vinculo', 'capacidadeKg', 'capacidadeM3', 'kmAtual', 'status',
+          'codigo', 'marca', 'cor', 'unidade', 'tipoCarroceria', 'tipoRodado', 'uf', 'rastreador', 'itensAdicionais', 'proprietario', 'renavam',
+          'createdAt', 'updatedAt'
+        ])
         && ownerMatchesAuth(data)
         && isStr(data.placa, 7, 8)
         && isStr(data.modelo, 2, 80)
@@ -183,7 +270,18 @@ service cloud.firestore {
         && isNonNegNum(data.capacidadeKg, 200000)
         && isNonNegNum(data.capacidadeM3, 500)
         && isNonNegNum(data.kmAtual, 9999999)
-        && data.status in ['disponivel', 'em_viagem', 'manutencao']
+        && data.status in ['disponivel', 'em_viagem', 'manutencao', 'inativo']
+        && isOptStr(data, 'codigo', 16)
+        && isOptStr(data, 'marca', 40)
+        && isOptStr(data, 'cor', 30)
+        && isOptStr(data, 'unidade', 60)
+        && isOptStr(data, 'tipoCarroceria', 40)
+        && isOptStr(data, 'tipoRodado', 40)
+        && (!('uf' in data) || (data.uf is string && (data.uf.size() == 0 || isUf(data.uf))))
+        && isOptBool(data, 'rastreador')
+        && isOptStr(data, 'itensAdicionais', 200)
+        && isOptStr(data, 'proprietario', 100)
+        && isOptStr(data, 'renavam', 20)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -253,7 +351,19 @@ service cloud.firestore {
 
     function isValidColeta(data) {
       return data.keys().hasAll(['ownerId', 'numero', 'solicitante', 'endereco', 'cidadeUf', 'dataColeta', 'volumes', 'pesoKg', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'numero', 'solicitante', 'solicitanteDoc', 'contatoCliente', 'endereco', 'cidadeUf', 'destinatario', 'destinatarioDoc', 'destinatarioEndereco', 'destino', 'dataColeta', 'janela', 'volumes', 'pesoKg', 'cubagemM3', 'valorFrete', 'modal', 'motoristaNome', 'veiculoPlaca', 'chaveNfe', 'origemCotacaoId', 'origemCotacaoNumero', 'aprovadoPorCanal', 'status', 'observacoes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'numero', 'solicitante', 'solicitanteDoc', 'contatoCliente', 'endereco', 'cidadeUf',
+          'destinatario', 'destinatarioDoc', 'destinatarioEndereco', 'destino', 'dataColeta', 'janela',
+          'volumes', 'pesoKg', 'cubagemM3', 'valorFrete', 'modal', 'motoristaNome', 'veiculoPlaca',
+          'chaveNfe', 'origemCotacaoId', 'origemCotacaoNumero', 'aprovadoPorCanal', 'status', 'observacoes',
+          'filialInclusao', 'filialColeta', 'numeroAct', 'serieAct', 'servico', 'ddd', 'contatoNome',
+          'contatoComplemento', 'contatoEmail', 'contatoLocalColeta', 'pedidoRef', 'dataConclusao',
+          'dataSolicitacao', 'coletarAte', 'previsaoEntrega', 'tomadorServico', 'negociacao', 'operacao',
+          'tipoVeiculo', 'subtipoVeiculo', 'redespachador', 'redespachadorNome', 'cartaCorrecao',
+          'concluidoRadio', 'cargaPaletizada', 'fobDirigido', 'utilizadoCalendario', 'clienteEpp',
+          'participanteTipo', 'participanteNome', 'participanteEndereco', 'rota',
+          'createdAt', 'updatedAt'
+        ])
         && ownerMatchesAuth(data)
         && isStr(data.numero, 3, 24)
         && isStr(data.solicitante, 2, 140)
@@ -280,6 +390,38 @@ service cloud.firestore {
         && (!('aprovadoPorCanal' in data) || data.aprovadoPorCanal in ['whatsapp', 'email', 'manual', ''])
         && data.status in ['pendente', 'agendada', 'em_rota', 'coletada', 'cancelada']
         && isOptStr(data, 'observacoes', 400)
+        && isOptStr(data, 'filialInclusao', 80)
+        && isOptStr(data, 'filialColeta', 80)
+        && isOptStr(data, 'numeroAct', 30)
+        && isOptStr(data, 'serieAct', 16)
+        && isOptStr(data, 'servico', 40)
+        && isOptStr(data, 'ddd', 6)
+        && isOptStr(data, 'contatoNome', 80)
+        && isOptStr(data, 'contatoComplemento', 100)
+        && isOptStr(data, 'contatoEmail', 120)
+        && isOptStr(data, 'contatoLocalColeta', 100)
+        && isOptStr(data, 'pedidoRef', 40)
+        && isOptStr(data, 'dataConclusao', 30)
+        && isOptStr(data, 'dataSolicitacao', 30)
+        && isOptStr(data, 'coletarAte', 30)
+        && isOptStr(data, 'previsaoEntrega', 30)
+        && isOptStr(data, 'tomadorServico', 40)
+        && isOptStr(data, 'negociacao', 30)
+        && isOptStr(data, 'operacao', 40)
+        && isOptStr(data, 'tipoVeiculo', 40)
+        && isOptStr(data, 'subtipoVeiculo', 40)
+        && isOptBool(data, 'redespachador')
+        && isOptStr(data, 'redespachadorNome', 120)
+        && isOptBool(data, 'cartaCorrecao')
+        && isOptBool(data, 'concluidoRadio')
+        && isOptBool(data, 'cargaPaletizada')
+        && isOptBool(data, 'fobDirigido')
+        && isOptBool(data, 'utilizadoCalendario')
+        && isOptBool(data, 'clienteEpp')
+        && isOptStr(data, 'participanteTipo', 40)
+        && isOptStr(data, 'participanteNome', 140)
+        && isOptStr(data, 'participanteEndereco', 200)
+        && isOptStr(data, 'rota', 120)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -477,10 +619,57 @@ service cloud.firestore {
         && incoming().workspaceOwnerId == existing().workspaceOwnerId
         && incoming().authUid == existing().authUid
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cargo', 'permissoesExtras', 'permissoesBloqueadas', 'ativo', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nome', 'cargo', 'permissoesExtras', 'permissoesBloqueadas', 'ativo',
+          'primeiroNome', 'dataNascimento', 'celular', 'unidadePrincipal', 'grupoNome',
+          'tiposAcesso', 'ipsPermitidos', 'sessaoExpiraMin', 'validadeSenhaDias',
+          'vigencia', 'controleHorario', 'trocarSenhaPrimeiroAcesso',
+          'updatedAt'
+        ]);
       allow delete: if isSignedIn() && isValidId(userId)
         && isWorkspaceAdmin(existing().workspaceOwnerId)
         && userId != request.auth.uid;
+    }
+
+    match /user_groups/{groupId} {
+      allow get: if isValidId(groupId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(groupId)
+        && isValidUserGroup(incoming())
+        && isWorkspaceAdmin(incoming().ownerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(groupId)
+        && isValidUserGroup(incoming())
+        && isWorkspaceAdmin(existing().ownerId)
+        && ownerAndCreatedImmutable()
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'descricao', 'cargoBase', 'horarioInicio', 'horarioFim', 'ativo', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(groupId) && isWorkspaceAdmin(existing().ownerId);
+    }
+
+    match /client_portal_users/{portalUserId} {
+      allow get: if isValidId(portalUserId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(portalUserId)
+        && isValidClientPortalUser(incoming())
+        && isWorkspaceAdmin(incoming().ownerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(portalUserId)
+        && isValidClientPortalUser(incoming())
+        && isWorkspaceAdmin(existing().ownerId)
+        && ownerAndCreatedImmutable()
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nomeCompleto', 'email', 'clienteId', 'clienteNome', 'login', 'validade', 'ativo',
+          'visRemetente', 'visDestinatario', 'visTomador', 'visControlador',
+          'permAnaliseFaturamento', 'permGraficoNegocio', 'permPerformanceEntrega', 'permVisualizaTabela', 'permEstoque',
+          'permEmitirCotacao', 'permVisualizaCotacoes',
+          'permEmiteColeta', 'permVisualizaColetasEmitidas', 'permVisualizaObsMinuta', 'permVisualizaAnexos', 'permDownloadXmlCte', 'permImprimirDacte',
+          'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(portalUserId) && isWorkspaceAdmin(existing().ownerId);
     }
 
     match /workspaces/{workspaceId} {
@@ -551,7 +740,12 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kmAtual', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['placa', 'modelo', 'tipoVeiculo', 'vinculo', 'capacidadeKg', 'capacidadeM3', 'kmAtual', 'status', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'placa', 'modelo', 'tipoVeiculo', 'vinculo', 'capacidadeKg', 'capacidadeM3', 'kmAtual', 'status',
+            'codigo', 'marca', 'cor', 'unidade', 'tipoCarroceria', 'tipoRodado', 'uf', 'rastreador', 'itensAdicionais', 'proprietario', 'renavam',
+            'updatedAt'
+          ])
         );
       allow delete: if isValidId(vehicleId) && isWorkspaceMember(existing().ownerId);
     }
@@ -627,8 +821,23 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dataConclusao', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['observacoes', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['motoristaNome', 'veiculoPlaca', 'status', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['solicitante', 'solicitanteDoc', 'contatoCliente', 'endereco', 'cidadeUf', 'destinatario', 'destinatarioDoc', 'destinatarioEndereco', 'destino', 'dataColeta', 'janela', 'volumes', 'pesoKg', 'cubagemM3', 'valorFrete', 'modal', 'motoristaNome', 'veiculoPlaca', 'chaveNfe', 'observacoes', 'status', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'solicitante', 'solicitanteDoc', 'contatoCliente', 'endereco', 'cidadeUf',
+            'destinatario', 'destinatarioDoc', 'destinatarioEndereco', 'destino',
+            'dataColeta', 'janela', 'volumes', 'pesoKg', 'cubagemM3', 'valorFrete',
+            'modal', 'motoristaNome', 'veiculoPlaca', 'chaveNfe', 'observacoes', 'status',
+            'filialInclusao', 'filialColeta', 'numeroAct', 'serieAct', 'servico', 'ddd',
+            'contatoNome', 'contatoComplemento', 'contatoEmail', 'contatoLocalColeta',
+            'pedidoRef', 'dataConclusao', 'dataSolicitacao', 'coletarAte', 'previsaoEntrega',
+            'tomadorServico', 'negociacao', 'operacao', 'tipoVeiculo', 'subtipoVeiculo',
+            'redespachador', 'redespachadorNome', 'cartaCorrecao', 'concluidoRadio',
+            'cargaPaletizada', 'fobDirigido', 'utilizadoCalendario', 'clienteEpp',
+            'participanteTipo', 'participanteNome', 'participanteEndereco', 'rota',
+            'updatedAt'
+          ])
         );
       allow delete: if isValidId(coletaId) && isWorkspaceMember(existing().ownerId);
     }

@@ -15,8 +15,9 @@ import {
   Truck,
   X,
 } from 'lucide-react';
-import { Manifesto, Minuta, MinutaStatus, Ocorrencia, Vehicle } from '../lib/types';
+import { Coleta, Manifesto, Minuta, MinutaStatus, Ocorrencia, Vehicle } from '../lib/types';
 import {
+  COLETA_STATUS_META,
   DOC_READ_FILTERS,
   DocReadFilter,
   formatBRL,
@@ -28,12 +29,14 @@ import {
   MINUTA_STATUS_META,
   OCORRENCIA_STATUS_META,
 } from '../lib/tmsUtils';
+import { ColetaPickerModal } from './ColetaPickerModal';
 import { btnPrimaryCls, btnSecondaryCls, inputCls, ModalShell } from './UiPrimitives';
 
 export interface TripDocumentsModalProps {
   open: boolean;
   manifesto: Manifesto | null;
   minutas: Minuta[];
+  coletas?: Coleta[];
   ocorrencias?: Ocorrencia[];
   vehicle?: Vehicle | null;
   onClose: () => void;
@@ -44,6 +47,8 @@ export interface TripDocumentsModalProps {
   onOpenDetails?: (manifesto: Manifesto) => void;
   onAddDocument?: (manifesto: Manifesto, doc: Minuta) => Promise<void>;
   onRemoveDocument?: (manifesto: Manifesto, doc: Minuta) => Promise<void>;
+  onAddColeta?: (manifesto: Manifesto, coleta: Coleta) => Promise<void>;
+  onRemoveColeta?: (manifesto: Manifesto, coleta: Coleta) => Promise<void>;
   onMarkEmRota?: (doc: Minuta) => void;
   onOpenBaixa?: (doc: Minuta) => void;
   onOpenOcorrencia?: (doc: Minuta) => void;
@@ -74,6 +79,7 @@ export function TripDocumentsModal({
   open,
   manifesto,
   minutas,
+  coletas = [],
   ocorrencias = [],
   vehicle,
   onClose,
@@ -84,6 +90,8 @@ export function TripDocumentsModal({
   onOpenDetails,
   onAddDocument,
   onRemoveDocument,
+  onAddColeta,
+  onRemoveColeta,
   onMarkEmRota,
   onOpenBaixa,
   onOpenOcorrencia,
@@ -96,6 +104,8 @@ export function TripDocumentsModal({
     tone: 'ok' | 'warn' | 'err';
     text: string;
   } | null>(null);
+  const [coletaPickerOpen, setColetaPickerOpen] = useState(false);
+  const [coletaBusyId, setColetaBusyId] = useState<string | null>(null);
   const scanRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -104,8 +114,23 @@ export function TripDocumentsModal({
       setDocTypeFilter('todos');
       setScanInput('');
       setScanMsg(null);
+      setColetaPickerOpen(false);
+      setColetaBusyId(null);
     }
   }, [open, manifesto?.id]);
+
+  const linkedColetas = useMemo(() => {
+    if (!manifesto) return [];
+    const targetPlate = manifesto.veiculoPlaca.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    const targetDriver = manifesto.motoristaNome.trim().toLowerCase();
+    return coletas.filter((c) => {
+      if (c.status === 'cancelada') return false;
+      const cPlate = (c.veiculoPlaca ?? '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+      if (!targetPlate || cPlate !== targetPlate) return false;
+      const cDriver = (c.motoristaNome ?? '').trim().toLowerCase();
+      return !cDriver || !targetDriver || cDriver === targetDriver;
+    });
+  }, [coletas, manifesto]);
 
   const docs = useMemo(() => {
     if (!manifesto) return [];
@@ -436,6 +461,17 @@ export function TripDocumentsModal({
                 <ScanBarcode className="w-3.5 h-3.5" />
                 {scanBusy ? 'Lendo...' : 'Ler documento'}
               </button>
+              {onAddColeta && (
+                <button
+                  type="button"
+                  onClick={() => setColetaPickerOpen(true)}
+                  title="Pesquisar apenas pedidos de coleta para incluir na viagem"
+                  className={`${btnSecondaryCls} shrink-0 border-[#1565C0]/60 text-[#1565C0] hover:bg-blue-50`}
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  Buscar Coletas
+                </button>
+              )}
             </div>
             {scanMsg && (
               <div
@@ -458,6 +494,73 @@ export function TripDocumentsModal({
                 </button>
               </div>
             )}
+          </div>
+        )}
+
+        {/* Botão de lupa mesmo quando apenas coletas são habilitadas */}
+        {!onAddDocument && onAddColeta && canModifyDocs && (
+          <div className="p-2.5 bg-[#F4F8FD] border border-[#CBD5E1] rounded flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#1E293B]">
+              Incluir pedidos de coleta nesta viagem:
+            </span>
+            <button
+              type="button"
+              onClick={() => setColetaPickerOpen(true)}
+              className={`${btnSecondaryCls} shrink-0 border-[#1565C0]/60 text-[#1565C0] hover:bg-blue-50`}
+            >
+              <Search className="w-3.5 h-3.5" />
+              Buscar Coletas
+            </button>
+          </div>
+        )}
+
+        {/* Pedidos de coleta vinculados a esta viagem */}
+        {linkedColetas.length > 0 && (
+          <div className="border border-[#CBD5E1] rounded overflow-hidden bg-white">
+            <div className="px-3 py-2 bg-[#EEF4FB] border-b border-[#CBD5E1] flex items-center justify-between text-xs font-bold text-[#173049]">
+              <span>Pedidos de Coleta na viagem ({linkedColetas.length})</span>
+            </div>
+            <div className="divide-y divide-[#E2E8F0]">
+              {linkedColetas.map((c) => {
+                const st = COLETA_STATUS_META[c.status];
+                return (
+                  <div
+                    key={c.id}
+                    className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-[#FFF7F3]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold text-[#1565C0]">{c.numero}</span>
+                        <span className="px-1.5 py-0.5 rounded border text-[10px] font-bold bg-slate-100 text-slate-700 border-slate-300">
+                          {st.label}
+                        </span>
+                        <span className="font-semibold text-[#0F172A] truncate">
+                          {c.solicitante}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 truncate">
+                        {c.endereco} — {c.cidadeUf}
+                        {c.destino ? ` → ${c.destino}` : ''} · {c.volumes} vol · {formatKg(c.pesoKg)}
+                      </div>
+                    </div>
+                    {onRemoveColeta && canModifyDocs && c.status !== 'coletada' && (
+                      <button
+                        type="button"
+                        disabled={coletaBusyId === c.id}
+                        onClick={() => {
+                          setColetaBusyId(c.id);
+                          void onRemoveColeta(manifesto, c).finally(() => setColetaBusyId(null));
+                        }}
+                        title="Desvincular coleta da viagem"
+                        className="p-1 text-red-600 hover:bg-red-50 rounded cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -877,6 +980,35 @@ export function TripDocumentsModal({
           </div>
         </div>
       </div>
+
+      {onAddColeta && (
+        <ColetaPickerModal
+          open={coletaPickerOpen}
+          title={`Buscar Pedidos de Coleta — ${manifesto.numero}`}
+          subtitle={`Selecione pedidos de coleta para vincular ao veículo ${manifesto.veiculoPlaca} (${manifesto.motoristaNome})`}
+          coletas={coletas}
+          selectedColetaIds={linkedColetas.map((c) => c.id)}
+          busyColetaId={coletaBusyId}
+          onSelect={async (coleta) => {
+            setColetaBusyId(coleta.id);
+            try {
+              await onAddColeta(manifesto, coleta);
+              setScanMsg({
+                tone: 'ok',
+                text: `Coleta ${coleta.numero} vinculada à viagem ${manifesto.numero}!`,
+              });
+            } catch {
+              setScanMsg({
+                tone: 'err',
+                text: 'Erro ao vincular pedido de coleta. Tente novamente.',
+              });
+            } finally {
+              setColetaBusyId(null);
+            }
+          }}
+          onClose={() => setColetaPickerOpen(false)}
+        />
+      )}
     </ModalShell>
   );
 }

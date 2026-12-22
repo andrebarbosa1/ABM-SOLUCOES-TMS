@@ -75,28 +75,19 @@ import { CotacaoApprovalModal } from './components/CotacaoApprovalModal';
 import { DriverAppShareModal } from './components/DriverAppShareCard';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { MdiWindow, MdiWindowGeom } from './components/MdiWindow';
-import { DashboardScreen } from './components/screens/DashboardScreen';
-import { EmitirMinutaScreen } from './components/screens/EmitirMinutaScreen';
-import { RastreamentoScreen } from './components/screens/RastreamentoScreen';
 import { PortalRastreioScreen } from './components/screens/PortalRastreioScreen';
-import { ManifestosScreen } from './components/screens/ManifestosScreen';
 import { ControleViagensScreen } from './components/screens/ControleViagensScreen';
 import { CriarViagemScreen } from './components/screens/CriarViagemScreen';
-import { ColetasScreen } from './components/screens/ColetasScreen';
-import { CotacoesScreen, TabelasScreen } from './components/screens/ComercialScreens';
-import { CrmComercialScreen } from './components/screens/CrmComercialScreen';
-import {
-  ClientesScreen,
-  MotoristasScreen,
-  VeiculosScreen,
-} from './components/screens/CadastrosScreens';
-import { AbastecimentosScreen, ManutencoesScreen } from './components/screens/FrotaExtraScreens';
 import { OcorrenciasScreen } from './components/screens/OcorrenciasScreen';
-import { FinanceiroScreen } from './components/screens/FinanceiroScreen';
-import { FechamentoScreen } from './components/screens/FechamentoScreen';
 import { AppMotoristaScreen } from './components/screens/AppMotoristaScreen';
 import { ConfiguracoesScreen } from './components/screens/ConfiguracoesScreen';
 import { UsuariosPermissoesScreen } from './components/screens/UsuariosPermissoesScreen';
+import { OperacionalHub } from './components/operacional/OperacionalHub';
+import { FrotaHub } from './components/modulos/FrotaHub';
+import { FiscalHub } from './components/modulos/FiscalHub';
+import { GerenciaHub } from './components/modulos/GerenciaHub';
+import { FinanceiroHub } from './components/modulos/FinanceiroHub';
+import { ComercialHub } from './components/modulos/ComercialHub';
 
 type MdiMode = 'tabbed' | 'windowed';
 
@@ -119,10 +110,10 @@ const EMPTY_DATA: TmsDataState = {
 
 const COMMERCIAL_ALLOWED_CODES: ScreenCode[] = ['230', '210', '410', '126', '127'];
 
-const DEFAULT_FAVORITES: ScreenCode[] = ['000', '001', '126', '129', '130', '131', '382', '210', '230', '410', '610', '700'];
+const DEFAULT_FAVORITES: ScreenCode[] = ['000', '382', '130', '210', '437', '510', '610', '900'];
 
 const DESKTOP_SHORTCUTS: ScreenCode[] = [
-  '000', '001', '126', '127', '129', '130', '131', '382', '210', '230', '410', '437', '610', '700', '900', '910',
+  '000', '382', '130', '210', '437', '510', '610', '900',
 ];
 
 function getScreenIcon(code: ScreenCode, className = 'w-4 h-4') {
@@ -278,6 +269,17 @@ function TmsWorkspace() {
   const [urlApprovalSubmitting, setUrlApprovalSubmitting] = useState(false);
   const [activeCrmUser, setActiveCrmUser] = useState<CrmUsuario | null>(null);
   const [commercialOnlyMode, setCommercialOnlyMode] = useState(false);
+  const [fiscalOpen, setFiscalOpen] = useState(false);
+  const [fiscalFocused, setFiscalFocused] = useState(false);
+  const [fiscalGeom, setFiscalGeom] = useState<MdiWindowGeom>({
+    x: 42,
+    y: 28,
+    w: 1020,
+    h: 580,
+    zIndex: 15,
+    minimized: false,
+    maximized: loadMdiModeLocal() === 'tabbed',
+  });
   const navRef = useRef<HTMLDivElement>(null);
 
   const isDriverStandaloneApp = useMemo(() => {
@@ -652,12 +654,29 @@ function TmsWorkspace() {
         return prev;
       });
       setActiveScreen(code);
+      setFiscalFocused(false);
       setOpenMenu(null);
       setAlertsOpen(false);
       setMobileMenuOpen(false);
     },
     [mdiMode],
   );
+
+  const openFiscalWindow = useCallback(() => {
+    zCounterRef.current += 1;
+    const nextZ = zCounterRef.current;
+    setFiscalOpen(true);
+    setFiscalFocused(true);
+    setFiscalGeom((prev) => ({
+      ...prev,
+      minimized: false,
+      maximized: mdiMode === 'tabbed' ? true : prev.maximized,
+      zIndex: nextZ,
+    }));
+    setOpenMenu(null);
+    setAlertsOpen(false);
+    setMobileMenuOpen(false);
+  }, [mdiMode]);
 
   const handleNavigate = useCallback(
     (code: ScreenCode) => {
@@ -776,6 +795,7 @@ function TmsWorkspace() {
       });
       return next;
     });
+    setFiscalGeom((prev) => ({ ...prev, maximized: true, minimized: false }));
     if (!activeScreen && openTabs.length > 0) {
       setActiveScreen(openTabs[openTabs.length - 1]);
     }
@@ -870,6 +890,8 @@ function TmsWorkspace() {
       });
       return next;
     });
+    setFiscalGeom((prev) => ({ ...prev, minimized: true }));
+    setFiscalFocused(false);
     setActiveScreen(null);
     setOpenMenu(null);
   }, [openTabs]);
@@ -878,6 +900,8 @@ function TmsWorkspace() {
     setOpenTabs([]);
     setActiveScreen(null);
     setWindowGeoms({});
+    setFiscalOpen(false);
+    setFiscalFocused(false);
     setOpenMenu(null);
   }, []);
 
@@ -1075,8 +1099,11 @@ function TmsWorkspace() {
   const visibleModules = SCREEN_MODULES.filter((mod) =>
     visibleScreens.some((s) => s.module === mod),
   );
+  const DUPLICATE_LEGACY_CODES = new Set<ScreenCode>([
+    '001', '126', '127', '129', '131', '220', '230', '410', '438', '439', '450', '620', '630', '700', '910',
+  ]);
   const visibleFavorites = (commercialOnlyMode ? COMMERCIAL_ALLOWED_CODES : favoriteScreens).filter(
-    (c) => allowedScreenSet.has(c),
+    (c) => allowedScreenSet.has(c) && (commercialOnlyMode || !DUPLICATE_LEGACY_CODES.has(c)),
   );
   const visibleDesktopShortcuts = (
     commercialOnlyMode ? COMMERCIAL_ALLOWED_CODES : DESKTOP_SHORTCUTS
@@ -1098,18 +1125,21 @@ function TmsWorkspace() {
     switch (code) {
       case '000':
         return (
-          <DashboardScreen
+          <GerenciaHub
+            uid={effectiveOwnerId}
             data={data}
-            onNavigate={handleNavigate}
-            onSeedDemo={handleSeedDemo}
             seeding={seeding}
-            isFavorite={isFav}
-            onToggleFavorite={onToggleFav}
+            onSeedDemo={handleSeedDemo}
+            onNavigate={handleNavigate}
+            onNotify={notify}
           />
         );
       case '001':
         return (
-          <EmitirMinutaScreen
+          <OperacionalHub
+            initialGroup="emissao"
+            initialCode="001"
+            initialLabel="001 - Emitir Minuta"
             uid={effectiveOwnerId}
             data={data}
             prefill={prefill}
@@ -1117,20 +1147,19 @@ function TmsWorkspace() {
             onRefresh={refreshData}
             onNotify={notify}
             onNavigate={handleNavigate}
-            isFavorite={isFav}
-            onToggleFavorite={onToggleFav}
           />
         );
       case '126':
         return (
-          <RastreamentoScreen
+          <OperacionalHub
+            initialGroup="rastreamento"
+            initialCode="126"
+            initialLabel="126 - Rastreamento de Remessas"
             uid={effectiveOwnerId}
             data={data}
             onRefresh={refreshData}
             onNotify={notify}
             onNavigate={handleNavigate}
-            isFavorite={isFav}
-            onToggleFavorite={onToggleFav}
           />
         );
       case '127':
@@ -1145,13 +1174,15 @@ function TmsWorkspace() {
         );
       case '129':
         return (
-          <ManifestosScreen
+          <OperacionalHub
+            initialGroup="manifestos"
+            initialCode="186"
+            initialLabel="186 - Manifestos > Agentes representantes"
             uid={effectiveOwnerId}
             data={data}
             onRefresh={refreshData}
             onNotify={notify}
-            isFavorite={isFav}
-            onToggleFavorite={onToggleFav}
+            onNavigate={handleNavigate}
           />
         );
       case '130':
@@ -1181,21 +1212,31 @@ function TmsWorkspace() {
         );
       case '382':
         return (
-          <ColetasScreen
+          <OperacionalHub
+            initialGroup="coletas"
+            initialCode="138"
+            initialLabel="138 - Lista de Coletas"
             uid={effectiveOwnerId}
             data={data}
+            prefill={prefill}
+            onClearPrefill={() => setPrefill(null)}
             onRefresh={refreshData}
             onNotify={notify}
-            onConvertToMinuta={handleConvertToMinuta}
-            isFavorite={isFav}
-            onToggleFavorite={onToggleFav}
+            onNavigate={handleNavigate}
           />
         );
       case '210':
         return (
-          <CotacoesScreen
+          <ComercialHub
             uid={effectiveOwnerId}
+            operatorEmail={user.email ?? ''}
             data={data}
+            activeCrmUser={activeCrmUser}
+            commercialOnlyMode={commercialOnlyMode}
+            onSelectCrmUser={setActiveCrmUser}
+            onToggleCommercialMode={handleToggleCommercialMode}
+            initialGroup="cotacoes"
+            initialCode="026"
             onRefresh={refreshData}
             onNotify={notify}
             onConvertToMinuta={handleConvertToMinuta}
@@ -1204,16 +1245,7 @@ function TmsWorkspace() {
         );
       case '220':
         return (
-          <TabelasScreen
-            uid={effectiveOwnerId}
-            data={data}
-            onRefresh={refreshData}
-            onNotify={notify}
-          />
-        );
-      case '230':
-        return (
-          <CrmComercialScreen
+          <ComercialHub
             uid={effectiveOwnerId}
             operatorEmail={user.email ?? ''}
             data={data}
@@ -1221,67 +1253,90 @@ function TmsWorkspace() {
             commercialOnlyMode={commercialOnlyMode}
             onSelectCrmUser={setActiveCrmUser}
             onToggleCommercialMode={handleToggleCommercialMode}
+            initialGroup="tabelas"
+            initialCode="tabelas"
             onRefresh={refreshData}
             onNotify={notify}
-            isFavorite={isFav}
-            onToggleFavorite={onToggleFav}
+            onConvertToMinuta={handleConvertToMinuta}
+            onNavigate={handleNavigate}
+          />
+        );
+      case '230':
+        return (
+          <ComercialHub
+            uid={effectiveOwnerId}
+            operatorEmail={user.email ?? ''}
+            data={data}
+            activeCrmUser={activeCrmUser}
+            commercialOnlyMode={commercialOnlyMode}
+            onSelectCrmUser={setActiveCrmUser}
+            onToggleCommercialMode={handleToggleCommercialMode}
+            initialGroup="crm"
+            initialCode="crm"
+            onRefresh={refreshData}
+            onNotify={notify}
+            onConvertToMinuta={handleConvertToMinuta}
+            onNavigate={handleNavigate}
           />
         );
       case '410':
         return (
-          <ClientesScreen
+          <FrotaHub
             uid={effectiveOwnerId}
             data={data}
+            initialGroup="cadastro"
+            initialCode="410"
+            initialLabel="410 - Clientes & Parceiros"
             onRefresh={refreshData}
             onNotify={notify}
-            isFavorite={isFav}
-            onToggleFavorite={onToggleFav}
           />
         );
       case '437':
         return (
-          <VeiculosScreen
+          <FrotaHub
             uid={effectiveOwnerId}
             data={data}
+            initialGroup="cadastro"
+            initialCode="437"
+            initialLabel="437 - Veiculos"
             onRefresh={refreshData}
             onNotify={notify}
-            isFavorite={isFav}
-            onToggleFavorite={onToggleFav}
           />
         );
       case '438':
         return (
-          <AbastecimentosScreen
+          <FrotaHub
             uid={effectiveOwnerId}
-            abastecimentos={data.abastecimentos}
-            vehicles={data.vehicles}
-            onChanged={refreshData}
+            data={data}
+            initialGroup="abastecimento"
+            initialCode="abastecimento"
+            initialLabel="Abastecimento"
+            onRefresh={refreshData}
             onNotify={notify}
-            isFavorite={isFav}
-            onToggleFavorite={onToggleFav}
           />
         );
       case '439':
         return (
-          <ManutencoesScreen
+          <FrotaHub
             uid={effectiveOwnerId}
-            manutencoes={data.manutencoes}
-            vehicles={data.vehicles}
-            onChanged={refreshData}
+            data={data}
+            initialGroup="manutencao"
+            initialCode="manutencao"
+            initialLabel="Manutenção"
+            onRefresh={refreshData}
             onNotify={notify}
-            isFavorite={isFav}
-            onToggleFavorite={onToggleFav}
           />
         );
       case '450':
         return (
-          <MotoristasScreen
+          <FrotaHub
             uid={effectiveOwnerId}
             data={data}
+            initialGroup="cadastro"
+            initialCode="450"
+            initialLabel="450 - Motoristas"
             onRefresh={refreshData}
             onNotify={notify}
-            isFavorite={isFav}
-            onToggleFavorite={onToggleFav}
           />
         );
       case '510':
@@ -1295,40 +1350,35 @@ function TmsWorkspace() {
         );
       case '610':
         return (
-          <FinanceiroScreen
+          <FinanceiroHub
             uid={effectiveOwnerId}
-            kind="receber"
             data={data}
+            initialGroup="notas"
             onRefresh={refreshData}
             onNotify={notify}
-            isFavorite={isFav}
-            onToggleFavorite={onToggleFav}
+            onNavigate={handleNavigate}
           />
         );
       case '620':
         return (
-          <FinanceiroScreen
+          <FinanceiroHub
             uid={effectiveOwnerId}
-            kind="pagar"
             data={data}
+            initialGroup="lancamentos"
             onRefresh={refreshData}
             onNotify={notify}
-            isFavorite={isFav}
-            onToggleFavorite={onToggleFav}
+            onNavigate={handleNavigate}
           />
         );
       case '630':
         return (
-          <FechamentoScreen
+          <FinanceiroHub
             uid={effectiveOwnerId}
-            drivers={data.drivers}
-            minutas={data.minutas}
-            manifestos={data.manifestos}
-            onChanged={refreshData}
-            onNavigate={handleNavigate}
+            data={data}
+            initialGroup="contrafatura"
+            onRefresh={refreshData}
             onNotify={notify}
-            isFavorite={isFav}
-            onToggleFavorite={onToggleFav}
+            onNavigate={handleNavigate}
           />
         );
       case '700':
@@ -1350,12 +1400,14 @@ function TmsWorkspace() {
             uid={effectiveOwnerId}
             workspace={data.workspace}
             branding={branding}
+            clients={data.clients}
             onBrandingChanged={(next) => {
               setBranding(next);
               cacheBranding(next);
             }}
             onChanged={refreshData}
             onNotify={notify}
+            onNavigate={handleNavigate}
             isFavorite={isFav}
             onToggleFavorite={onToggleFav}
           />
@@ -1367,7 +1419,11 @@ function TmsWorkspace() {
             currentAuthUid={user.uid}
             currentUserName={operatorDisplayName}
             isWorkspaceOwner={isWorkspaceOwner}
+            workspace={data.workspace}
+            branding={branding}
+            clients={data.clients}
             onNotify={notify}
+            onNavigate={handleNavigate}
             isFavorite={isFav}
             onToggleFavorite={onToggleFav}
           />
@@ -1493,84 +1549,57 @@ function TmsWorkspace() {
         <div className="hidden lg:flex h-[25px] brudam-menubar px-2 items-center gap-0.5 text-[11px] select-none">
           {visibleModules.map((mod) => {
             const items = visibleScreens.filter((s) => s.module === mod);
-            const isActiveModule = activeScreen ? items.some((i) => i.code === activeScreen) : false;
-            const isOpen = openMenu === mod;
-
-            if (items.length === 1) {
-              return (
+            const isActiveModule = !fiscalFocused && activeScreen ? items.some((i) => i.code === activeScreen) : false;
+            const directCode: ScreenCode =
+              mod === 'Gerência'
+                ? (allowedScreenSet.has('000') ? '000' : items[0].code)
+                : mod === 'Operacional'
+                  ? (allowedScreenSet.has('382') ? '382' : items[0].code)
+                  : mod === 'Viagens'
+                    ? (allowedScreenSet.has('130') ? '130' : items[0].code)
+                    : mod === 'Comercial'
+                      ? (allowedScreenSet.has('210') ? '210' : items[0].code)
+                      : mod === 'Frota & Cadastros'
+                        ? (allowedScreenSet.has('437') ? '437' : items[0].code)
+                        : mod === 'SAC'
+                          ? (allowedScreenSet.has('510') ? '510' : items[0].code)
+                          : mod === 'Financeiro'
+                            ? (allowedScreenSet.has('610') ? '610' : items[0].code)
+                            : mod === 'Sistema'
+                              ? (allowedScreenSet.has('900') ? '900' : items[0].code)
+                              : items[0].code;
+            const displayLabel = mod === 'Frota & Cadastros' ? 'Frota' : mod;
+            return (
+              <React.Fragment key={mod}>
                 <button
-                  key={mod}
                   type="button"
-                  onClick={() => handleNavigate(items[0].code)}
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setFiscalFocused(false);
+                    handleNavigate(directCode);
+                  }}
                   className={`px-2 py-0.5 rounded-[2px] transition-colors cursor-pointer whitespace-nowrap border ${
                     isActiveModule
                       ? 'bg-[#FFEFC8] border-[#D4A23A] text-[#0E233A] font-semibold'
                       : 'border-transparent text-[#16304A] hover:bg-[#D7E6F7] hover:border-[#8FAAC8]'
                   }`}
                 >
-                  {mod}
+                  {displayLabel}
                 </button>
-              );
-            }
-
-            return (
-              <div key={mod} className="relative">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAlertsOpen(false);
-                    setOpenMenu(isOpen ? null : mod);
-                  }}
-                  className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-[2px] transition-colors cursor-pointer whitespace-nowrap border ${
-                    isOpen
-                      ? 'bg-[#CBE0F7] border-[#769AC2] text-[#0E233A] font-semibold'
-                      : isActiveModule
-                        ? 'bg-[#FFEFC8]/70 border-[#D4A23A]/70 text-[#0E233A] font-medium'
+                {mod === 'Frota & Cadastros' && !commercialOnlyMode && (
+                  <button
+                    type="button"
+                    onClick={openFiscalWindow}
+                    className={`px-2 py-0.5 rounded-[2px] transition-colors cursor-pointer whitespace-nowrap border ${
+                      fiscalOpen && fiscalFocused && !fiscalGeom.minimized
+                        ? 'bg-[#FFEFC8] border-[#D4A23A] text-[#0E233A] font-semibold'
                         : 'border-transparent text-[#16304A] hover:bg-[#D7E6F7] hover:border-[#8FAAC8]'
-                  }`}
-                >
-                  <span>{mod}</span>
-                  <ChevronDown className="w-2.5 h-2.5 opacity-70" />
-                </button>
-
-                {isOpen && (
-                  <div className="absolute left-0 top-full mt-[1px] w-72 bg-[#F6F9FC] border border-[#7E98B7] rounded-[2px] brudam-window-shadow py-1 z-50">
-                    {items.map((screen) => {
-                      const isFav = favoriteScreens.includes(screen.code);
-                      return (
-                        <div
-                          key={screen.code}
-                          className={`group flex items-center mx-1 rounded-[2px] ${
-                            activeScreen === screen.code
-                              ? 'bg-[#FFEFC8]'
-                              : 'hover:bg-[#0078D7] hover:text-white'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handleNavigate(screen.code)}
-                            className="flex-1 flex items-center gap-2 px-2 py-1 text-left text-[11px] cursor-pointer"
-                          >
-                            <span className="shrink-0">{getScreenIcon(screen.code, 'w-3.5 h-3.5')}</span>
-                            <span className="font-mono tabular-nums font-bold text-[#F26522] group-hover:text-[#FFE09E] w-7 shrink-0">
-                              {screen.code}
-                            </span>
-                            <span className="truncate font-medium">{screen.label}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => toggleFavorite(screen.code)}
-                            title={isFav ? 'Remover da barra' : 'Fixar na barra'}
-                            className="p-1 text-slate-400 hover:text-[#F26522] group-hover:text-white/80 cursor-pointer"
-                          >
-                            <Star className={`w-3 h-3 ${isFav ? 'text-[#F26522] fill-[#F26522] group-hover:text-[#F5B942] group-hover:fill-[#F5B942]' : ''}`} />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
+                    }`}
+                  >
+                    Fiscal
+                  </button>
                 )}
-              </div>
+              </React.Fragment>
             );
           })}
 
@@ -1807,16 +1836,19 @@ function TmsWorkspace() {
         </div>
 
         {/* 4. Classic Brudam Folder Tab Bar (active tab uses #F5B942 gold top edge!) */}
-        {visibleOpenTabs.length > 0 && (mdiMode === 'tabbed' || anyVisibleMaximized || isMobile) && (
+        {(visibleOpenTabs.length > 0 || fiscalOpen) && (mdiMode === 'tabbed' || anyVisibleMaximized || fiscalGeom.maximized || isMobile) && (
           <div className="bg-[#DCE6F2] border-b border-[#8FA6C2] px-2 pt-1 flex items-end gap-0.5 overflow-x-auto brudam-scroll">
             {visibleOpenTabs.map((code) => {
               const screen = SCREENS.find((s) => s.code === code);
               if (!screen) return null;
-              const active = activeScreen === code && !windowGeoms[code]?.minimized;
+              const active = !fiscalFocused && activeScreen === code && !windowGeoms[code]?.minimized;
               return (
                 <div
                   key={`tab-${code}`}
-                  onClick={() => focusWindow(code)}
+                  onClick={() => {
+                    setFiscalFocused(false);
+                    focusWindow(code);
+                  }}
                   className={`group inline-flex items-center gap-1.5 px-2.5 py-1 rounded-t-[2px] text-[11px] cursor-pointer whitespace-nowrap border border-b-0 transition-colors ${
                     active
                       ? 'bg-[#FFFFFF] border-[#7D97B5] border-t-2 border-t-[#F5B942] text-[#0E233A] font-bold -mb-[1px] pb-[5px] z-10'
@@ -1839,6 +1871,34 @@ function TmsWorkspace() {
                 </div>
               );
             })}
+            {fiscalOpen && (
+              <div
+                onClick={openFiscalWindow}
+                className={`group inline-flex items-center gap-1.5 px-2.5 py-1 rounded-t-[2px] text-[11px] cursor-pointer whitespace-nowrap border border-b-0 transition-colors ${
+                  fiscalFocused && !fiscalGeom.minimized
+                    ? 'bg-[#FFFFFF] border-[#7D97B5] border-t-2 border-t-[#F5B942] text-[#0E233A] font-bold -mb-[1px] pb-[5px] z-10'
+                    : 'bg-[#CAD8E8] border-[#93ABCA] text-[#2A4460] hover:bg-[#E2ECF7]'
+                }`}
+              >
+                <Calculator className="w-3 h-3 text-[#1565C0] shrink-0" />
+                <span className={`font-mono tabular-nums ${fiscalFocused ? 'text-[#F26522]' : 'text-[#4B6682]'}`}>
+                  301
+                </span>
+                <span>Fiscal</span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setFiscalOpen(false);
+                    setFiscalFocused(false);
+                  }}
+                  aria-label="Fechar Fiscal"
+                  className="ml-0.5 p-0.5 rounded-[2px] hover:bg-red-100 text-slate-500 hover:text-red-700 cursor-pointer"
+                >
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              </div>
+            )}
           </div>
         )}
       </header>
@@ -1861,28 +1921,57 @@ function TmsWorkspace() {
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-2.5 space-y-3">
-              {visibleModules.map((mod) => (
-                <div key={mod}>
-                  <div className="px-2 mb-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">
-                    {mod}
-                  </div>
-                  {visibleScreens.filter((s) => s.module === mod).map((s) => (
+              {visibleModules.map((mod) => {
+                const items = visibleScreens.filter((s) => s.module === mod);
+                const targetCode: ScreenCode =
+                  mod === 'Gerência'
+                    ? (allowedScreenSet.has('000') ? '000' : items[0].code)
+                    : mod === 'Operacional'
+                      ? (allowedScreenSet.has('382') ? '382' : items[0].code)
+                      : mod === 'Viagens'
+                        ? (allowedScreenSet.has('130') ? '130' : items[0].code)
+                        : mod === 'Comercial'
+                          ? (allowedScreenSet.has('210') ? '210' : items[0].code)
+                          : mod === 'Frota & Cadastros'
+                            ? (allowedScreenSet.has('437') ? '437' : items[0].code)
+                            : mod === 'SAC'
+                              ? (allowedScreenSet.has('510') ? '510' : items[0].code)
+                              : mod === 'Financeiro'
+                                ? (allowedScreenSet.has('610') ? '610' : items[0].code)
+                                : mod === 'Sistema'
+                                  ? (allowedScreenSet.has('900') ? '900' : items[0].code)
+                                  : items[0].code;
+                const displayLabel = mod === 'Frota & Cadastros' ? 'Frota' : mod;
+                const isAct = !fiscalFocused && activeScreen === targetCode;
+                return (
+                  <React.Fragment key={mod}>
                     <button
-                      key={s.code}
                       type="button"
-                      onClick={() => handleNavigate(s.code)}
-                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-[2px] text-xs text-left cursor-pointer ${
-                        activeScreen === s.code
+                      onClick={() => handleNavigate(targetCode)}
+                      className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-[2px] text-xs text-left cursor-pointer ${
+                        isAct
                           ? 'bg-[#F26522] text-white font-bold'
                           : 'text-slate-200 hover:bg-white/10'
                       }`}
                     >
-                      <span className="font-mono w-7 shrink-0 opacity-85">{s.code}</span>
-                      <span>{s.label}</span>
+                      <span>{displayLabel}</span>
                     </button>
-                  ))}
-                </div>
-              ))}
+                    {mod === 'Frota & Cadastros' && !commercialOnlyMode && (
+                      <button
+                        type="button"
+                        onClick={openFiscalWindow}
+                        className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-[2px] text-xs text-left cursor-pointer ${
+                          fiscalOpen && fiscalFocused
+                            ? 'bg-[#F26522] text-white font-bold'
+                            : 'text-slate-200 hover:bg-white/10'
+                        }`}
+                      >
+                        <span>Fiscal</span>
+                      </button>
+                    )}
+                  </React.Fragment>
+                );
+              })}
             </div>
             <div className="p-2.5 border-t border-white/10 flex items-center justify-between text-xs">
               <span className="text-slate-300 truncate">{user.email}</span>
@@ -1968,17 +2057,34 @@ function TmsWorkspace() {
             const geom =
               windowGeoms[code] ??
               makeDefaultGeom(mdiCanvasRef.current, 0, zCounterRef.current, mdiMode);
+            const winTitle =
+              code === '000'
+                ? 'Gerência'
+                : code === '382' || code === '126' || code === '129' || code === '001'
+                  ? 'Operacional'
+                  : code === '210' || code === '220' || code === '230'
+                    ? 'Comercial'
+                    : code === '410' || code === '437' || code === '438' || code === '439' || code === '450'
+                      ? 'Frota'
+                      : code === '610' || code === '620' || code === '630'
+                        ? 'Financeiro'
+                        : code === '900' || code === '910'
+                          ? 'Sistema'
+                          : screen.label;
             return (
               <MdiWindow
                 key={`win-${code}`}
                 code={screen.code}
-                title={screen.label}
-                moduleName={screen.module}
+                title={winTitle}
+                moduleName={screen.module === 'Frota & Cadastros' ? 'Frota' : screen.module}
                 geom={geom}
-                isActive={activeScreen === code}
+                isActive={!fiscalFocused && activeScreen === code}
                 isMobile={isMobile}
                 workspaceRef={mdiCanvasRef}
-                onFocus={() => focusWindow(code)}
+                onFocus={() => {
+                  setFiscalFocused(false);
+                  focusWindow(code);
+                }}
                 onMinimize={() => handleMinimizeWindow(code)}
                 onToggleMaximize={() => handleToggleMaximize(code)}
                 onClose={() => handleCloseTab(code)}
@@ -1988,6 +2094,46 @@ function TmsWorkspace() {
               </MdiWindow>
             );
           })
+        )}
+
+        {fiscalOpen && (
+          <MdiWindow
+            code="301"
+            title="Fiscal"
+            moduleName="Fiscal"
+            geom={fiscalGeom}
+            isActive={fiscalFocused}
+            isMobile={isMobile}
+            workspaceRef={mdiCanvasRef}
+            onFocus={() => {
+              zCounterRef.current += 1;
+              const nextZ = zCounterRef.current;
+              setFiscalFocused(true);
+              setFiscalGeom((prev) => ({ ...prev, zIndex: nextZ, minimized: false }));
+            }}
+            onMinimize={() => {
+              setFiscalFocused(false);
+              setFiscalGeom((prev) => ({ ...prev, minimized: true }));
+            }}
+            onToggleMaximize={() => {
+              zCounterRef.current += 1;
+              const nextZ = zCounterRef.current;
+              setFiscalFocused(true);
+              setFiscalGeom((prev) => ({
+                ...prev,
+                maximized: !prev.maximized,
+                minimized: false,
+                zIndex: nextZ,
+              }));
+            }}
+            onClose={() => {
+              setFiscalOpen(false);
+              setFiscalFocused(false);
+            }}
+            onMoveResize={(patch) => setFiscalGeom((prev) => ({ ...prev, ...patch }))}
+          >
+            <FiscalHub data={data} onNotify={notify} />
+          </MdiWindow>
         )}
       </main>
 
@@ -2010,12 +2156,15 @@ function TmsWorkspace() {
             const screen = SCREENS.find((s) => s.code === code);
             if (!screen) return null;
             const g = windowGeoms[code];
-            const isAct = activeScreen === code && !g?.minimized;
+            const isAct = !fiscalFocused && activeScreen === code && !g?.minimized;
             return (
               <button
                 key={`tb-${code}`}
                 type="button"
-                onClick={() => handleTaskbarClick(code)}
+                onClick={() => {
+                  setFiscalFocused(false);
+                  handleTaskbarClick(code);
+                }}
                 title={`${screen.label} (#${screen.code})${g?.minimized ? ' — Minimizada' : ''}`}
                 className={`inline-flex items-center gap-1.5 px-2 h-[22px] max-w-[165px] rounded-[2px] text-[11px] border shrink-0 cursor-pointer transition-colors ${
                   isAct
@@ -2033,6 +2182,33 @@ function TmsWorkspace() {
               </button>
             );
           })}
+          {fiscalOpen && (
+            <button
+              type="button"
+              onClick={() => {
+                if (fiscalFocused && !fiscalGeom.minimized) {
+                  setFiscalFocused(false);
+                  setFiscalGeom((prev) => ({ ...prev, minimized: true }));
+                } else {
+                  openFiscalWindow();
+                }
+              }}
+              title="Fiscal (#301)"
+              className={`inline-flex items-center gap-1.5 px-2 h-[22px] max-w-[165px] rounded-[2px] text-[11px] border shrink-0 cursor-pointer transition-colors ${
+                fiscalFocused && !fiscalGeom.minimized
+                  ? 'bg-gradient-to-b from-[#D2E4F8] to-[#AFCBE9] border-[#4B7099] border-t-2 border-t-[#F5B942] text-[#0E233A] font-bold shadow-[inset_0_1px_2px_rgba(14,35,58,0.18)]'
+                  : fiscalGeom.minimized
+                    ? 'bg-[#E1E8F2] border-[#8EA4BE] text-[#455F7A] hover:bg-[#EDF3FA]'
+                    : 'brudam-desk-btn text-[#173049] font-medium'
+              }`}
+            >
+              <Calculator className="w-3 h-3 text-[#1565C0] shrink-0" />
+              <span className="truncate">
+                <span className="font-mono mr-1">301</span>
+                Fiscal
+              </span>
+            </button>
+          )}
         </div>
 
         <div className="hidden md:flex items-center gap-2 shrink-0 text-[11px] text-[#173049]">

@@ -1,0 +1,114 @@
+import React, { useEffect, useRef, useState } from 'react';
+
+export interface ModuleMenuItem {
+  code: string;
+  label: string;
+}
+
+export interface ModuleMenuTab {
+  key: string;
+  label: string;
+  icon: React.ReactNode;
+  items?: ModuleMenuItem[];
+  alignRight?: boolean;
+}
+
+export function ModuleTopNav({
+  tabs,
+  activeGroup,
+  activeCode,
+  onSelect,
+}: {
+  tabs: ModuleMenuTab[];
+  activeGroup: string;
+  activeCode: string;
+  onSelect: (group: string, code: string, label: string) => void;
+}) {
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const navRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (navRef.current && !navRef.current.contains(e.target as Node)) {
+        setOpenKey(null);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, []);
+
+  return (
+    <div
+      ref={navRef}
+      className="bg-white border-b border-[#CCCCCC] px-2 sm:px-4 h-[34px] flex items-center justify-between gap-1 text-[11px] sm:text-[12px] text-[#555555] relative z-40 shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.04)] overflow-x-auto sm:overflow-visible"
+    >
+      {tabs.map((tab) => {
+        const isActive = activeGroup === tab.key;
+        const isOpen = openKey === tab.key;
+
+        if (!tab.items || tab.items.length === 0) {
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => {
+                setOpenKey(null);
+                onSelect(tab.key, tab.key, tab.label);
+              }}
+              className={`h-[34px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer hover:text-[#111] whitespace-nowrap transition-colors shrink-0 ${
+                isActive ? 'font-bold text-[#111] bg-[#F3F4F6]' : ''
+              }`}
+            >
+              {tab.icon}
+              <span>{tab.label}</span>
+            </button>
+          );
+        }
+
+        return (
+          <div key={tab.key} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setOpenKey((cur) => (cur === tab.key ? null : tab.key))}
+              className={`h-[34px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer hover:text-[#111] whitespace-nowrap transition-colors ${
+                isActive || isOpen ? 'font-bold text-[#111] bg-[#F3F4F6]' : ''
+              }`}
+            >
+              {tab.icon}
+              <span>{tab.label}</span>
+            </button>
+
+            {isOpen && (
+              <div
+                className={`absolute top-full ${
+                  tab.alignRight ? 'right-0' : 'left-0'
+                } min-w-[215px] max-w-[280px] max-h-[70vh] overflow-y-auto bg-white border border-[#CFCFCF] shadow-xl py-1 z-50`}
+              >
+                {tab.items.map((item) => {
+                  const selected = isActive && activeCode === item.code;
+                  return (
+                    <button
+                      key={`${tab.key}-${item.code}`}
+                      type="button"
+                      onClick={() => {
+                        setOpenKey(null);
+                        onSelect(tab.key, item.code, item.label);
+                      }}
+                      className={`w-full text-left px-3.5 py-2 text-[12px] cursor-pointer transition-colors leading-snug ${
+                        selected
+                          ? 'bg-[#EAF2FA] text-[#0F2C4C] font-bold'
+                          : 'text-[#555] hover:bg-[#F3F3F3] hover:text-[#111]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

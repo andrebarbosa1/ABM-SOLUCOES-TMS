@@ -16,7 +16,7 @@ import {
   todayISO,
 } from '../../lib/tmsUtils';
 import { addMinutaEventAndStatus, bumpWorkspaceCounter, createRecord, deleteRecord, updateRecord } from '../../lib/tmsService';
-import { Manifesto, ManifestoStatus, Minuta, TmsDataState } from '../../lib/types';
+import { Coleta, Manifesto, ManifestoStatus, Minuta, TmsDataState } from '../../lib/types';
 import { ManifestoPrintModal, VolumeLabelsModal } from '../BarcodeLabelsModal';
 import { TripDocumentsModal } from '../TripDocumentsModal';
 import { TripKmModal } from '../TripKmModal';
@@ -239,6 +239,26 @@ export function ManifestosScreen({
     });
     await onRefresh();
     onNotify(`CT-e ${doc.numero} removido do manifesto ${m.numero}.`);
+  };
+
+  const handleAddColetaToTrip = async (m: Manifesto, coleta: Coleta) => {
+    await updateRecord('coletas', coleta.id, {
+      motoristaNome: clampStr(m.motoristaNome, 120),
+      veiculoPlaca: clampStr(m.veiculoPlaca.toUpperCase(), 12),
+      status: m.status === 'em_viagem' ? 'em_rota' : 'agendada',
+    });
+    await onRefresh();
+    onNotify(`Coleta ${coleta.numero} incluída no manifesto ${m.numero}.`);
+  };
+
+  const handleRemoveColetaFromTrip = async (m: Manifesto, coleta: Coleta) => {
+    await updateRecord('coletas', coleta.id, {
+      motoristaNome: '',
+      veiculoPlaca: '',
+      status: 'pendente',
+    });
+    await onRefresh();
+    onNotify(`Coleta ${coleta.numero} removida do manifesto ${m.numero}.`);
   };
 
   return (
@@ -642,6 +662,7 @@ export function ManifestosScreen({
         open={Boolean(docsManifesto)}
         manifesto={docsManifesto}
         minutas={data.minutas}
+        coletas={data.coletas}
         ocorrencias={data.ocorrencias}
         vehicle={
           docsManifesto
@@ -657,6 +678,8 @@ export function ManifestosScreen({
         onPrintLabels={(min) => setLabelsMinuta(min)}
         onAddDocument={handleAddDocToTrip}
         onRemoveDocument={handleRemoveDocFromTrip}
+        onAddColeta={handleAddColetaToTrip}
+        onRemoveColeta={handleRemoveColetaFromTrip}
         onStartTrip={(m) => {
           setDocsManifestoId(null);
           setKmModal({ manifesto: m, mode: 'iniciar' });

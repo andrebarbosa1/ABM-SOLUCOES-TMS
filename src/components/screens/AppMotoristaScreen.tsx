@@ -793,6 +793,26 @@ export function AppMotoristaScreen({
     onNotify(`CT-e ${doc.numero} incluído na viagem ${m.numero}!`);
   };
 
+  const handleAddColetaToTrip = async (m: Manifesto, coleta: Coleta) => {
+    await updateRecord('coletas', coleta.id, {
+      motoristaNome: clampStr(m.motoristaNome, 120),
+      veiculoPlaca: clampStr(m.veiculoPlaca.toUpperCase(), 12),
+      status: m.status === 'em_viagem' ? 'em_rota' : 'agendada',
+    });
+    await onRefresh();
+    onNotify(`Coleta ${coleta.numero} incluída na viagem ${m.numero}!`);
+  };
+
+  const handleRemoveColetaFromTrip = async (m: Manifesto, coleta: Coleta) => {
+    await updateRecord('coletas', coleta.id, {
+      motoristaNome: '',
+      veiculoPlaca: '',
+      status: 'pendente',
+    });
+    await onRefresh();
+    onNotify(`Coleta ${coleta.numero} removida da viagem ${m.numero}.`);
+  };
+
   const handleSaveExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     const placa = (selectedPlate || data.vehicles[0]?.placa || 'FROTA').toUpperCase();
@@ -2091,6 +2111,7 @@ export function AppMotoristaScreen({
         open={Boolean(docsManifesto)}
         manifesto={docsManifesto}
         minutas={data.minutas}
+        coletas={data.coletas}
         ocorrencias={data.ocorrencias}
         vehicle={
           docsManifesto
@@ -2103,6 +2124,8 @@ export function AppMotoristaScreen({
         }
         onClose={() => setDocsManifestoId(null)}
         onAddDocument={handleAddDocToTrip}
+        onAddColeta={handleAddColetaToTrip}
+        onRemoveColeta={handleRemoveColetaFromTrip}
         onMarkEmRota={(doc) => {
           void handleStartDelivery(doc);
         }}

@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  Coleta,
   Manifesto,
   Minuta,
   ScreenCode,
@@ -23,6 +24,7 @@ import {
   Vehicle,
 } from '../../lib/types';
 import {
+  COLETA_STATUS_META,
   DOC_READ_FILTERS,
   DocReadFilter,
   MINUTA_STATUS_META,
@@ -45,6 +47,7 @@ import {
   updateRecord,
 } from '../../lib/tmsService';
 import { ManifestoPrintModal } from '../BarcodeLabelsModal';
+import { ColetaPickerModal } from '../ColetaPickerModal';
 import { TripKmModal } from '../TripKmModal';
 import {
   Field,
@@ -121,6 +124,8 @@ export function CriarViagemScreen({
     text: string;
   } | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectedColetaIds, setSelectedColetaIds] = useState<string[]>([]);
+  const [coletaPickerOpen, setColetaPickerOpen] = useState(false);
   const [docSearch, setDocSearch] = useState('');
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchText, setBatchText] = useState('');
@@ -144,6 +149,15 @@ export function CriarViagemScreen({
         .map((id) => data.minutas.find((m) => m.id === id))
         .filter((m): m is Minuta => Boolean(m)),
     [selectedIds, data.minutas],
+  );
+
+  const selectedColetas = useMemo(
+    () =>
+      selectedColetaIds
+        .map((id) => data.coletas.find((c) => c.id === id))
+        .filter((c): c is Coleta => Boolean(c))
+        .filter((c) => c.status !== 'cancelada' && c.status !== 'coletada'),
+    [selectedColetaIds, data.coletas],
   );
 
   const filteredAvailable = useMemo(() => {
@@ -401,6 +415,8 @@ export function CriarViagemScreen({
     setCiot('');
     setFreteTerceiro('0');
     setSelectedIds([]);
+    setSelectedColetaIds([]);
+    setColetaPickerOpen(false);
     setScanInput('');
     setScanFeedback(null);
     setCreatedManifesto(null);
@@ -480,6 +496,24 @@ export function CriarViagemScreen({
         }
       }
 
+      // Vincula pedidos de coleta selecionados à viagem (placa + motorista)
+      let linkedColetasCount = 0;
+      if (selectedColetas.length > 0) {
+        const nextColetaStatus = targetStatus === 'em_viagem' ? 'em_rota' : 'agendada';
+        for (const c of selectedColetas) {
+          try {
+            await updateRecord('coletas', c.id, {
+              motoristaNome: payload.motoristaNome,
+              veiculoPlaca: payload.veiculoPlaca,
+              status: nextColetaStatus,
+            });
+            linkedColetasCount += 1;
+          } catch {
+            // Ignora coleta já finalizada/removida sem abortar a criação da viagem
+          }
+        }
+      }
+
       setDispatchKmOpen(false);
       setCreatedManifesto({
         id,
@@ -487,11 +521,14 @@ export function CriarViagemScreen({
         ...payload,
       });
 
+      const coletaSuffix =
+        linkedColetasCount > 0 ? ` · ${linkedColetasCount} coleta(s) vinculada(s)` : '';
+
       await onRefresh();
       onNotify(
         targetStatus === 'em_viagem'
-          ? `Viagem ${numero} em trânsito (${kmSaida?.toLocaleString('pt-BR')} km). Alerta enviado para ${payload.motoristaNome} (Placa ${payload.veiculoPlaca})!`
-          : `Viagem ${numero} salva como montada (Pré-Viagem)!`,
+          ? `Viagem ${numero} em trânsito (${kmSaida?.toLocaleString('pt-BR')} km)${coletaSuffix}. Alerta enviado para ${payload.motoristaNome} (Placa ${payload.veiculoPlaca})!`
+          : `Viagem ${numero} salva como montada (Pré-Viagem)${coletaSuffix}!`,
       );
     } catch {
       onNotify('Erro ao criar viagem. Verifique os campos e tente novamente.', 'error');
@@ -839,6 +876,16 @@ export function CriarViagemScreen({
                   <ScanBarcode className="w-4 h-4" />
                   Ler / Adicionar
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setColetaPickerOpen(true)}
+                  title="Pesquisar apenas pedidos de coleta para incluir nesta viagem"
+                  className={`${btnSecondaryCls} px-4 py-2.5 text-xs font-bold shrink-0 border-[#F26522] text-[#C2410C] hover:bg-orange-50`}
+                >
+                  <Search className="w-4 h-4 text-[#F26522]" />
+                  Buscar Coletas
+                  {selectedColetas.length > 0 ? ` (${selectedColetas.length})` : ''}
+                </button>
               </div>
 
               {scanFeedback && (
@@ -951,6 +998,59 @@ export function CriarViagemScreen({
                   </div>
                 )}
               </div>
+
+              {/* Pedidos de Coleta selecionados para esta viagem */}
+              {selectedColetas.length > 0 && (
+                <div className="border border-orange-300 bg-orange-50/40 rounded overflow-hidden">
+                  <div className="px-3 py-2 bg-orange-50 border-b border-orange-200 flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#C2410C] inline-flex items-center gap-1.5">
+                      <Search className="w-3.5 h-3.5 text-[#F26522]" />
+                      Pedidos de Coleta incluídos na viagem ({selectedColetas.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setColetaPickerOpen(true)}
+                      className="text-[11px] font-bold text-[#1565C0] hover:underline cursor-pointer"
+                    >
+                      + Adicionar coleta
+                    </button>
+                  </div>
+                  <div className="divide-y divide-orange-200/70">
+                    {selectedColetas.map((c) => (
+                      <div
+                        key={c.id}
+                        className="px-3 py-2 flex items-center justify-between gap-2 text-xs bg-white/80"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold text-[#1565C0]">{c.numero}</span>
+                            <span className="px-1.5 py-0.5 rounded border border-orange-300 bg-orange-50 text-[#C2410C] text-[10px] font-bold">
+                              {COLETA_STATUS_META[c.status].label}
+                            </span>
+                            <span className="text-[11px] font-mono text-slate-600">
+                              {formatDateBR(c.dataColeta)} · {c.volumes} vol · {formatKg(c.pesoKg)}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-800 truncate">
+                            <span className="font-semibold">{c.solicitante}</span> · {c.endereco} —{' '}
+                            {c.cidadeUf}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedColetaIds((prev) => prev.filter((id) => id !== c.id))
+                          }
+                          title="Remover coleta da viagem"
+                          className="p-1 text-red-600 hover:bg-red-50 rounded cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Seleção rápida de minutas disponíveis */}
               <div className="border border-[#CBD5E1] rounded overflow-hidden">
@@ -1107,6 +1207,12 @@ export function CriarViagemScreen({
                   </span>
                 </div>
                 <div className="flex justify-between">
+                  <span className="text-slate-700 font-medium">Pedidos de coleta</span>
+                  <span className="font-mono font-bold text-[#C2410C]">
+                    {selectedColetas.length}
+                  </span>
+                </div>
+                <div className="flex justify-between">
                   <span className="text-slate-700 font-medium">Total de volumes</span>
                   <span className="font-mono font-semibold text-[#111827]">
                     {totals.volumes} vol
@@ -1232,6 +1338,21 @@ export function CriarViagemScreen({
         busy={saving}
         onClose={() => setDispatchKmOpen(false)}
         onConfirm={(km) => executeCreateTrip('em_viagem', km)}
+      />
+
+      <ColetaPickerModal
+        open={coletaPickerOpen}
+        coletas={data.coletas}
+        selectedColetaIds={selectedColetaIds}
+        title="Buscar Pedidos de Coleta para a Viagem"
+        subtitle="Pesquise e selecione apenas pedidos de coleta em aberto para incluir nesta viagem"
+        onClose={() => setColetaPickerOpen(false)}
+        onSelect={(coleta) => {
+          setSelectedColetaIds((prev) =>
+            prev.includes(coleta.id) ? prev : [...prev, coleta.id],
+          );
+          onNotify(`Pedido de coleta ${coleta.numero} selecionado para a viagem.`);
+        }}
       />
     </div>
   );

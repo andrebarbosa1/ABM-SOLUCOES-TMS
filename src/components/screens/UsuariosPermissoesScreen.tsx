@@ -28,8 +28,9 @@ import {
   sanitizeUsername,
   USERNAME_EMAIL_DOMAIN,
 } from '../../lib/permissions';
+import { BrandingConfig } from '../../lib/branding';
 import { SCREEN_MODULES, SCREENS } from '../../lib/tmsUtils';
-import { AppUser, AppUserRole, ScreenCode } from '../../lib/types';
+import { AppUser, AppUserRole, Client, ScreenCode, Workspace } from '../../lib/types';
 import {
   createWorkspaceUserAccount,
   deleteWorkspaceUser,
@@ -48,14 +49,38 @@ import {
   Panel,
 } from '../UiPrimitives';
 
+import { SistemaClientesView } from '../sistema/SistemaClientesView';
+import { SistemaConfigSubPanel } from '../sistema/SistemaConfigPanels';
+import { SistemaSection, SistemaTopNav } from '../sistema/SistemaTopNav';
+import { GruposUsuariosView, IncluirUsuarioView } from '../sistema/SistemaUsuariosViews';
+
 interface UsuariosPermissoesScreenProps {
   workspaceOwnerId: string;
   currentAuthUid: string;
   currentUserName: string;
   isWorkspaceOwner: boolean;
+  workspace?: Workspace | null;
+  branding?: BrandingConfig;
+  clients?: Client[];
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
+  onNavigate?: (code: ScreenCode) => void;
   isFavorite?: boolean;
   onToggleFavorite?: () => void;
+}
+
+function readInitialSection(): SistemaSection {
+  try {
+    const raw = sessionStorage.getItem('tms_usuarios_initial_tab');
+    if (raw) {
+      sessionStorage.removeItem('tms_usuarios_initial_tab');
+      if (raw === '253' || raw === '254' || raw === '115' || raw === '116' || raw === '681') {
+        return { group: 'usuarios', key: raw };
+      }
+    }
+  } catch {
+    // Ignora indisponibilidade de storage
+  }
+  return { group: 'usuarios', key: '116' };
 }
 
 export function UsuariosPermissoesScreen({
@@ -63,10 +88,15 @@ export function UsuariosPermissoesScreen({
   currentAuthUid,
   currentUserName,
   isWorkspaceOwner,
+  workspace = null,
+  branding,
+  clients = [],
   onNotify,
+  onNavigate,
   isFavorite,
   onToggleFavorite,
 }: UsuariosPermissoesScreenProps) {
+  const [section, setSection] = useState<SistemaSection>(() => readInitialSection());
   const [users, setUsers] = useState<AppUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -115,9 +145,17 @@ export function UsuariosPermissoesScreen({
     void loadUsers();
   }, [loadUsers]);
 
+  const isAppUsersMode = section.group === 'usuarios' && section.key === '681';
+
   const filteredUsers = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return users.filter((u) => {
+      if (isAppUsersMode) {
+        const tipos = (u.tiposAcesso ?? '').toLowerCase();
+        const isAppUser =
+          u.cargo === 'motorista' || tipos.includes('mobile') || tipos.includes('conferencia');
+        if (!isAppUser) return false;
+      }
       if (roleFilter !== 'todos' && u.cargo !== roleFilter) return false;
       if (!q) return true;
       return (
@@ -127,7 +165,7 @@ export function UsuariosPermissoesScreen({
         ROLE_META[u.cargo].label.toLowerCase().includes(q)
       );
     });
-  }, [users, searchTerm, roleFilter]);
+  }, [users, searchTerm, roleFilter, isAppUsersMode]);
 
   const kpis = useMemo(() => {
     const total = users.length;
@@ -337,34 +375,98 @@ export function UsuariosPermissoesScreen({
       ).length
     : 0;
 
+  const brandName = branding?.nomeEmpresa || workspace?.companyName || 'Sistema';
+
+  const handleSelectSection = (next: SistemaSection) => {
+    if (next.group === 'config' && next.key === 'geral' && onNavigate) {
+      onNavigate('900');
+      return;
+    }
+    setSection(next);
+  };
+
   return (
-    <div className="space-y-3">
-      <PageHeader
-        code="910"
-        moduleName="Sistema"
-        title="Usuários & Permissões"
-        description="Crie contas com usuário e senha, defina o cargo inicial e libere ou bloqueie telas individualmente."
-        isFavorite={isFavorite}
-        onToggleFavorite={onToggleFavorite}
-        actions={
-          <>
-            <button
-              type="button"
-              onClick={() => void loadUsers()}
-              disabled={loading}
-              className={btnSecondaryCls}
-              title="Recarregar lista de usuários"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Atualizar
-            </button>
-            <button type="button" onClick={openCreateModal} className={btnPrimaryCls}>
-              <Plus className="w-3.5 h-3.5" />
-              Novo usuário
-            </button>
-          </>
-        }
+    <div className="bg-[#E2E2E2] min-h-[calc(100vh-140px)] -mx-2 sm:-mx-3 -mt-2 sm:-mt-3 flex flex-col">
+      <SistemaTopNav
+        activeSection={section}
+        brandName={brandName}
+        onSelect={handleSelectSection}
       />
+
+      <div className="p-3 sm:p-4 flex-1">
+        {section.group === 'clientes' ? (
+          <SistemaClientesView
+            workspaceOwnerId={workspaceOwnerId}
+            clients={clients}
+            onNotify={onNotify}
+          />
+        ) : section.group === 'config' && section.key !== 'geral' ? (
+          <SistemaConfigSubPanel
+            subKey={section.key}
+            uid={workspaceOwnerId}
+            workspace={workspace}
+            onNotify={onNotify}
+          />
+        ) : section.group === 'usuarios' && section.key === '115' ? (
+          <IncluirUsuarioView
+            workspaceOwnerId={workspaceOwnerId}
+            workspace={workspace}
+            brandName={brandName}
+            existingUsers={users}
+            onCreated={(created) => {
+              setUsers((prev) =>
+                [...prev, created].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
+              );
+            }}
+            onOpenList={() => setSection({ group: 'usuarios', key: '116' })}
+            onNotify={onNotify}
+          />
+        ) : section.group === 'usuarios' && (section.key === '253' || section.key === '254') ? (
+          <GruposUsuariosView
+            workspaceOwnerId={workspaceOwnerId}
+            brandName={brandName}
+            mode={section.key === '253' ? 'create' : 'list'}
+            onModeChange={(nextMode) =>
+              setSection({ group: 'usuarios', key: nextMode === 'create' ? '253' : '254' })
+            }
+            onNotify={onNotify}
+          />
+        ) : (
+          <div className="space-y-3">
+            <PageHeader
+              code={isAppUsersMode ? '681' : '116'}
+              moduleName="Sistema"
+              title={isAppUsersMode ? 'Usuários APP (Mobile / Conferência)' : 'Usuários & Permissões'}
+              description={
+                isAppUsersMode
+                  ? 'Motoristas e operadores habilitados para uso nos aplicativos móveis e de conferência.'
+                  : 'Crie contas com usuário e senha, defina o cargo inicial e libere ou bloqueie telas individualmente.'
+              }
+              isFavorite={isFavorite}
+              onToggleFavorite={onToggleFavorite}
+              actions={
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void loadUsers()}
+                    disabled={loading}
+                    className={btnSecondaryCls}
+                    title="Recarregar lista de usuários"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                    Atualizar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSection({ group: 'usuarios', key: '115' })}
+                    className={btnPrimaryCls}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    115 - Incluir usuário
+                  </button>
+                </>
+              }
+            />
 
       {/* Aviso único de ativação do provedor Email/Senha */}
       <div className="bg-amber-50 border border-amber-300 rounded-[2px] px-3 py-2 flex items-start gap-2 text-[11px] text-amber-950">
@@ -988,6 +1090,9 @@ export function UsuariosPermissoesScreen({
           </div>
         )}
       </ModalShell>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

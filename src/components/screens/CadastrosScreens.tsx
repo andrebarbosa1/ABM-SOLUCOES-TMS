@@ -2,18 +2,16 @@ import React, { useMemo, useState } from 'react';
 import { Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import {
   UFS,
-  clampNum,
   clampStr,
   exportToCsv,
   formatCpfOrCnpj,
-  formatKg,
   generateDocId,
   lookupCep,
   lookupCnpj,
   todayISO,
 } from '../../lib/tmsUtils';
 import { createRecord, deleteRecord, updateRecord } from '../../lib/tmsService';
-import { Client, Driver, TmsDataState, Vehicle } from '../../lib/types';
+import { Client, Driver, TmsDataState } from '../../lib/types';
 import {
   EmptyState,
   Field,
@@ -25,18 +23,13 @@ import {
   btnSecondaryCls,
   inputCls,
 } from '../UiPrimitives';
+import { VeiculosCadastroView } from './VeiculosCadastroView';
 
 const CLIENT_TIPO_LABEL: Record<Client['tipo'], string> = {
   remetente: 'Remetente',
   destinatario: 'Destinatário',
   pagador: 'Pagador',
   agente: 'Agente parceiro',
-};
-
-const VEHICLE_STATUS_META: Record<Vehicle['status'], { label: string; colorClass: string }> = {
-  disponivel: { label: 'Disponível', colorClass: 'text-emerald-700' },
-  em_viagem: { label: 'Em viagem', colorClass: 'text-blue-700' },
-  manutencao: { label: 'Manutenção', colorClass: 'text-amber-700' },
 };
 
 const DRIVER_STATUS_META: Record<Driver['status'], { label: string; colorClass: string }> = {
@@ -597,243 +590,15 @@ export function VeiculosScreen({
   isFavorite?: boolean;
   onToggleFavorite?: () => void;
 }) {
-  const [modalOpen, setModalOpen] = useState(false);
-  const [placa, setPlaca] = useState('');
-  const [modelo, setModelo] = useState('');
-  const [tipoVeiculo, setTipoVeiculo] = useState<Vehicle['tipoVeiculo']>('Truck');
-  const [vinculo, setVinculo] = useState<Vehicle['vinculo']>('Próprio');
-  const [capacidadeKg, setCapacidadeKg] = useState('14000');
-  const [capacidadeM3, setCapacidadeM3] = useState('45');
-  const [kmAtual, setKmAtual] = useState('0');
-  const [saving, setSaving] = useState(false);
-
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (placa.trim().length < 7) {
-      onNotify('Placa deve conter 7 ou 8 caracteres.', 'error');
-      return;
-    }
-    setSaving(true);
-    try {
-      await createRecord('vehicles', generateDocId('VEI'), uid, {
-        placa: clampStr(placa.toUpperCase(), 8),
-        modelo: clampStr(modelo, 80),
-        tipoVeiculo,
-        vinculo,
-        capacidadeKg: clampNum(capacidadeKg, 200000),
-        capacidadeM3: clampNum(capacidadeM3, 500),
-        kmAtual: clampNum(kmAtual, 9999999),
-        status: 'disponivel',
-      });
-      setModalOpen(false);
-      setPlaca('');
-      setModelo('');
-      await onRefresh();
-      onNotify('Veículo adicionado à frota.');
-    } catch {
-      onNotify('Erro ao cadastrar veículo.', 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
-    <div>
-      <PageHeader
-        code="437"
-        moduleName="Cadastros & Frota"
-        title="Veículos & Frota"
-        description="Capacidade máxima de peso e cubagem (m³) para montagem de manifestos e roteirização."
-        isFavorite={isFavorite}
-        onToggleFavorite={onToggleFavorite}
-        actions={
-          <button type="button" onClick={() => setModalOpen(true)} className={btnPrimaryCls}>
-            <Plus className="w-4 h-4" />
-            Novo veículo
-          </button>
-        }
-      />
-
-      <Panel>
-        {data.vehicles.length === 0 ? (
-          <EmptyState
-            title="Nenhum veículo cadastrado"
-            description="Registre sua frota própria, agregados ou veículos terceiros."
-            actionLabel="Cadastrar veículo"
-            onAction={() => setModalOpen(true)}
-          />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-[#232E36] text-white text-[11px] font-semibold">
-                  <th className="py-2.5 px-4">Placa</th>
-                  <th className="py-2.5 px-4">Modelo</th>
-                  <th className="py-2.5 px-4">Tipo / Vínculo</th>
-                  <th className="py-2.5 px-4 text-right">Capacidade Kg</th>
-                  <th className="py-2.5 px-4 text-right">Cubagem m³</th>
-                  <th className="py-2.5 px-4 text-right">Km atual</th>
-                  <th className="py-2.5 px-4">Status</th>
-                  <th className="py-2.5 px-4 text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EEF2F6] text-xs">
-                {data.vehicles.map((v) => {
-                  const st = VEHICLE_STATUS_META[v.status];
-                  return (
-                    <tr key={v.id} className="hover:bg-[#FFF7F3]">
-                      <td className="py-2.5 px-4 font-mono font-semibold text-[#F26522] whitespace-nowrap">
-                        {v.placa}
-                      </td>
-                      <td className="py-2.5 px-4 font-medium text-[#232E36]">{v.modelo}</td>
-                      <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
-                        {v.tipoVeiculo} · {v.vinculo}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                        {formatKg(v.capacidadeKg)}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                        {v.capacidadeM3} m³
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600">
-                        {v.kmAtual.toLocaleString('pt-BR')}
-                      </td>
-                      <td className="py-2.5 px-4 whitespace-nowrap">
-                        <StatusText label={st.label} colorClass={st.colorClass} />
-                      </td>
-                      <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-2">
-                        <select
-                          aria-label={`Alterar status de ${v.placa}`}
-                          value={v.status}
-                          onChange={(e) =>
-                            void updateRecord('vehicles', v.id, {
-                              status: e.target.value,
-                            }).then(() => {
-                              void onRefresh();
-                              onNotify(`Status de ${v.placa} atualizado.`);
-                            })
-                          }
-                          className="text-[11px] border border-[#CBD5E1] rounded px-1.5 py-1 bg-white"
-                        >
-                          <option value="disponivel">Disponível</option>
-                          <option value="em_viagem">Em viagem</option>
-                          <option value="manutencao">Manutenção</option>
-                        </select>
-                        <button
-                          type="button"
-                          aria-label={`Excluir ${v.placa}`}
-                          onClick={() =>
-                            void deleteRecord('vehicles', v.id).then(() => {
-                              void onRefresh();
-                              onNotify('Veículo removido.');
-                            })
-                          }
-                          className="text-red-600 hover:text-red-800 inline-flex align-middle cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Panel>
-
-      <ModalShell open={modalOpen} title="Cadastrar Veículo" onClose={() => setModalOpen(false)}>
-        <form onSubmit={handleCreate} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Placa" required>
-              <input
-                type="text"
-                required
-                minLength={7}
-                maxLength={8}
-                value={placa}
-                onChange={(e) => setPlaca(e.target.value.toUpperCase())}
-                placeholder="Ex: BRA2E19"
-                className={`${inputCls} font-mono`}
-              />
-            </Field>
-            <Field label="Modelo / Marca" required>
-              <input
-                type="text"
-                required
-                maxLength={80}
-                value={modelo}
-                onChange={(e) => setModelo(e.target.value)}
-                placeholder="Ex: Scania R450"
-                className={inputCls}
-              />
-            </Field>
-            <Field label="Tipo">
-              <select
-                value={tipoVeiculo}
-                onChange={(e) => setTipoVeiculo(e.target.value as Vehicle['tipoVeiculo'])}
-                className={inputCls}
-              >
-                <option value="Utilitário">Utilitário</option>
-                <option value="VUC">VUC</option>
-                <option value="Toco">Toco</option>
-                <option value="Truck">Truck</option>
-                <option value="Carreta">Carreta</option>
-              </select>
-            </Field>
-            <Field label="Vínculo">
-              <select
-                value={vinculo}
-                onChange={(e) => setVinculo(e.target.value as Vehicle['vinculo'])}
-                className={inputCls}
-              >
-                <option value="Próprio">Próprio</option>
-                <option value="Agregado">Agregado</option>
-                <option value="Terceiro">Terceiro</option>
-              </select>
-            </Field>
-            <Field label="Capacidade peso (kg)" required>
-              <input
-                type="number"
-                min={0}
-                required
-                value={capacidadeKg}
-                onChange={(e) => setCapacidadeKg(e.target.value)}
-                className={`${inputCls} font-mono tabular-nums`}
-              />
-            </Field>
-            <Field label="Capacidade cubagem (m³)" required>
-              <input
-                type="number"
-                min={0}
-                step={0.1}
-                required
-                value={capacidadeM3}
-                onChange={(e) => setCapacidadeM3(e.target.value)}
-                className={`${inputCls} font-mono tabular-nums`}
-              />
-            </Field>
-            <Field label="Hodômetro atual (km)">
-              <input
-                type="number"
-                min={0}
-                value={kmAtual}
-                onChange={(e) => setKmAtual(e.target.value)}
-                className={`${inputCls} font-mono tabular-nums`}
-              />
-            </Field>
-          </div>
-          <div className="flex justify-end gap-2.5 pt-3 border-t border-[#EEF2F6]">
-            <button type="button" onClick={() => setModalOpen(false)} className={btnSecondaryCls}>
-              Cancelar
-            </button>
-            <button type="submit" disabled={saving} className={btnPrimaryCls}>
-              {saving ? 'Salvando...' : 'Salvar veículo'}
-            </button>
-          </div>
-        </form>
-      </ModalShell>
-    </div>
+    <VeiculosCadastroView
+      uid={uid}
+      data={data}
+      onRefresh={onRefresh}
+      onNotify={onNotify}
+      isFavorite={isFavorite}
+      onToggleFavorite={onToggleFavorite}
+    />
   );
 }
 

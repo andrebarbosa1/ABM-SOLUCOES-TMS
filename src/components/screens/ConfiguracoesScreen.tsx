@@ -14,28 +14,37 @@ import {
 } from '../../lib/branding';
 import { clampStr, lookupCnpj, UFS } from '../../lib/tmsUtils';
 import { updateRecord } from '../../lib/tmsService';
-import { Workspace } from '../../lib/types';
+import { Client, ScreenCode, Workspace } from '../../lib/types';
+import { SistemaClientesView } from '../sistema/SistemaClientesView';
+import { SistemaConfigSubPanel } from '../sistema/SistemaConfigPanels';
+import { SistemaSection, SistemaTopNav } from '../sistema/SistemaTopNav';
 import { btnPrimaryCls, btnSecondaryCls, Field, inputCls, PageHeader, Panel } from '../UiPrimitives';
 
 export function ConfiguracoesScreen({
   uid,
   workspace,
   branding,
+  clients = [],
   onBrandingChanged,
   onChanged,
   onNotify,
+  onNavigate,
   isFavorite,
   onToggleFavorite,
 }: {
   uid: string;
   workspace: Workspace | null;
   branding: BrandingConfig;
+  clients?: Client[];
   onBrandingChanged: (next: BrandingConfig) => void;
   onChanged: () => Promise<void>;
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
+  onNavigate?: (code: ScreenCode) => void;
   isFavorite?: boolean;
   onToggleFavorite?: () => void;
 }) {
+  const [section, setSection] = useState<SistemaSection>({ group: 'config', key: 'geral' });
+
   // Identidade visual (white-label)
   const [nomeEmpresa, setNomeEmpresa] = useState(branding.nomeEmpresa);
   const [nomeSistema, setNomeSistema] = useState(branding.nomeSistema);
@@ -186,18 +195,55 @@ export function ConfiguracoesScreen({
   const previewBorder = shiftHexColor(previewColor, -0.2);
   const previewInitial = getBrandInitial(nomeEmpresa || companyName);
 
+  const handleSelectSection = (next: SistemaSection) => {
+    if (next.group === 'usuarios') {
+      try {
+        sessionStorage.setItem('tms_usuarios_initial_tab', next.key);
+      } catch {
+        // Ignora indisponibilidade de storage
+      }
+      if (onNavigate) {
+        onNavigate('910');
+        return;
+      }
+    }
+    setSection(next);
+  };
+
   return (
-    <div>
-      <PageHeader
-        code="900"
-        moduleName="Sistema"
-        title="Configurações da Transportadora"
-        description="Identidade visual (nome, logo e cor), dados fiscais, RNTRC, apólice padrão e numeração."
-        isFavorite={isFavorite}
-        onToggleFavorite={onToggleFavorite}
+    <div className="bg-[#E2E2E2] min-h-[calc(100vh-140px)] -mx-2 sm:-mx-3 -mt-2 sm:-mt-3 flex flex-col">
+      <SistemaTopNav
+        activeSection={section}
+        brandName={branding.nomeEmpresa || workspace?.companyName || 'Sistema'}
+        onSelect={handleSelectSection}
       />
 
-      <form onSubmit={handleSave} className="space-y-4">
+      <div className="p-3 sm:p-4 flex-1">
+        {section.group === 'clientes' ? (
+          <SistemaClientesView
+            workspaceOwnerId={uid}
+            clients={clients}
+            onNotify={onNotify}
+          />
+        ) : section.group === 'config' && section.key !== 'geral' ? (
+          <SistemaConfigSubPanel
+            subKey={section.key}
+            uid={uid}
+            workspace={workspace}
+            onNotify={onNotify}
+          />
+        ) : (
+          <div>
+            <PageHeader
+              code="900"
+              moduleName="Sistema"
+              title="Configurações da Transportadora"
+              description="Identidade visual (nome, logo e cor), dados fiscais, RNTRC, apólice padrão e numeração."
+              isFavorite={isFavorite}
+              onToggleFavorite={onToggleFavorite}
+            />
+
+            <form onSubmit={handleSave} className="space-y-4">
         <Panel className="p-4">
           <h2 className="text-xs font-bold uppercase tracking-wide text-[#232E36] border-b border-[#E2E8F0] pb-2 mb-3 flex items-center gap-1.5">
             <Palette className="w-3.5 h-3.5 text-[#F26522]" />
@@ -502,6 +548,9 @@ export function ConfiguracoesScreen({
           </button>
         </div>
       </form>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

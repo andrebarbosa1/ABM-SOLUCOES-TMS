@@ -26,6 +26,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import {
+  Coleta,
   Manifesto,
   ManifestoStatus,
   Minuta,
@@ -440,6 +441,26 @@ export function ControleViagensScreen({
     });
     await onRefresh();
     onNotify(`CT-e ${doc.numero} removido da viagem ${m.numero}.`);
+  };
+
+  const handleAddColetaToTrip = async (m: Manifesto, coleta: Coleta) => {
+    await updateRecord('coletas', coleta.id, {
+      motoristaNome: clampStr(m.motoristaNome, 120),
+      veiculoPlaca: clampStr(m.veiculoPlaca.toUpperCase(), 12),
+      status: m.status === 'em_viagem' ? 'em_rota' : 'agendada',
+    });
+    await onRefresh();
+    onNotify(`Coleta ${coleta.numero} incluída na viagem ${m.numero}.`);
+  };
+
+  const handleRemoveColetaFromTrip = async (m: Manifesto, coleta: Coleta) => {
+    await updateRecord('coletas', coleta.id, {
+      motoristaNome: '',
+      veiculoPlaca: '',
+      status: 'pendente',
+    });
+    await onRefresh();
+    onNotify(`Coleta ${coleta.numero} removida da viagem ${m.numero}.`);
   };
 
   const handleTransbordo = async (m: Manifesto) => {
@@ -1707,6 +1728,7 @@ export function ControleViagensScreen({
         open={Boolean(docsModalManifesto)}
         manifesto={docsModalManifesto}
         minutas={data.minutas}
+        coletas={data.coletas}
         ocorrencias={data.ocorrencias}
         vehicle={
           docsModalManifesto
@@ -1722,6 +1744,8 @@ export function ControleViagensScreen({
         onPrintLabels={(min) => setLabelsMinuta(min)}
         onAddDocument={handleAddDocToTrip}
         onRemoveDocument={handleRemoveDocFromTrip}
+        onAddColeta={handleAddColetaToTrip}
+        onRemoveColeta={handleRemoveColetaFromTrip}
         onStartTrip={(m) => {
           setDocsModalId(null);
           setKmModal({ manifesto: m, mode: 'iniciar' });
