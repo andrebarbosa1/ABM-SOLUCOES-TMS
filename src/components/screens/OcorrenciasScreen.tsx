@@ -31,11 +31,13 @@ export function OcorrenciasScreen({
   data,
   onRefresh,
   onNotify,
+  canEditDelivered = false,
 }: {
   uid: string;
   data: TmsDataState;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
+  canEditDelivered?: boolean;
 }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [minutaId, setMinutaId] = useState('');
@@ -52,6 +54,10 @@ export function OcorrenciasScreen({
     const target = data.minutas.find((m) => m.id === minutaId);
     if (!target) {
       onNotify('Selecione uma minuta válida para registrar a ocorrência.', 'error');
+      return;
+    }
+    if (target.status === 'entregue' && !canEditDelivered) {
+      onNotify('Documento entregue protegido. Somente equipe autorizada (Admin / Gerência) pode alterar.', 'error');
       return;
     }
     const ocMeta =
@@ -235,11 +241,15 @@ export function OcorrenciasScreen({
                 className={inputCls}
               >
                 <option value="">Selecione...</option>
-                {data.minutas.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.numero} · {m.remetente} → {m.destino}
-                  </option>
-                ))}
+                {data.minutas.map((m) => {
+                  const locked = m.status === 'entregue' && !canEditDelivered;
+                  return (
+                    <option key={m.id} value={m.id} disabled={locked}>
+                      {m.numero} · {m.remetente} → {m.destino}
+                      {m.status === 'entregue' ? (locked ? ' [ENTREGUE - BLOQUEADO]' : ' [ENTREGUE]') : ''}
+                    </option>
+                  );
+                })}
               </select>
             </Field>
             <Field label="Código de ocorrência" required>

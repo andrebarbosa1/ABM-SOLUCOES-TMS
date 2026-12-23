@@ -128,7 +128,19 @@ export function VeiculosCadastroView({
   const [rastreador, setRastreador] = useState(false);
   const [itensSel, setItensSel] = useState<string[]>([]);
   const [proprietario, setProprietario] = useState('');
+  const [proprietarioDoc, setProprietarioDoc] = useState('');
+  const [rntrc, setRntrc] = useState('');
   const [renavam, setRenavam] = useState('');
+  const [anoFabricacao, setAnoFabricacao] = useState('');
+  const [anoModelo, setAnoModelo] = useState('');
+  const [chassi, setChassi] = useState('');
+  const [eixos, setEixos] = useState('2');
+  const [taraKg, setTaraKg] = useState('0');
+  const [rastreadorOperadora, setRastreadorOperadora] = useState('');
+  const [rastreadorId, setRastreadorId] = useState('');
+  const [vencimentoLicenciamento, setVencimentoLicenciamento] = useState('');
+  const [vencimentoSeguro, setVencimentoSeguro] = useState('');
+  const [observacoes, setObservacoes] = useState('');
   const [capacidadeKg, setCapacidadeKg] = useState('14000');
   const [capacidadeM3, setCapacidadeM3] = useState('45');
   const [kmAtual, setKmAtual] = useState('0');
@@ -216,7 +228,19 @@ export function VeiculosCadastroView({
     setRastreador(false);
     setItensSel([]);
     setProprietario('');
+    setProprietarioDoc('');
+    setRntrc('');
     setRenavam('');
+    setAnoFabricacao('');
+    setAnoModelo('');
+    setChassi('');
+    setEixos('2');
+    setTaraKg('0');
+    setRastreadorOperadora('');
+    setRastreadorId('');
+    setVencimentoLicenciamento('');
+    setVencimentoSeguro('');
+    setObservacoes('');
     setCapacidadeKg('14000');
     setCapacidadeM3('45');
     setKmAtual('0');
@@ -247,7 +271,19 @@ export function VeiculosCadastroView({
         : [],
     );
     setProprietario(v.proprietario || '');
+    setProprietarioDoc(v.proprietarioDoc || '');
+    setRntrc(v.rntrc || '');
     setRenavam(v.renavam || '');
+    setAnoFabricacao(v.anoFabricacao || '');
+    setAnoModelo(v.anoModelo || '');
+    setChassi(v.chassi || '');
+    setEixos(String(v.eixos ?? 2));
+    setTaraKg(String(v.taraKg ?? 0));
+    setRastreadorOperadora(v.rastreadorOperadora || '');
+    setRastreadorId(v.rastreadorId || '');
+    setVencimentoLicenciamento(v.vencimentoLicenciamento || '');
+    setVencimentoSeguro(v.vencimentoSeguro || '');
+    setObservacoes(v.observacoes || '');
     setCapacidadeKg(String(v.capacidadeKg ?? 0));
     setCapacidadeM3(String(v.capacidadeM3 ?? 0));
     setKmAtual(String(v.kmAtual ?? 0));
@@ -286,7 +322,19 @@ export function VeiculosCadastroView({
       rastreador: Boolean(rastreador),
       itensAdicionais: clampStr(itensSel.join(', '), 200),
       proprietario: clampStr(proprietario.trim(), 100),
+      proprietarioDoc: clampStr(proprietarioDoc.trim(), 20),
+      rntrc: clampStr(rntrc.trim().toUpperCase(), 20),
       renavam: clampStr(renavam.trim(), 20),
+      anoFabricacao: clampStr(anoFabricacao.replace(/\D/g, ''), 4),
+      anoModelo: clampStr(anoModelo.replace(/\D/g, ''), 4),
+      chassi: clampStr(chassi.trim().toUpperCase(), 25),
+      eixos: clampNum(eixos, 20),
+      taraKg: clampNum(taraKg, 100000),
+      rastreadorOperadora: clampStr(rastreadorOperadora.trim(), 40),
+      rastreadorId: clampStr(rastreadorId.trim(), 40),
+      vencimentoLicenciamento: clampStr(vencimentoLicenciamento.trim(), 20),
+      vencimentoSeguro: clampStr(vencimentoSeguro.trim(), 20),
+      observacoes: clampStr(observacoes.trim(), 400),
     };
     try {
       if (editingId) {
@@ -336,34 +384,62 @@ export function VeiculosCadastroView({
         'PLACA',
         'MARCA',
         'MODELO',
+        'ANO FAB/MOD',
         'COR',
+        'CHASSI',
+        'RENAVAM',
         'STATUS',
         'TIPO PROP.',
+        'PROPRIETÁRIO',
+        'CPF/CNPJ PROP.',
+        'RNTRC',
         'CATEGORIA',
         'CARROCERIA',
         'RODADO',
+        'EIXOS',
+        'TARA KG',
         'UNIDADE',
         'UF',
         'RASTREADOR',
+        'OPERADORA',
+        'ID RASTREADOR',
+        'LICENCIAMENTO',
+        'SEGURO',
         'CAPACIDADE KG',
         'CUBAGEM M3',
+        'KM ATUAL',
+        'OBSERVAÇÕES',
       ],
       filteredVehicles.map((v, idx) => [
         v.codigo || String(idx + 1).padStart(4, '0'),
         v.placa,
         v.marca || '',
         v.modelo,
+        [v.anoFabricacao, v.anoModelo].filter(Boolean).join('/'),
         v.cor || '',
+        v.chassi || '',
+        v.renavam || '',
         STATUS_LABEL[v.status],
         v.vinculo,
+        v.proprietario || '',
+        v.proprietarioDoc || '',
+        v.rntrc || '',
         v.tipoVeiculo,
         v.tipoCarroceria || '',
         v.tipoRodado || '',
+        String(v.eixos ?? ''),
+        String(v.taraKg ?? ''),
         v.unidade || defaultUnidade,
         v.uf || '',
         v.rastreador ? 'SIM' : 'NÃO',
+        v.rastreadorOperadora || '',
+        v.rastreadorId || '',
+        v.vencimentoLicenciamento || '',
+        v.vencimentoSeguro || '',
         String(v.capacidadeKg),
         String(v.capacidadeM3),
+        String(v.kmAtual),
+        v.observacoes || '',
       ]),
     );
     onNotify(`Planilha exportada com ${filteredVehicles.length} veículo(s).`);
@@ -673,18 +749,24 @@ export function VeiculosCadastroView({
                   aria-label="Selecionar todos"
                 />
               </th>
-              <th className="py-1.5 px-2.5 w-16 text-center font-semibold border-r border-[#D0D0D0]">COD</th>
-              <th className="py-1.5 px-3 font-semibold text-center border-r border-[#D0D0D0]">PLACA</th>
-              <th className="py-1.5 px-3 font-semibold text-center border-r border-[#D0D0D0]">MARCA</th>
-              <th className="py-1.5 px-3 font-semibold text-center border-r border-[#D0D0D0]">MODELO</th>
-              <th className="py-1.5 px-3 font-semibold text-center border-r border-[#D0D0D0]">COR</th>
-              <th className="py-1.5 px-3 font-semibold text-center w-36">STATUS</th>
+              <th className="py-1.5 px-2.5 w-14 text-center font-semibold border-r border-[#D0D0D0]">COD</th>
+              <th className="py-1.5 px-2.5 font-semibold text-center border-r border-[#D0D0D0]">PLACA</th>
+              <th className="py-1.5 px-2.5 font-semibold text-center border-r border-[#D0D0D0]">MARCA</th>
+              <th className="py-1.5 px-2.5 font-semibold text-left border-r border-[#D0D0D0]">MODELO</th>
+              <th className="py-1.5 px-2 font-semibold text-center border-r border-[#D0D0D0]">ANO</th>
+              <th className="py-1.5 px-2 font-semibold text-center border-r border-[#D0D0D0]">COR</th>
+              <th className="py-1.5 px-2.5 font-semibold text-left border-r border-[#D0D0D0]">PROPRIETÁRIO / RNTRC</th>
+              <th className="py-1.5 px-2 font-semibold text-center border-r border-[#D0D0D0]">CARROC. / RODADO</th>
+              <th className="py-1.5 px-2 font-semibold text-center border-r border-[#D0D0D0]">UF</th>
+              <th className="py-1.5 px-2 font-semibold text-center border-r border-[#D0D0D0]">RASTREADOR</th>
+              <th className="py-1.5 px-2 font-semibold text-right border-r border-[#D0D0D0]">CAP. KG / M³</th>
+              <th className="py-1.5 px-2.5 font-semibold text-center w-32">STATUS</th>
             </tr>
           </thead>
           <tbody>
             {filteredVehicles.length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-5 text-center text-[#555] bg-[#E8E8E8]">
+                <td colSpan={13} className="py-5 text-center text-[#555] bg-[#E8E8E8]">
                   {data.vehicles.length === 0
                     ? 'Nenhum veículo cadastrado. Clique em "+ Incluir" para adicionar o primeiro veículo.'
                     : 'Nenhum veículo encontrado com os filtros selecionados.'}
@@ -694,6 +776,7 @@ export function VeiculosCadastroView({
               filteredVehicles.map((v, idx) => {
                 const cod = v.codigo || String(idx + 1).padStart(4, '0');
                 const checked = selectedIds.includes(v.id);
+                const anoTxt = [v.anoFabricacao, v.anoModelo].filter(Boolean).join('/') || '—';
                 return (
                   <tr
                     key={v.id}
@@ -714,25 +797,56 @@ export function VeiculosCadastroView({
                         aria-label={`Selecionar ${v.placa}`}
                       />
                     </td>
-                    <td className="py-1.5 px-2.5 font-mono text-center border-r border-[#E0E0E0]">
+                    <td className="py-1.5 px-2 font-mono text-center border-r border-[#E0E0E0]">
                       {cod}
                     </td>
-                    <td className="py-1.5 px-3 font-mono font-bold text-[#1C4978] text-center border-r border-[#E0E0E0]">
+                    <td className="py-1.5 px-2.5 font-mono font-bold text-[#1C4978] text-center border-r border-[#E0E0E0] whitespace-nowrap">
                       {v.placa}
                     </td>
-                    <td className="py-1.5 px-3 text-center border-r border-[#E0E0E0]">
+                    <td className="py-1.5 px-2 text-center border-r border-[#E0E0E0] whitespace-nowrap">
                       {v.marca || '—'}
                     </td>
-                    <td className="py-1.5 px-3 border-r border-[#E0E0E0]">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium">{v.modelo}</span>
-                        <span className="text-[10px] text-[#666] whitespace-nowrap">
-                          {v.tipoVeiculo} · {v.vinculo} · {v.capacidadeKg.toLocaleString('pt-BR')} kg
-                        </span>
+                    <td className="py-1.5 px-2.5 border-r border-[#E0E0E0]">
+                      <div className="font-medium leading-tight">{v.modelo}</div>
+                      <div className="text-[10px] text-[#666] whitespace-nowrap">
+                        {v.tipoVeiculo} · {v.vinculo}
+                        {v.renavam ? ` · REN ${v.renavam}` : ''}
                       </div>
                     </td>
-                    <td className="py-1.5 px-3 text-center border-r border-[#E0E0E0]">
+                    <td className="py-1.5 px-2 font-mono text-center border-r border-[#E0E0E0] whitespace-nowrap">
+                      {anoTxt}
+                    </td>
+                    <td className="py-1.5 px-2 text-center border-r border-[#E0E0E0] whitespace-nowrap">
                       {v.cor || '—'}
+                    </td>
+                    <td className="py-1.5 px-2.5 border-r border-[#E0E0E0]">
+                      <div className="truncate max-w-[170px] font-medium">{v.proprietario || '—'}</div>
+                      <div className="text-[10px] text-[#666] font-mono">
+                        {v.rntrc ? `RNTRC ${v.rntrc}` : v.proprietarioDoc || '—'}
+                      </div>
+                    </td>
+                    <td className="py-1.5 px-2 text-center border-r border-[#E0E0E0] whitespace-nowrap">
+                      <div>{v.tipoCarroceria || '—'}</div>
+                      <div className="text-[10px] text-[#666]">
+                        {v.tipoRodado || '—'}
+                        {v.eixos ? ` · ${v.eixos}e` : ''}
+                      </div>
+                    </td>
+                    <td className="py-1.5 px-2 font-mono text-center border-r border-[#E0E0E0]">
+                      {v.uf || '—'}
+                    </td>
+                    <td className="py-1.5 px-2 text-center border-r border-[#E0E0E0] whitespace-nowrap">
+                      {v.rastreador ? (
+                        <span className="text-emerald-700 font-semibold">
+                          SIM{v.rastreadorOperadora ? ` (${v.rastreadorOperadora})` : ''}
+                        </span>
+                      ) : (
+                        <span className="text-[#777]">NÃO</span>
+                      )}
+                    </td>
+                    <td className="py-1.5 px-2 font-mono text-right border-r border-[#E0E0E0] whitespace-nowrap">
+                      <div>{v.capacidadeKg.toLocaleString('pt-BR')} kg</div>
+                      <div className="text-[10px] text-[#666]">{v.capacidadeM3} m³</div>
                     </td>
                     <td className="py-1.5 px-3 text-center">
                       <div className="inline-flex items-center gap-2">
@@ -783,162 +897,251 @@ export function VeiculosCadastroView({
       {/* Add / Edit Vehicle Modal */}
       {formOpen && (
         <div className="fixed inset-0 z-[130] bg-black/45 flex items-center justify-center p-3">
-          <div className="w-full max-w-2xl bg-white border border-[#9E9E9E] shadow-2xl overflow-hidden">
-            <div className="px-3 py-2 bg-[#F6F2E4] border-b border-[#C4C4C4] flex items-center justify-between">
+          <div className="w-full max-w-4xl bg-white border border-[#9E9E9E] shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+            <div className="px-3 py-2 bg-[#F6F2E4] border-b border-[#C4C4C4] flex items-center justify-between shrink-0">
               <span className="font-bold text-[12px] text-[#222]">
-                {editingId ? `Editar Veículo — ${placa}` : '437 - Incluir Veículo'}
+                {editingId ? `Editar Veículo — ${placa}` : '437 - Incluir Veículo (Dados Completos)'}
               </span>
               <button type="button" onClick={() => setFormOpen(false)} className="text-[#444] hover:text-black cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleSaveVehicle} className="p-3 space-y-3 text-[11px]">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <form onSubmit={handleSaveVehicle} className="p-3 space-y-3 text-[11px] overflow-y-auto">
+              {/* 1. Identificação */}
+              <fieldset className="border border-[#CFCFCF] p-2.5">
+                <legend className="px-1.5 text-[10px] font-bold uppercase text-[#1C4978]">
+                  Identificação do Veículo
+                </legend>
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                  <div>
+                    <label className={fieldLabelCls}>Código</label>
+                    <input value={codigo} onChange={(e) => setCodigo(e.target.value)} maxLength={16} className={`${fieldInputCls} font-mono`} />
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>Placa *</label>
+                    <input
+                      required
+                      minLength={7}
+                      maxLength={8}
+                      value={placa}
+                      onChange={(e) => setPlaca(e.target.value.toUpperCase())}
+                      placeholder="BRA2E19"
+                      className={`${fieldInputCls} font-mono border-red-400`}
+                    />
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>Marca</label>
+                    <input value={marca} onChange={(e) => setMarca(e.target.value)} maxLength={40} placeholder="Ex.: SCANIA" className={fieldInputCls} />
+                  </div>
+                  <div className="col-span-2">
+                    <label className={fieldLabelCls}>Modelo *</label>
+                    <input
+                      required
+                      maxLength={80}
+                      value={modelo}
+                      onChange={(e) => setModelo(e.target.value)}
+                      placeholder="Ex.: R450 Highline"
+                      className={`${fieldInputCls} border-red-400`}
+                    />
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>Cor</label>
+                    <input value={cor} onChange={(e) => setCor(e.target.value)} maxLength={30} placeholder="Ex.: BRANCO" className={fieldInputCls} />
+                  </div>
+
+                  <div>
+                    <label className={fieldLabelCls}>Ano Fab.</label>
+                    <input value={anoFabricacao} onChange={(e) => setAnoFabricacao(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="2024" className={`${fieldInputCls} font-mono`} />
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>Ano Mod.</label>
+                    <input value={anoModelo} onChange={(e) => setAnoModelo(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="2025" className={`${fieldInputCls} font-mono`} />
+                  </div>
+                  <div className="col-span-2">
+                    <label className={fieldLabelCls}>Chassi</label>
+                    <input value={chassi} onChange={(e) => setChassi(e.target.value.toUpperCase())} maxLength={25} placeholder="9BWZZZ377VT004251" className={`${fieldInputCls} font-mono`} />
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>RENAVAM</label>
+                    <input value={renavam} onChange={(e) => setRenavam(e.target.value)} maxLength={20} className={`${fieldInputCls} font-mono`} />
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>UF Emplac.</label>
+                    <select value={uf} onChange={(e) => setUf(e.target.value)} className={fieldInputCls}>
+                      <option value="">—</option>
+                      {UFS.map((u) => (
+                        <option key={u} value={u}>{u}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </fieldset>
+
+              {/* 2. Características Técnicas */}
+              <fieldset className="border border-[#CFCFCF] p-2.5">
+                <legend className="px-1.5 text-[10px] font-bold uppercase text-[#1C4978]">
+                  Características Técnicas e Capacidade
+                </legend>
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                  <div>
+                    <label className={fieldLabelCls}>Categoria Frota</label>
+                    <select value={tipoVeiculo} onChange={(e) => setTipoVeiculo(e.target.value as Vehicle['tipoVeiculo'])} className={fieldInputCls}>
+                      <option value="Utilitário">Utilitário</option>
+                      <option value="VUC">VUC</option>
+                      <option value="Toco">Toco</option>
+                      <option value="Truck">Truck</option>
+                      <option value="Carreta">Carreta</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>Carroceria</label>
+                    <select value={tipoCarroceria} onChange={(e) => setTipoCarroceria(e.target.value)} className={fieldInputCls}>
+                      <option value="">Selecione...</option>
+                      {CARROCERIAS.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>Tipo de Rodado</label>
+                    <select value={tipoRodado} onChange={(e) => setTipoRodado(e.target.value)} className={fieldInputCls}>
+                      <option value="">Selecione...</option>
+                      {RODADOS.map((r) => (
+                        <option key={r} value={r}>{r}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>Nº Eixos</label>
+                    <input type="number" min={0} max={20} value={eixos} onChange={(e) => setEixos(e.target.value)} className={`${fieldInputCls} font-mono`} />
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>Tara (kg)</label>
+                    <input type="number" min={0} max={100000} value={taraKg} onChange={(e) => setTaraKg(e.target.value)} className={`${fieldInputCls} font-mono`} />
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>Status</label>
+                    <select value={status} onChange={(e) => setStatus(e.target.value as Vehicle['status'])} className={fieldInputCls}>
+                      <option value="disponivel">ATIVO / DISPONÍVEL</option>
+                      <option value="em_viagem">EM VIAGEM</option>
+                      <option value="manutencao">MANUTENÇÃO</option>
+                      <option value="inativo">INATIVO</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className={fieldLabelCls}>Capacidade (kg)</label>
+                    <input type="number" min={0} value={capacidadeKg} onChange={(e) => setCapacidadeKg(e.target.value)} className={`${fieldInputCls} font-mono`} />
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>Cubagem (m³)</label>
+                    <input type="number" min={0} step="0.1" value={capacidadeM3} onChange={(e) => setCapacidadeM3(e.target.value)} className={`${fieldInputCls} font-mono`} />
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>Hodômetro (km)</label>
+                    <input type="number" min={0} value={kmAtual} onChange={(e) => setKmAtual(e.target.value)} className={`${fieldInputCls} font-mono`} />
+                  </div>
+                  <div className="col-span-3">
+                    <label className={fieldLabelCls}>Unidade / Filial</label>
+                    <input value={unidade} onChange={(e) => setUnidade(e.target.value)} maxLength={60} className={fieldInputCls} />
+                  </div>
+                </div>
+              </fieldset>
+
+              {/* 3. Proprietário / ANTT */}
+              <fieldset className="border border-[#CFCFCF] p-2.5">
+                <legend className="px-1.5 text-[10px] font-bold uppercase text-[#1C4978]">
+                  Proprietário / ANTT
+                </legend>
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                  <div>
+                    <label className={fieldLabelCls}>Tipo Prop.</label>
+                    <select value={vinculo} onChange={(e) => setVinculo(e.target.value as Vehicle['vinculo'])} className={fieldInputCls}>
+                      <option value="Próprio">Próprio</option>
+                      <option value="Agregado">Agregado</option>
+                      <option value="Terceiro">Terceiro</option>
+                    </select>
+                  </div>
+                  <div className="col-span-2">
+                    <label className={fieldLabelCls}>Nome / Razão Social Proprietário</label>
+                    <input value={proprietario} onChange={(e) => setProprietario(e.target.value)} maxLength={100} className={fieldInputCls} />
+                  </div>
+                  <div className="col-span-2">
+                    <label className={fieldLabelCls}>CPF / CNPJ Proprietário</label>
+                    <input value={proprietarioDoc} onChange={(e) => setProprietarioDoc(e.target.value)} maxLength={20} placeholder="00.000.000/0001-00" className={`${fieldInputCls} font-mono`} />
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>RNTRC (ANTT)</label>
+                    <input value={rntrc} onChange={(e) => setRntrc(e.target.value.toUpperCase())} maxLength={20} placeholder="000000000" className={`${fieldInputCls} font-mono`} />
+                  </div>
+                </div>
+              </fieldset>
+
+              {/* 4. Rastreador & Documentação */}
+              <fieldset className="border border-[#CFCFCF] p-2.5">
+                <legend className="px-1.5 text-[10px] font-bold uppercase text-[#1C4978]">
+                  Rastreador e Vencimentos
+                </legend>
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+                  <div className="pb-1">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer font-bold">
+                      <input type="checkbox" checked={rastreador} onChange={(e) => setRastreador(e.target.checked)} />
+                      Possui Rastreador
+                    </label>
+                  </div>
+                  <div className="col-span-2">
+                    <label className={fieldLabelCls}>Operadora / Tecnologia</label>
+                    <input value={rastreadorOperadora} onChange={(e) => setRastreadorOperadora(e.target.value)} maxLength={40} placeholder="Ex.: Sascar, Autotrac, Omnilink" className={fieldInputCls} />
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>ID / Terminal</label>
+                    <input value={rastreadorId} onChange={(e) => setRastreadorId(e.target.value)} maxLength={40} className={`${fieldInputCls} font-mono`} />
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>Venc. Licenciamento</label>
+                    <input type="date" value={vencimentoLicenciamento} onChange={(e) => setVencimentoLicenciamento(e.target.value)} className={fieldInputCls} />
+                  </div>
+                  <div>
+                    <label className={fieldLabelCls}>Venc. Seguro</label>
+                    <input type="date" value={vencimentoSeguro} onChange={(e) => setVencimentoSeguro(e.target.value)} className={fieldInputCls} />
+                  </div>
+                </div>
+              </fieldset>
+
+              {/* 5. Itens Adicionais & Observações */}
+              <div className="space-y-2">
                 <div>
-                  <label className={fieldLabelCls}>Código</label>
-                  <input value={codigo} onChange={(e) => setCodigo(e.target.value)} maxLength={16} className={`${fieldInputCls} font-mono`} />
+                  <div className={fieldLabelCls}>Itens Adicionais</div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 p-2 border border-[#CCCCCC] bg-[#FAFAFA]">
+                    {ITENS_ADICIONAIS.map((it) => {
+                      const checked = itensSel.includes(it);
+                      return (
+                        <label key={it} className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setItensSel((prev) =>
+                                checked ? prev.filter((x) => x !== it) : [...prev, it],
+                              )
+                            }
+                          />
+                          {it}
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
                 <div>
-                  <label className={fieldLabelCls}>Placa *</label>
-                  <input
-                    required
-                    minLength={7}
-                    maxLength={8}
-                    value={placa}
-                    onChange={(e) => setPlaca(e.target.value.toUpperCase())}
-                    placeholder="BRA2E19"
-                    className={`${fieldInputCls} font-mono border-red-400`}
+                  <label className={fieldLabelCls}>Observações</label>
+                  <textarea
+                    rows={2}
+                    maxLength={400}
+                    value={observacoes}
+                    onChange={(e) => setObservacoes(e.target.value)}
+                    placeholder="Restrições, observações de manutenção, apólice, etc."
+                    className="w-full bg-white border border-[#9E9E9E] rounded-[1px] px-1.5 py-1 text-[11px] text-[#111] focus:outline-none focus:border-[#2B5B8C]"
                   />
-                </div>
-                <div>
-                  <label className={fieldLabelCls}>Marca</label>
-                  <input value={marca} onChange={(e) => setMarca(e.target.value)} maxLength={40} placeholder="Ex.: SCANIA" className={fieldInputCls} />
-                </div>
-                <div>
-                  <label className={fieldLabelCls}>Cor</label>
-                  <input value={cor} onChange={(e) => setCor(e.target.value)} maxLength={30} placeholder="Ex.: BRANCO" className={fieldInputCls} />
-                </div>
-
-                <div className="col-span-2">
-                  <label className={fieldLabelCls}>Modelo *</label>
-                  <input
-                    required
-                    maxLength={80}
-                    value={modelo}
-                    onChange={(e) => setModelo(e.target.value)}
-                    placeholder="Ex.: R450 Highline"
-                    className={`${fieldInputCls} border-red-400`}
-                  />
-                </div>
-                <div>
-                  <label className={fieldLabelCls}>Tipo Prop.</label>
-                  <select value={vinculo} onChange={(e) => setVinculo(e.target.value as Vehicle['vinculo'])} className={fieldInputCls}>
-                    <option value="Próprio">Próprio</option>
-                    <option value="Agregado">Agregado</option>
-                    <option value="Terceiro">Terceiro</option>
-                  </select>
-                </div>
-                <div>
-                  <label className={fieldLabelCls}>Categoria da Frota</label>
-                  <select value={tipoVeiculo} onChange={(e) => setTipoVeiculo(e.target.value as Vehicle['tipoVeiculo'])} className={fieldInputCls}>
-                    <option value="Utilitário">Utilitário</option>
-                    <option value="VUC">VUC</option>
-                    <option value="Toco">Toco</option>
-                    <option value="Truck">Truck</option>
-                    <option value="Carreta">Carreta</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className={fieldLabelCls}>Tipo de Carroceria</label>
-                  <select value={tipoCarroceria} onChange={(e) => setTipoCarroceria(e.target.value)} className={fieldInputCls}>
-                    <option value="">Selecione...</option>
-                    {CARROCERIAS.map((c) => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className={fieldLabelCls}>Tipo de Rodado</label>
-                  <select value={tipoRodado} onChange={(e) => setTipoRodado(e.target.value)} className={fieldInputCls}>
-                    <option value="">Selecione...</option>
-                    {RODADOS.map((r) => (
-                      <option key={r} value={r}>{r}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className={fieldLabelCls}>UF Emplacamento</label>
-                  <select value={uf} onChange={(e) => setUf(e.target.value)} className={fieldInputCls}>
-                    <option value="">—</option>
-                    {UFS.map((u) => (
-                      <option key={u} value={u}>{u}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className={fieldLabelCls}>Status</label>
-                  <select value={status} onChange={(e) => setStatus(e.target.value as Vehicle['status'])} className={fieldInputCls}>
-                    <option value="disponivel">ATIVO / DISPONÍVEL</option>
-                    <option value="em_viagem">EM VIAGEM</option>
-                    <option value="manutencao">MANUTENÇÃO</option>
-                    <option value="inativo">INATIVO</option>
-                  </select>
-                </div>
-
-                <div className="col-span-2">
-                  <label className={fieldLabelCls}>Unidade</label>
-                  <input value={unidade} onChange={(e) => setUnidade(e.target.value)} maxLength={60} className={fieldInputCls} />
-                </div>
-                <div>
-                  <label className={fieldLabelCls}>Proprietário</label>
-                  <input value={proprietario} onChange={(e) => setProprietario(e.target.value)} maxLength={100} className={fieldInputCls} />
-                </div>
-                <div>
-                  <label className={fieldLabelCls}>RENAVAM</label>
-                  <input value={renavam} onChange={(e) => setRenavam(e.target.value)} maxLength={20} className={`${fieldInputCls} font-mono`} />
-                </div>
-
-                <div>
-                  <label className={fieldLabelCls}>Capacidade (kg)</label>
-                  <input type="number" min={0} value={capacidadeKg} onChange={(e) => setCapacidadeKg(e.target.value)} className={`${fieldInputCls} font-mono`} />
-                </div>
-                <div>
-                  <label className={fieldLabelCls}>Cubagem (m³)</label>
-                  <input type="number" min={0} step="0.1" value={capacidadeM3} onChange={(e) => setCapacidadeM3(e.target.value)} className={`${fieldInputCls} font-mono`} />
-                </div>
-                <div>
-                  <label className={fieldLabelCls}>Hodômetro (km)</label>
-                  <input type="number" min={0} value={kmAtual} onChange={(e) => setKmAtual(e.target.value)} className={`${fieldInputCls} font-mono`} />
-                </div>
-                <div className="flex items-end pb-1">
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer font-bold">
-                    <input type="checkbox" checked={rastreador} onChange={(e) => setRastreador(e.target.checked)} />
-                    Possui Rastreador
-                  </label>
-                </div>
-              </div>
-
-              <div>
-                <div className={fieldLabelCls}>Itens Adicionais</div>
-                <div className="flex flex-wrap gap-x-4 gap-y-1 p-2 border border-[#CCCCCC] bg-[#FAFAFA]">
-                  {ITENS_ADICIONAIS.map((it) => {
-                    const checked = itensSel.includes(it);
-                    return (
-                      <label key={it} className="inline-flex items-center gap-1 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setItensSel((prev) =>
-                              checked ? prev.filter((x) => x !== it) : [...prev, it],
-                            )
-                          }
-                        />
-                        {it}
-                      </label>
-                    );
-                  })}
                 </div>
               </div>
 

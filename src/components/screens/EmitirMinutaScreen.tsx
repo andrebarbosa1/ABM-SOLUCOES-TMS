@@ -26,6 +26,7 @@ import {
   generateSeqCode,
   lookupPartyByDocument,
   parseNfeBarcode,
+  type ParsedNfeBarcode,
 } from '../../lib/tmsUtils';
 import {
   bumpWorkspaceCounter,
@@ -44,6 +45,10 @@ import {
 } from '../../lib/types';
 import { VolumeLabelsModal } from '../BarcodeLabelsModal';
 import { DactePreviewModal } from '../DactePreviewModal';
+import {
+  NfeLinkConfirmModal,
+  type NfeLinkConfirmResult,
+} from '../NfeLinkConfirmModal';
 import {
   Field,
   PageHeader,
@@ -117,6 +122,10 @@ export function EmitirMinutaScreen({
   const [manualColetaSelectId, setManualColetaSelectId] = useState('');
   const [loadingRemDoc, setLoadingRemDoc] = useState(false);
   const [loadingDestDoc, setLoadingDestDoc] = useState(false);
+  const [nfeModalData, setNfeModalData] = useState<{
+    parsed: ParsedNfeBarcode;
+    raw: string;
+  } | null>(null);
   const lastRemDigitsRef = useRef('');
   const lastDestDigitsRef = useRef('');
 
@@ -243,80 +252,92 @@ export function EmitirMinutaScreen({
       return;
     }
     const parsed = parseNfeBarcode(val);
-    const keyToSave = (parsed.chave44 || val).slice(0, 44);
-    setNumeroNfe(keyToSave);
 
-    const details: string[] = [];
-    if (parsed.isChave44) {
-      details.push(`NF-e nº ${parsed.numeroNfe}`);
-      if (parsed.serie) details.push(`Série ${parsed.serie}`);
-      if (parsed.uf) details.push(`UF ${parsed.uf}`);
-      if (parsed.cnpjFormatted) details.push(`CNPJ ${parsed.cnpjFormatted}`);
-      if (parsed.anoMes) details.push(`Emissão ${parsed.anoMes}`);
-    } else {
-      details.push(`NF-e ${keyToSave}`);
+    // Ao bipar ou clicar em "Ler e preencher", abre o modal de confirmação de vínculo
+    // (permite confirmar cliente cadastrado, cadastrar cliente novo e vincular/gerar coleta)
+    if (!silent) {
+      setNfeModalData({ parsed, raw: val });
+      return;
     }
 
-    // 1. Preenche dados do remetente pelo CNPJ da chave (cadastro #410 ou Receita Federal)
-    if (parsed.cnpjDigits) {
+    // Modo silencioso (prefill vindo de coleta já vinculada)
+    const keyToSave = (parsed.chave44 || val).slice(0, 44);
+    setNumeroNfe(keyToSave);
+    if (parsed.cnpjDigits && !remetenteDoc) {
       setRemetenteDoc(formatCpfOrCnpj(parsed.cnpjDigits));
       const client = data.clients.find(
         (c) => c.documento.replace(/\D/g, '') === parsed.cnpjDigits,
       );
       if (client) {
-        setRemetente(client.razaoSocial);
-        if (client.endereco) setRemetenteEndereco(client.endereco);
+        if (!remetente) setRemetente(client.razaoSocial);
+        if (client.endereco && !remetenteEndereco) setRemetenteEndereco(client.endereco);
         setOrigem(`${client.cidade} / ${client.uf}`);
-        details.push(`Remetente preenchido (${client.razaoSocial})`);
-      } else {
-        void handleLookupRemetente(parsed.cnpjDigits, true);
-        details.push('Consultando razão social na Receita Federal...');
       }
     }
-
-    // 2. Localiza coletas compatíveis pela NF-e ou pelo CNPJ do embarcador para VÍNCULO MANUAL
-    const exactMatches = data.coletas.filter((c) => {
-      if (c.status === 'cancelada') return false;
-      if (c.chaveNfe) {
-        const cDigits = c.chaveNfe.replace(/\D/g, '');
-        if (parsed.chave44 && cDigits === parsed.chave44) return true;
-        if (parsed.cleanDigits.length >= 4 && cDigits.includes(parsed.cleanDigits)) return true;
-        if (c.chaveNfe.trim().toUpperCase() === val.toUpperCase()) return true;
-      }
-      return false;
-    });
-
-    const cnpjMatches = parsed.cnpjDigits
-      ? data.coletas.filter((c) => {
-          if (c.status === 'cancelada' || c.status === 'coletada') return false;
-          if (exactMatches.some((e) => e.id === c.id)) return false;
-          return (c.solicitanteDoc ?? '').replace(/\D/g, '') === parsed.cnpjDigits;
-        })
-      : [];
-
-    const candidates = [...exactMatches, ...cnpjMatches];
-    if (candidates.length > 0 && !linkedColetaId) {
-      setSuggestedColetas(candidates);
-      details.push(
-        candidates.length === 1
-          ? `Coleta ${candidates[0].numero} encontrada (vincule abaixo)`
-          : `${candidates.length} coletas encontradas (escolha abaixo)`,
-      );
-    } else if (candidates.length === 0) {
-      setSuggestedColetas([]);
-    }
-
     setBarcodeStatus({
-      tone: candidates.length > 0 ? 'info' : 'ok',
-      text: `NF-e lida: ${details.join(' · ')}.${candidates.length > 0 && !linkedColetaId ? ' Clique em "Vincular Coleta" abaixo para associar manualmente.' : ''}`,
+      tone: 'ok',
+      text: `NF-e ${parsed.numeroNfe || keyToSave} carregada a partir da coleta vinculada.`,
     });
+  };
+
+  const handleConfirmNfeLink = async (result: NfeLinkConfirmResult) => {
+    const { chaveNfe, client, coleta, createdClient, createdColeta } = result;
+    const parsed = nfeModalData?.parsed;
+    setNumeroNfe(chaveNfe);
+
+    if (client) {
+      setRemetente(client.razaoSocial);
+      setRemetenteDoc(client.documento);
+      lastRemDigitsRef.current = client.documento.replace(/\D/g, '');
+      if (client.endereco) setRemetenteEndereco(client.endereco);
+      setOrigem(`${client.cidade} / ${client.uf}`);
+    } else if (parsed?.cnpjDigits) {
+      setRemetenteDoc(formatCpfOrCnpj(parsed.cnpjDigits));
+    }
+
+    if (coleta) {
+      setLinkedColetaId(coleta.id);
+      setLinkedColetaNumero(coleta.numero);
+      setManualColetaSelectId(coleta.id);
+      setSuggestedColetas([]);
+      if (coleta.destinatario && !destinatario) setDestinatario(coleta.destinatario);
+      if (coleta.destinatarioDoc && !destinatarioDoc) setDestinatarioDoc(coleta.destinatarioDoc);
+      if (coleta.destinatarioEndereco && !destinatarioEndereco) {
+        setDestinatarioEndereco(coleta.destinatarioEndereco);
+      }
+      if (coleta.destino && !destino) setDestino(coleta.destino);
+      if (coleta.modal === 'aereo' || coleta.modal === 'rodoviario') setModal(coleta.modal);
+      if (coleta.volumes) setVolumes(String(coleta.volumes));
+      if (coleta.pesoKg) setPesoKg(String(coleta.pesoKg));
+      if (coleta.cubagemM3) setCubagemM3(String(coleta.cubagemM3));
+      if (coleta.observacoes && !observacoes) setObservacoes(coleta.observacoes);
+    }
+
     setBarcodeInput('');
-    if (!silent) {
-      onNotify(
-        candidates.length > 0 && !linkedColetaId
-          ? `NF-e ${parsed.numeroNfe} lida · Coleta ${candidates[0].numero} disponível para vínculo manual.`
-          : `NF-e ${parsed.numeroNfe} lida e preenchida automaticamente no CT-e.`,
+    setNfeModalData(null);
+
+    const summaryParts: string[] = [];
+    summaryParts.push(`NF-e ${parsed?.numeroNfe || chaveNfe}`);
+    if (client) {
+      summaryParts.push(
+        createdClient
+          ? `Cliente ${client.razaoSocial} cadastrado e vinculado`
+          : `Cliente ${client.razaoSocial} vinculado`,
       );
+    }
+    if (coleta) {
+      summaryParts.push(
+        createdColeta
+          ? `Pedido de coleta ${coleta.numero} gerado e vinculado`
+          : `Coleta ${coleta.numero} vinculada`,
+      );
+    }
+    const statusText = `${summaryParts.join(' · ')}. Confira os dados e emita o CT-e / Minuta.`;
+    setBarcodeStatus({ tone: 'ok', text: statusText });
+    onNotify(statusText);
+
+    if (createdClient || createdColeta) {
+      await onRefresh();
     }
   };
 
@@ -1395,6 +1416,24 @@ export function EmitirMinutaScreen({
         minuta={emittedDoc}
         workspace={data.workspace}
         onClose={() => setLabelsOpen(false)}
+      />
+
+      <NfeLinkConfirmModal
+        open={Boolean(nfeModalData)}
+        uid={uid}
+        parsed={nfeModalData?.parsed ?? null}
+        rawBarcode={nfeModalData?.raw ?? ''}
+        clients={data.clients}
+        coletas={data.coletas}
+        defaultModal={modal}
+        defaultDestinatario={destinatario}
+        defaultDestino={destino}
+        defaultVolumes={volumes}
+        defaultPesoKg={pesoKg}
+        nextColetaSeq={data.workspace?.proximoColeta ?? 1001}
+        onClose={() => setNfeModalData(null)}
+        onConfirm={handleConfirmNfeLink}
+        onNotify={onNotify}
       />
     </div>
   );

@@ -2,9 +2,13 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   Ban,
+  Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Clock,
   Download,
   Eraser,
@@ -14,6 +18,7 @@ import {
   GitFork,
   Layers,
   Lock,
+  Package,
   Paperclip,
   Plus,
   Printer,
@@ -22,8 +27,10 @@ import {
   Search,
   ShieldCheck,
   Star,
+  Tag,
   Truck,
   Wrench,
+  X,
 } from 'lucide-react';
 import {
   Coleta,
@@ -75,14 +82,66 @@ type ViagemTab =
   | 'ciot'
   | 'documentos';
 
-type TipoViagem = 'Todas' | 'Mista' | 'Lotação' | 'Fracionada' | 'Pré-Viagem';
+type TipoViagemOption = 'Coleta' | 'Entrega' | 'Mista' | 'Transferência' | 'Vazia';
 type SmpStatus = 'aprovada' | 'aguardando' | 'pendente' | 'recusada';
 
-function deriveTipoViagem(m: Manifesto): Exclude<TipoViagem, 'Todas'> {
-  if (m.status === 'aberto' && m.minutaIds.length === 0) return 'Pré-Viagem';
-  if (m.minutaIds.length === 1) return 'Lotação';
-  if (m.minutaIds.length > 1) return 'Mista';
-  return 'Fracionada';
+const TIPOS_VIAGEM_OPTIONS: TipoViagemOption[] = [
+  'Coleta',
+  'Entrega',
+  'Mista',
+  'Transferência',
+  'Vazia',
+];
+
+const COLETA_STATUS_LABEL: Record<Coleta['status'], { label: string; colorClass: string }> = {
+  pendente: { label: 'Pendente', colorClass: 'text-amber-700' },
+  agendada: { label: 'Agendada', colorClass: 'text-[#1565C0]' },
+  em_rota: { label: 'Em Rota', colorClass: 'text-indigo-700' },
+  coletada: { label: 'Coletada', colorClass: 'text-emerald-700' },
+  cancelada: { label: 'Cancelada', colorClass: 'text-red-700' },
+};
+
+interface ViagemLocalMeta {
+  tipoViagem?: TipoViagemOption;
+  viagemMista?: string;
+  linha?: string;
+  placa2?: string;
+  placa3?: string;
+  placa4?: string;
+  redespachador?: string;
+  rotasFixas?: string;
+  prevSaidaHora?: string;
+  prevChegadaHora?: string;
+  inicioEfetivo?: string;
+  chegadaEfetiva?: string;
+  dataFinalizacao?: string;
+  distanciaPrevista?: string;
+  distanciaCompra?: string;
+  distanciaVenda?: string;
+  linhaBaseCalculo?: string;
+  retornoVazio?: boolean;
+  bloqueada?: boolean;
+  transbordo?: boolean;
+  transbordada?: boolean;
+}
+
+function normalizePlaca(placa?: string): string {
+  return (placa ?? '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+}
+
+function deriveTipoViagem(m: Manifesto, linkedColetasCount = 0): TipoViagemOption {
+  const docsCount = m.minutaIds.length;
+  if (docsCount === 0 && linkedColetasCount === 0) return 'Vazia';
+  if (docsCount === 0 && linkedColetasCount > 0) return 'Coleta';
+  if (docsCount > 1 || (docsCount >= 1 && linkedColetasCount > 0)) return 'Mista';
+  if (
+    m.origem &&
+    m.destino &&
+    m.origem.trim().toLowerCase() !== m.destino.trim().toLowerCase()
+  ) {
+    return 'Transferência';
+  }
+  return 'Entrega';
 }
 
 function deriveSmpStatus(m: Manifesto): SmpStatus {
@@ -137,6 +196,7 @@ export function ControleViagensScreen({
   onNavigate,
   isFavorite,
   onToggleFavorite,
+  canEditDelivered = false,
 }: {
   uid: string;
   operatorName: string;
@@ -146,6 +206,7 @@ export function ControleViagensScreen({
   onNavigate: (code: ScreenCode) => void;
   isFavorite?: boolean;
   onToggleFavorite?: () => void;
+  canEditDelivered?: boolean;
 }) {
   const [activeTab, setActiveTab] = useState<ViagemTab>('pesquisar');
   const [selectedId, setSelectedId] = useState<string | null>(data.manifestos[0]?.id ?? null);
@@ -166,7 +227,35 @@ export function ControleViagensScreen({
   const [veiculoFilter, setVeiculoFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ativas' | 'todas' | ManifestoStatus>('ativas');
   const [smpFilter, setSmpFilter] = useState<'todas' | SmpStatus>('todas');
-  const [tipoViagemFilter, setTipoViagemFilter] = useState<TipoViagem>('Todas');
+  const [tiposViagemSelected, setTiposViagemSelected] = useState<TipoViagemOption[]>([]);
+  const [tipoPopupOpen, setTipoPopupOpen] = useState(false);
+  const [tipoDraftSelected, setTipoDraftSelected] = useState<TipoViagemOption[]>([]);
+  const [tipoLeftActive, setTipoLeftActive] = useState<TipoViagemOption[]>([]);
+  const [tipoRightActive, setTipoRightActive] = useState<TipoViagemOption[]>([]);
+  const [docSearchQuery, setDocSearchQuery] = useState('');
+
+  // Metadados complementares da viagem persistidos localmente por workspace
+  const metaStorageKey = `tms_viagem_meta_${uid}`;
+  const [viagemMetaMap, setViagemMetaMap] = useState<Record<string, ViagemLocalMeta>>(() => {
+    try {
+      const raw = window.localStorage.getItem(`tms_viagem_meta_${uid}`);
+      return raw ? (JSON.parse(raw) as Record<string, ViagemLocalMeta>) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const updateViagemMeta = (id: string, patch: Partial<ViagemLocalMeta>) => {
+    setViagemMetaMap((prev) => {
+      const next = { ...prev, [id]: { ...(prev[id] ?? {}), ...patch } };
+      try {
+        window.localStorage.setItem(metaStorageKey, JSON.stringify(next));
+      } catch {
+        // Ignora erro de quota do localStorage
+      }
+      return next;
+    });
+  };
 
   // Opções (painel direito)
   const [optSomentePreViagem, setOptSomentePreViagem] = useState(false);
@@ -212,6 +301,97 @@ export function ControleViagensScreen({
     [data.manifestos],
   );
 
+  const getVehicleByPlaca = useMemo(() => {
+    const map = new Map<string, TmsDataState['vehicles'][number]>();
+    for (const v of data.vehicles) {
+      map.set(normalizePlaca(v.placa), v);
+    }
+    return (placa?: string) => map.get(normalizePlaca(placa)) ?? null;
+  }, [data.vehicles]);
+
+  const getLinkedColetas = useMemo(() => {
+    return (m: Manifesto): Coleta[] => {
+      const idSet = new Set(m.minutaIds);
+      const coletaIdsFromMinutas = new Set(
+        data.minutas
+          .filter((min) => idSet.has(min.id) && min.coletaId)
+          .map((min) => min.coletaId as string),
+      );
+      const normPlaca = normalizePlaca(m.veiculoPlaca);
+      return data.coletas.filter(
+        (c) =>
+          c.status !== 'cancelada' &&
+          (coletaIdsFromMinutas.has(c.id) ||
+            (Boolean(normPlaca) && normalizePlaca(c.veiculoPlaca) === normPlaca)),
+      );
+    };
+  }, [data.coletas, data.minutas]);
+
+  const getTipoViagem = useMemo(() => {
+    return (m: Manifesto): TipoViagemOption => {
+      const override = viagemMetaMap[m.id]?.tipoViagem;
+      if (override && TIPOS_VIAGEM_OPTIONS.includes(override)) return override;
+      return deriveTipoViagem(m, getLinkedColetas(m).length);
+    };
+  }, [viagemMetaMap, getLinkedColetas]);
+
+  const openTipoPopup = () => {
+    if (tipoPopupOpen) {
+      setTipoPopupOpen(false);
+      return;
+    }
+    setTipoDraftSelected([...tiposViagemSelected]);
+    setTipoLeftActive([]);
+    setTipoRightActive([]);
+    setTipoPopupOpen(true);
+  };
+
+  const tipoAvailableOptions = TIPOS_VIAGEM_OPTIONS.filter(
+    (opt) => !tipoDraftSelected.includes(opt),
+  );
+
+  const toggleLeftActive = (opt: TipoViagemOption, multi: boolean) => {
+    setTipoLeftActive((prev) =>
+      multi ? (prev.includes(opt) ? prev.filter((x) => x !== opt) : [...prev, opt]) : [opt],
+    );
+  };
+
+  const toggleRightActive = (opt: TipoViagemOption, multi: boolean) => {
+    setTipoRightActive((prev) =>
+      multi ? (prev.includes(opt) ? prev.filter((x) => x !== opt) : [...prev, opt]) : [opt],
+    );
+  };
+
+  const moveTiposRight = () => {
+    const toMove = tipoLeftActive.length > 0 ? tipoLeftActive : tipoAvailableOptions.slice(0, 1);
+    if (toMove.length === 0) return;
+    setTipoDraftSelected((prev) => Array.from(new Set([...prev, ...toMove])));
+    setTipoLeftActive([]);
+  };
+
+  const moveTiposLeft = () => {
+    const toRemove = tipoRightActive.length > 0 ? tipoRightActive : tipoDraftSelected.slice(-1);
+    if (toRemove.length === 0) return;
+    const remSet = new Set(toRemove);
+    setTipoDraftSelected((prev) => prev.filter((x) => !remSet.has(x)));
+    setTipoRightActive([]);
+  };
+
+  const moveAllTiposRight = () => {
+    setTipoDraftSelected([...TIPOS_VIAGEM_OPTIONS]);
+    setTipoLeftActive([]);
+  };
+
+  const moveAllTiposLeft = () => {
+    setTipoDraftSelected([]);
+    setTipoRightActive([]);
+  };
+
+  const confirmTiposPopup = () => {
+    setTiposViagemSelected([...tipoDraftSelected]);
+    setTipoPopupOpen(false);
+  };
+
   // Filtragem principal
   const filteredViagens = useMemo(() => {
     const numQ = numero.trim().toLowerCase();
@@ -245,8 +425,8 @@ export function ControleViagensScreen({
       if (motoristaFilter && m.motoristaNome !== motoristaFilter) return false;
       if (veiculoFilter && m.veiculoPlaca !== veiculoFilter) return false;
 
-      const tv = deriveTipoViagem(m);
-      if (tipoViagemFilter !== 'Todas' && tv !== tipoViagemFilter) return false;
+      const tv = getTipoViagem(m);
+      if (tiposViagemSelected.length > 0 && !tiposViagemSelected.includes(tv)) return false;
 
       const smp = deriveSmpStatus(m);
       if (smpFilter !== 'todas' && smp !== smpFilter) return false;
@@ -301,7 +481,8 @@ export function ControleViagensScreen({
     veiculoFilter,
     statusFilter,
     smpFilter,
-    tipoViagemFilter,
+    tiposViagemSelected,
+    getTipoViagem,
     optSomentePreViagem,
     optComCiot,
     optComTerceiro,
@@ -322,6 +503,162 @@ export function ControleViagensScreen({
         : [],
     [selectedViagem, data.minutas],
   );
+
+  const selectedColetas = useMemo(
+    () => (selectedViagem ? getLinkedColetas(selectedViagem) : []),
+    [selectedViagem, getLinkedColetas],
+  );
+
+  const selectedVehicle = useMemo(
+    () => (selectedViagem ? getVehicleByPlaca(selectedViagem.veiculoPlaca) : null),
+    [selectedViagem, getVehicleByPlaca],
+  );
+
+  const selectedCarregamentoRows = useMemo(() => {
+    type CarregamentoRow = {
+      key: string;
+      kind: 'minuta' | 'coleta';
+      nrDocumento: string;
+      statusIcon: 'ok' | 'transit' | 'warn' | 'cancel' | 'pending';
+      dataDoc: string;
+      notas: string;
+      previsaoEntrega: string;
+      statusLabel: string;
+      statusColor: string;
+      tipoDocumento: string;
+      destino: string;
+      remetente: string;
+      origem: string;
+      endereco: string;
+      destinatario: string;
+      volumes: number;
+      pesoKg: number;
+      pesoCubado: number;
+      valorMercadoria: number;
+      valorFrete: number;
+      qtdNfs: number;
+      active: boolean;
+      minuta?: Minuta;
+      coleta?: Coleta;
+      ocorrenciaTexto?: string;
+    };
+
+    const rows: CarregamentoRow[] = [];
+
+    for (const min of selectedDocs) {
+      const occ = data.ocorrencias.find((o) => o.minutaId === min.id && o.status !== 'resolvida')
+        ?? data.ocorrencias.find((o) => o.minutaId === min.id);
+      const hasOpenOcc = Boolean(occ && occ.status !== 'resolvida');
+      const isPendingOcc = min.status !== 'entregue' && min.status !== 'cancelada' && (min.status === 'ocorrencia' || hasOpenOcc);
+      const statusIcon: CarregamentoRow['statusIcon'] =
+        min.status === 'entregue'
+          ? 'ok'
+          : min.status === 'cancelada'
+            ? 'cancel'
+            : isPendingOcc
+              ? 'warn'
+              : min.status === 'em_transito' || min.status === 'saiu_entrega'
+                ? 'transit'
+                : 'pending';
+      const nfText = min.numeroNfe || min.awb || '—';
+      const nfCount = min.numeroNfe
+        ? min.numeroNfe.split(/[,;/\s]+/).filter(Boolean).length
+        : min.awb
+          ? 1
+          : 0;
+      rows.push({
+        key: `min-${min.id}`,
+        kind: 'minuta',
+        nrDocumento: min.numero,
+        statusIcon,
+        dataDoc: formatTimestampBR(min.createdAt) || formatDateBR(min.previsaoEntrega),
+        notas: nfText,
+        previsaoEntrega: formatDateBR(min.previsaoEntrega),
+        statusLabel: isPendingOcc ? 'Pendente (Ocorrência)' : MINUTA_STATUS_META[min.status].label,
+        statusColor: isPendingOcc ? 'text-amber-800' : MINUTA_STATUS_META[min.status].colorClass,
+        tipoDocumento: min.modal === 'aereo' ? 'CT-e Aéreo' : 'CT-e',
+        destino: min.destino || '—',
+        remetente: min.remetente || '—',
+        origem: min.origem || '—',
+        endereco: min.destinatarioEndereco || min.remetenteEndereco || '—',
+        destinatario: min.destinatario || '—',
+        volumes: min.volumes || 0,
+        pesoKg: min.pesoKg || 0,
+        pesoCubado: min.pesoTaxado || (min.cubagemM3 ? min.cubagemM3 * 300 : 0),
+        valorMercadoria: min.valorNota || 0,
+        valorFrete: min.valorFrete || 0,
+        qtdNfs: nfCount,
+        active: min.status !== 'cancelada',
+        minuta: min,
+        ocorrenciaTexto: occ ? `${hasOpenOcc ? 'Pendente · ' : ''}Ocor. ${occ.codigo}: ${occ.motivo}` : undefined,
+      });
+    }
+
+    for (const c of selectedColetas) {
+      const stMeta = COLETA_STATUS_LABEL[c.status];
+      const statusIcon: CarregamentoRow['statusIcon'] =
+        c.status === 'coletada'
+          ? 'ok'
+          : c.status === 'cancelada'
+            ? 'cancel'
+            : c.status === 'em_rota'
+              ? 'transit'
+              : c.status === 'pendente'
+                ? 'warn'
+                : 'pending';
+      rows.push({
+        key: `col-${c.id}`,
+        kind: 'coleta',
+        nrDocumento: c.numero,
+        statusIcon,
+        dataDoc: formatDateBR(c.dataColeta),
+        notas: c.chaveNfe || c.pedidoRef || '—',
+        previsaoEntrega: formatDateBR(c.previsaoEntrega || c.dataColeta),
+        statusLabel: stMeta.label,
+        statusColor: stMeta.colorClass,
+        tipoDocumento: 'Coleta',
+        destino: c.destino || c.cidadeUf || '—',
+        remetente: c.solicitante || '—',
+        origem: c.cidadeUf || '—',
+        endereco: c.endereco || '—',
+        destinatario: c.destinatario || '—',
+        volumes: c.volumes || 0,
+        pesoKg: c.pesoKg || 0,
+        pesoCubado: c.cubagemM3 ? c.cubagemM3 * 300 : 0,
+        valorMercadoria: 0,
+        valorFrete: c.valorFrete || 0,
+        qtdNfs: c.chaveNfe ? 1 : 0,
+        active: c.status !== 'cancelada',
+        coleta: c,
+      });
+    }
+
+    const q = docSearchQuery.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter(
+      (r) =>
+        r.nrDocumento.toLowerCase().includes(q) ||
+        r.notas.toLowerCase().includes(q) ||
+        r.remetente.toLowerCase().includes(q) ||
+        r.destinatario.toLowerCase().includes(q) ||
+        r.tipoDocumento.toLowerCase().includes(q) ||
+        r.destino.toLowerCase().includes(q),
+    );
+  }, [selectedDocs, selectedColetas, data.ocorrencias, docSearchQuery]);
+
+  const carregamentoTotals = useMemo(() => {
+    const ativos = selectedCarregamentoRows.filter((r) => r.active);
+    return {
+      docsAtivos: ativos.length,
+      docsTotal: selectedCarregamentoRows.length,
+      qtdNfs: ativos.reduce((s, r) => s + r.qtdNfs, 0),
+      volumes: ativos.reduce((s, r) => s + r.volumes, 0),
+      peso: ativos.reduce((s, r) => s + r.pesoKg, 0),
+      pesoCubado: ativos.reduce((s, r) => s + r.pesoCubado, 0),
+      valorMercadorias: ativos.reduce((s, r) => s + r.valorMercadoria, 0),
+      totalFrete: ativos.reduce((s, r) => s + r.valorFrete, 0),
+    };
+  }, [selectedCarregamentoRows]);
 
   const selectedServices = useMemo(() => {
     if (!selectedViagem) return [];
@@ -361,7 +698,9 @@ export function ControleViagensScreen({
     setVeiculoFilter('');
     setStatusFilter('ativas');
     setSmpFilter('todas');
-    setTipoViagemFilter('Todas');
+    setTiposViagemSelected([]);
+    setTipoDraftSelected([]);
+    setTipoPopupOpen(false);
     setOptSomentePreViagem(false);
     setOptComCiot(false);
     setOptComTerceiro(false);
@@ -431,6 +770,10 @@ export function ControleViagensScreen({
   };
 
   const handleRemoveDocFromTrip = async (m: Manifesto, doc: Minuta) => {
+    if (doc.status === 'entregue' && !canEditDelivered) {
+      onNotify('Documento entregue protegido. Somente equipe autorizada (Admin / Gerência) pode remover.', 'error');
+      return;
+    }
     const nextIds = m.minutaIds.filter((id) => id !== doc.id);
     const picked = data.minutas.filter((item) => nextIds.includes(item.id));
     await updateRecord('manifestos', m.id, {
@@ -586,7 +929,7 @@ export function ControleViagensScreen({
         deriveSmpStatus(m),
         m.veiculoPlaca,
         m.motoristaNome,
-        deriveTipoViagem(m),
+        getTipoViagem(m),
         m.origem,
         m.destino,
         m.ciot ?? '',
@@ -860,15 +1203,174 @@ export function ControleViagensScreen({
                     <option value="cancelado">Cancelada</option>
                   </select>
                 </div>
-                <div className="sm:col-span-2">
+                <div className="sm:col-span-2 relative">
                   <label className={labelCls}>Tipos de viagem:</label>
-                  <select value={tipoViagemFilter} onChange={(e) => setTipoViagemFilter(e.target.value as TipoViagem)} className={compactInputCls}>
-                    <option value="Todas">Todas</option>
-                    <option value="Mista">Mista</option>
-                    <option value="Lotação">Lotação</option>
-                    <option value="Fracionada">Fracionada</option>
-                    <option value="Pré-Viagem">Pré-Viagem</option>
-                  </select>
+                  <div className="flex items-stretch">
+                    <button
+                      type="button"
+                      onClick={openTipoPopup}
+                      className={`${compactInputCls} rounded-r-none text-left truncate flex items-center justify-between gap-1 cursor-pointer ${
+                        tiposViagemSelected.length > 0 ? 'font-semibold text-[#1565C0]' : ''
+                      }`}
+                      title={
+                        tiposViagemSelected.length > 0
+                          ? `Tipos selecionados: ${tiposViagemSelected.join(', ')}`
+                          : 'Selecionar tipos de viagem'
+                      }
+                    >
+                      <span className="truncate">
+                        {tiposViagemSelected.length === 0
+                          ? 'Todos...'
+                          : tiposViagemSelected.join(', ')}
+                      </span>
+                      <ChevronDown className="w-3 h-3 text-slate-600 shrink-0" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTiposViagemSelected([]);
+                        setTipoDraftSelected([]);
+                        setTipoPopupOpen(false);
+                      }}
+                      title="Limpar tipos de viagem"
+                      className="px-1.5 border border-l-0 border-[#B8C5D3] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-sm cursor-pointer flex items-center"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  {tipoPopupOpen && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-30"
+                        onClick={() => setTipoPopupOpen(false)}
+                      />
+                      <div className="absolute right-0 top-full mt-0.5 z-40 w-[390px] max-w-[92vw] bg-[#E6EDF5] border-2 border-[#94A8BF] shadow-xl rounded-sm p-2">
+                        <div className="grid grid-cols-[1fr_34px_1fr] gap-1.5 items-stretch">
+                          <div className="flex flex-col">
+                            <span className="text-[10px] font-semibold text-[#232E36] mb-1">
+                              Opções:
+                            </span>
+                            <div className="bg-white border border-[#94A8BF] h-[165px] overflow-y-auto text-[11px] select-none">
+                              {tipoAvailableOptions.length === 0 ? (
+                                <div className="p-2 text-[10px] text-slate-400 italic">
+                                  Todas selecionadas
+                                </div>
+                              ) : (
+                                tipoAvailableOptions.map((opt) => {
+                                  const active = tipoLeftActive.includes(opt);
+                                  return (
+                                    <button
+                                      key={opt}
+                                      type="button"
+                                      onClick={(e) => toggleLeftActive(opt, e.ctrlKey || e.metaKey)}
+                                      onDoubleClick={() => {
+                                        setTipoDraftSelected((prev) =>
+                                          Array.from(new Set([...prev, opt])),
+                                        );
+                                        setTipoLeftActive([]);
+                                      }}
+                                      className={`w-full text-left px-2 py-1 cursor-pointer block ${
+                                        active
+                                          ? 'bg-[#0078D7] text-white font-semibold'
+                                          : 'text-[#1E293B] hover:bg-[#E8F2FC]'
+                                      }`}
+                                    >
+                                      {opt}
+                                    </button>
+                                  );
+                                })
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col items-center justify-center gap-1 pt-4">
+                            <button
+                              type="button"
+                              onClick={confirmTiposPopup}
+                              title="Aplicar seleção"
+                              className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-emerald-50 border border-[#94A8BF] rounded-sm text-emerald-700 cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={moveTiposLeft}
+                              disabled={tipoDraftSelected.length === 0}
+                              title="Remover selecionado(s)"
+                              className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-sm text-[#334155] disabled:opacity-40 cursor-pointer"
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={moveTiposRight}
+                              disabled={tipoAvailableOptions.length === 0}
+                              title="Adicionar selecionado(s)"
+                              className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-blue-50 border border-[#94A8BF] rounded-sm text-[#1565C0] disabled:opacity-40 cursor-pointer"
+                            >
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={moveAllTiposLeft}
+                              disabled={tipoDraftSelected.length === 0}
+                              title="Remover todos"
+                              className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-sm text-[#334155] disabled:opacity-40 cursor-pointer"
+                            >
+                              <ChevronsLeft className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={moveAllTiposRight}
+                              disabled={tipoAvailableOptions.length === 0}
+                              title="Adicionar todos"
+                              className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-blue-50 border border-[#94A8BF] rounded-sm text-[#1565C0] disabled:opacity-40 cursor-pointer"
+                            >
+                              <ChevronsRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="flex flex-col">
+                            <span className="text-[10px] font-semibold text-[#232E36] mb-1">
+                              Filtrar estes:
+                            </span>
+                            <div className="bg-white border border-[#94A8BF] h-[165px] overflow-y-auto text-[11px] select-none">
+                              {tipoDraftSelected.length === 0 ? (
+                                <div className="p-2 text-[10px] text-slate-400 italic">
+                                  Todos os tipos
+                                </div>
+                              ) : (
+                                tipoDraftSelected.map((opt) => {
+                                  const active = tipoRightActive.includes(opt);
+                                  return (
+                                    <button
+                                      key={opt}
+                                      type="button"
+                                      onClick={(e) => toggleRightActive(opt, e.ctrlKey || e.metaKey)}
+                                      onDoubleClick={() => {
+                                        setTipoDraftSelected((prev) =>
+                                          prev.filter((x) => x !== opt),
+                                        );
+                                        setTipoRightActive([]);
+                                      }}
+                                      className={`w-full text-left px-2 py-1 cursor-pointer block ${
+                                        active
+                                          ? 'bg-[#0078D7] text-white font-semibold'
+                                          : 'text-[#1E293B] hover:bg-[#E8F2FC]'
+                                      }`}
+                                    >
+                                      {opt}
+                                    </button>
+                                  );
+                                })
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
             </fieldset>
@@ -937,16 +1439,16 @@ export function ControleViagensScreen({
                 <tr>
                   <th className="py-1.5 px-2 text-center w-9 border-r border-white/10" title="Status da Viagem">S</th>
                   <th className="py-1.5 px-2 text-center w-10 border-r border-white/10" title="Status SMP / Monitoramento">SMP</th>
-                  <th className="py-1.5 px-2.5 border-r border-white/10">Número</th>
-                  <th className="py-1.5 px-2.5 border-r border-white/10">Placas</th>
+                  <th className="py-1.5 px-2.5 border-r border-white/10">Placas / Veículo</th>
                   <th className="py-1.5 px-2.5 border-r border-white/10">Motorista</th>
                   <th className="py-1.5 px-2.5 border-r border-white/10">Tipo Viagem</th>
+                  <th className="py-1.5 px-2.5 border-r border-white/10">Número</th>
                   <th className="py-1.5 px-2.5 border-r border-white/10">Filial Origem</th>
                   <th className="py-1.5 px-2.5 border-r border-white/10">Filial Destino</th>
                   <th className="py-1.5 px-2.5 border-r border-white/10">Usuário incluiu</th>
-                  <th className="py-1.5 px-2.5 border-r border-white/10">Linha / CIOT</th>
+                  <th className="py-1.5 px-2.5 border-r border-white/10">Linha</th>
                   <th className="py-1.5 px-2.5 border-r border-white/10">Data inclusão</th>
-                  <th className="py-1.5 px-2.5 border-r border-white/10">Saída / Chegada</th>
+                  <th className="py-1.5 px-2.5 border-r border-white/10">Chegada Efetiva</th>
                   <th className="py-1.5 px-2.5">Usuário alterou</th>
                 </tr>
               </thead>
@@ -954,8 +1456,26 @@ export function ControleViagensScreen({
                 {filteredViagens.length === 0 ? (
                   <tr>
                     <td colSpan={13} className="py-14 px-6 text-center text-slate-500 text-xs">
-                      Nenhuma viagem montada ou em trânsito encontrada para os filtros selecionados.
+                      Nenhuma viagem encontrada para os filtros selecionados
+                      {tiposViagemSelected.length > 0 && (
+                        <span className="block mt-1 font-semibold text-[#1565C0]">
+                          Tipos de viagem filtrados: {tiposViagemSelected.join(', ')}
+                        </span>
+                      )}
+                      .
                       <div className="mt-3 flex justify-center gap-2">
+                        {tiposViagemSelected.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTiposViagemSelected([]);
+                              setTipoDraftSelected([]);
+                            }}
+                            className={btnSecondaryCls}
+                          >
+                            Limpar tipo de viagem
+                          </button>
+                        )}
                         {statusFilter === 'ativas' && data.manifestos.length > 0 && (
                           <button type="button" onClick={() => setStatusFilter('todas')} className={btnSecondaryCls}>
                             Mostrar todas ({data.manifestos.length})
@@ -972,17 +1492,18 @@ export function ControleViagensScreen({
                   filteredViagens.map((m, idx) => {
                     const isSelected = selectedViagem?.id === m.id;
                     const smp = deriveSmpStatus(m);
+                    const veh = getVehicleByPlaca(m.veiculoPlaca);
+                    const meta = viagemMetaMap[m.id];
+                    const tipoLabel = getTipoViagem(m);
+                    const coletasCount = getLinkedColetas(m).length;
+                    const totalDocsTrip = m.minutaIds.length + coletasCount;
                     return (
                       <tr
                         key={m.id}
-                        title="Clique para abrir todos os documentos desta viagem"
-                        onClick={() => {
-                          setSelectedId(m.id);
-                          setDocsModalId(m.id);
-                        }}
+                        title="Clique para selecionar · Duplo clique para abrir a aba Viagem com todos os documentos"
+                        onClick={() => setSelectedId(m.id)}
                         onDoubleClick={() => {
                           setSelectedId(m.id);
-                          setDocsModalId(null);
                           setActiveTab('viagem');
                         }}
                         className={`cursor-pointer transition-colors ${
@@ -994,17 +1515,68 @@ export function ControleViagensScreen({
                         }`}
                       >
                         <td className="py-1.5 px-2 text-center border-r border-black/5">
-                          <span className="inline-flex items-center justify-center bg-white/95 rounded p-0.5">
-                            {renderStatusIcon(m.status)}
-                          </span>
+                          {(() => {
+                            const idSetTrip = new Set(m.minutaIds);
+                            const hasOpenOccTrip =
+                              data.ocorrencias.some((o) => idSetTrip.has(o.minutaId) && o.status !== 'resolvida') ||
+                              data.minutas.some((d) => idSetTrip.has(d.id) && d.status === 'ocorrencia');
+                            return (
+                              <span
+                                className="inline-flex items-center justify-center bg-white/95 rounded p-0.5"
+                                title={hasOpenOccTrip ? 'Pendente (ocorrência em aberto)' : MANIFESTO_STATUS_META[m.status].label}
+                              >
+                                {hasOpenOccTrip ? (
+                                  <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
+                                ) : (
+                                  renderStatusIcon(m.status)
+                                )}
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td className="py-1.5 px-2 text-center border-r border-black/5">
                           <span className="inline-flex items-center justify-center">
                             {renderSmpIcon(smp)}
                           </span>
                         </td>
+                        <td className="py-1.5 px-2.5 whitespace-nowrap border-r border-black/5">
+                          <div className={`font-mono font-bold ${isSelected ? 'text-white' : 'text-[#1E293B]'}`}>
+                            {m.veiculoPlaca}
+                            {meta?.placa2 ? `, ${meta.placa2}` : ''}
+                          </div>
+                          {veh && (
+                            <div className={`text-[10px] truncate max-w-[160px] ${isSelected ? 'text-blue-100' : 'text-slate-500'}`}>
+                              {veh.tipoVeiculo} · {veh.modelo}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-1.5 px-2.5 whitespace-nowrap border-r border-black/5 max-w-[180px] truncate uppercase">
+                          {m.motoristaNome}
+                        </td>
+                        <td className="py-1.5 px-2.5 whitespace-nowrap border-r border-black/5 font-semibold">
+                          {tipoLabel}
+                        </td>
                         <td className={`py-1.5 px-2.5 font-mono font-bold whitespace-nowrap border-r border-black/5 ${isSelected ? 'text-white' : 'text-[#1565C0]'}`}>
-                          <span>{m.numero}</span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedId(m.id);
+                              setActiveTab('viagem');
+                            }}
+                            title="Abrir documentos da viagem"
+                            className="hover:underline cursor-pointer"
+                          >
+                            {m.numero}
+                          </button>
+                          <span
+                            className={`ml-1.5 inline-block px-1 py-0.2 rounded text-[9px] font-bold align-middle ${
+                              isSelected ? 'bg-white/25 text-white' : 'bg-[#E8EEF5] text-[#1565C0]'
+                            }`}
+                            title={`${m.minutaIds.length} CT-e/minuta(s) · ${coletasCount} coleta(s)`}
+                          >
+                            {totalDocsTrip} doc{totalDocsTrip === 1 ? '' : 's'}
+                          </span>
                           {m.status === 'em_viagem' && (
                             <span
                               title={
@@ -1012,7 +1584,7 @@ export function ControleViagensScreen({
                                   ? `Motorista deu CIENTE em ${formatIsoDateTimeBR(m.motoristaCienteEm)}`
                                   : 'Aguardando motorista dar CIENTE no App (#700)'
                               }
-                              className={`ml-1.5 inline-block px-1 py-0.2 rounded text-[9px] font-bold align-middle ${
+                              className={`ml-1 inline-block px-1 py-0.2 rounded text-[9px] font-bold align-middle ${
                                 m.motoristaCiente
                                   ? isSelected
                                     ? 'bg-emerald-300 text-emerald-950'
@@ -1027,11 +1599,17 @@ export function ControleViagensScreen({
                           )}
                           {(() => {
                             const idSet = new Set(m.minutaIds);
-                            const occCount = data.ocorrencias.filter((o) => idSet.has(o.minutaId)).length;
+                            const openOccCount = data.ocorrencias.filter(
+                              (o) => idSet.has(o.minutaId) && o.status !== 'resolvida',
+                            ).length;
+                            const occDocCount = data.minutas.filter(
+                              (d) => idSet.has(d.id) && d.status === 'ocorrencia',
+                            ).length;
+                            const pendingOccCount = Math.max(openOccCount, occDocCount);
                             const entCount = data.minutas.filter((d) => idSet.has(d.id) && d.status === 'entregue').length;
-                            if (occCount === 0 && entCount === 0) return null;
+                            if (pendingOccCount === 0 && entCount === 0) return null;
                             return (
-                              <span className="ml-1.5 inline-flex items-center gap-1 align-middle">
+                              <span className="ml-1 inline-flex items-center gap-1 align-middle">
                                 {entCount > 0 && (
                                   <span
                                     title={`${entCount} baixa(s) de entrega`}
@@ -1040,26 +1618,17 @@ export function ControleViagensScreen({
                                     {entCount} bx
                                   </span>
                                 )}
-                                {occCount > 0 && (
+                                {pendingOccCount > 0 && (
                                   <span
-                                    title={`${occCount} ocorrência(s) registrada(s)`}
-                                    className={`px-1 py-0.2 rounded text-[9px] font-bold ${isSelected ? 'bg-red-200 text-red-950' : 'bg-red-100 text-red-800'}`}
+                                    title={`${pendingOccCount} ocorrência(s) pendente(s)`}
+                                    className={`px-1 py-0.2 rounded text-[9px] font-bold ${isSelected ? 'bg-amber-300 text-amber-950' : 'bg-amber-100 text-amber-900 border border-amber-400'}`}
                                   >
-                                    {occCount} oc
+                                    Pendente ({pendingOccCount})
                                   </span>
                                 )}
                               </span>
                             );
                           })()}
-                        </td>
-                        <td className="py-1.5 px-2.5 font-mono font-semibold whitespace-nowrap border-r border-black/5">
-                          {m.veiculoPlaca}
-                        </td>
-                        <td className="py-1.5 px-2.5 whitespace-nowrap border-r border-black/5 max-w-[180px] truncate uppercase">
-                          {m.motoristaNome}
-                        </td>
-                        <td className="py-1.5 px-2.5 whitespace-nowrap border-r border-black/5">
-                          {deriveTipoViagem(m)}
                         </td>
                         <td className="py-1.5 px-2.5 whitespace-nowrap border-r border-black/5">
                           {m.origem}
@@ -1071,15 +1640,18 @@ export function ControleViagensScreen({
                           {shortOperator}
                         </td>
                         <td className="py-1.5 px-2.5 font-mono whitespace-nowrap border-r border-black/5">
-                          {m.ciot || '—'}
+                          {meta?.linha || m.ciot || ''}
                         </td>
                         <td className="py-1.5 px-2.5 font-mono tabular-nums whitespace-nowrap border-r border-black/5">
                           {formatTimestampBR(m.createdAt)}
                         </td>
                         <td className="py-1.5 px-2.5 font-mono tabular-nums whitespace-nowrap border-r border-black/5">
-                          {m.status === 'encerrado'
-                            ? `${formatDateBR(m.dataSaida)} (Fin.)`
-                            : formatDateBR(m.dataSaida)}
+                          {meta?.chegadaEfetiva ||
+                            (m.status === 'encerrado'
+                              ? formatDateBR(m.previsaoChegada || m.dataSaida)
+                              : m.previsaoChegada
+                                ? formatDateBR(m.previsaoChegada)
+                                : '')}
                         </td>
                         <td className="py-1.5 px-2.5 whitespace-nowrap">
                           {shortOperator}
@@ -1111,8 +1683,10 @@ export function ControleViagensScreen({
             {detailsOpen && selectedViagem && (
               <div className="px-3 pb-2.5 pt-1 flex flex-wrap items-center justify-between gap-3 text-[11px] border-t border-[#DCE4EE]">
                 <div className="flex flex-wrap gap-x-5 gap-y-1">
+                  <span><strong>Tipo:</strong> <span className="font-semibold text-[#1565C0]">{getTipoViagem(selectedViagem)}</span></span>
                   <span><strong>Rota:</strong> {selectedViagem.origem} → {selectedViagem.destino}</span>
-                  <span><strong>Documentos:</strong> <span className="font-mono">{selectedViagem.minutaIds.length}</span> CT-e/minuta(s)</span>
+                  <span><strong>Veículo:</strong> <span className="font-mono">{selectedViagem.veiculoPlaca}</span>{selectedVehicle ? ` (${selectedVehicle.tipoVeiculo} · ${selectedVehicle.modelo})` : ''}</span>
+                  <span><strong>Documentos:</strong> <span className="font-mono">{selectedDocs.length}</span> CT-e(s) · <span className="font-mono">{selectedColetas.length}</span> coleta(s)</span>
                   <span><strong>Volumes:</strong> <span className="font-mono">{selectedViagem.volumesTotal}</span></span>
                   <span><strong>Peso:</strong> <span className="font-mono">{formatKg(selectedViagem.pesoTotalKg)}</span></span>
                   <span><strong>Valor Carga:</strong> <span className="font-mono">{formatBRL(selectedViagem.valorCargaTotal)}</span></span>
@@ -1124,7 +1698,7 @@ export function ControleViagensScreen({
                     onClick={() => setDocsModalId(selectedViagem.id)}
                     className="text-[#1565C0] font-semibold hover:underline cursor-pointer"
                   >
-                    Ver documentos ({selectedDocs.length})
+                    Gerenciar documentos ({selectedDocs.length + selectedColetas.length})
                   </button>
                   <button
                     type="button"
@@ -1140,194 +1714,529 @@ export function ControleViagensScreen({
         </div>
       )}
 
-      {/* ABA 2: VIAGEM (ficha completa da viagem selecionada) */}
+      {/* ABA 2: VIAGEM (Dados da Viagem + Dados do Fechamento + Relação de Carregamento) */}
       {activeTab === 'viagem' && (
-        <div className="p-4 bg-[#EEF3F8]">
+        <div className="bg-[#DCE6F2] text-[#1E293B]">
           {!selectedViagem ? (
-            <div className="bg-white border border-[#C6D1DC] rounded p-8 text-center text-xs text-slate-500">
-              Selecione uma viagem na aba <strong>Pesquisar</strong> para visualizar os detalhes.
+            <div className="m-4 bg-white border border-[#C6D1DC] rounded p-8 text-center text-xs text-slate-500">
+              Selecione uma viagem na aba <strong>Pesquisar</strong> para visualizar todos os dados e documentos.
             </div>
-          ) : (
-            <div className="bg-white border border-[#C6D1DC] rounded p-4 space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E2E8F0] pb-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    {renderStatusIcon(selectedViagem.status)}
-                    <span className="text-lg font-bold font-mono text-[#1565C0]">
-                      {selectedViagem.numero}
-                    </span>
-                    <span className={`text-xs font-bold ${MANIFESTO_STATUS_META[selectedViagem.status].colorClass}`}>
-                      {MANIFESTO_STATUS_META[selectedViagem.status].label}
-                    </span>
-                  </div>
-                  <div className="text-xs text-slate-600 mt-1">
-                    {selectedViagem.origem} → {selectedViagem.destino} · {deriveTipoViagem(selectedViagem)}
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => setPrintManifesto(selectedViagem)} className={btnSecondaryCls}>
-                    <Printer className="w-3.5 h-3.5" /> Imprimir MDF-e
-                  </button>
-                  {selectedViagem.status === 'aberto' && (
-                    <button type="button" onClick={() => setKmModal({ manifesto: selectedViagem, mode: 'iniciar' })} className={btnPrimaryCls}>
-                      <Truck className="w-3.5 h-3.5" /> Despachar Viagem
-                    </button>
-                  )}
-                  {selectedViagem.status === 'em_viagem' && (
-                    <button
-                      type="button"
-                      onClick={() => setKmModal({ manifesto: selectedViagem, mode: 'finalizar' })}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded cursor-pointer"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Finalizar Viagem
-                    </button>
-                  )}
-                </div>
-              </div>
+          ) : (() => {
+            const meta = viagemMetaMap[selectedViagem.id] ?? {};
+            const tipoAtual = getTipoViagem(selectedViagem);
+            const distCalc =
+              selectedViagem.kmSaida !== undefined &&
+              selectedViagem.kmChegada !== undefined &&
+              selectedViagem.kmChegada >= selectedViagem.kmSaida
+                ? String(selectedViagem.kmChegada - selectedViagem.kmSaida)
+                : '';
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                <div className="border border-[#E2E8F0] rounded p-3 bg-[#F8FAFC]">
-                  <div className="text-[10px] font-bold uppercase text-slate-600">Placa do Veículo</div>
-                  <div className="font-mono text-sm font-bold text-[#232E36] mt-0.5">{selectedViagem.veiculoPlaca}</div>
-                </div>
-                <div className="border border-[#E2E8F0] rounded p-3 bg-[#F8FAFC]">
-                  <div className="text-[10px] font-bold uppercase text-slate-600">Motorista</div>
-                  <div className="font-semibold text-[#232E36] mt-0.5">{selectedViagem.motoristaNome}</div>
-                </div>
-                <div className="border border-[#E2E8F0] rounded p-3 bg-[#F8FAFC]">
-                  <div className="text-[10px] font-bold uppercase text-slate-600">Data de Saída</div>
-                  <div className="font-mono font-semibold text-[#232E36] mt-0.5">{formatDateBR(selectedViagem.dataSaida)}</div>
-                </div>
-                <div className="border border-[#E2E8F0] rounded p-3 bg-[#F8FAFC]">
-                  <div className="text-[10px] font-bold uppercase text-slate-600">CIOT / SMP</div>
-                  <div className="font-mono font-semibold text-[#232E36] mt-0.5 flex items-center gap-1.5">
-                    {renderSmpIcon(deriveSmpStatus(selectedViagem))}
-                    {selectedViagem.ciot || 'Pendente'}
+            return (
+              <div className="divide-y divide-[#B8C5D3]">
+                {/* Seção 1: Dados da Viagem */}
+                <div className="p-2.5 bg-[#DCE6F2]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <span className="text-[11px] font-bold text-[#1565C0] inline-flex items-center gap-1">
+                      <ChevronDown className="w-3.5 h-3.5" /> Dados da Viagem
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button type="button" onClick={() => setPrintManifesto(selectedViagem)} className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#232E36] bg-white border border-[#B8C5D3] rounded-sm hover:border-[#F26522] cursor-pointer">
+                        <Printer className="w-3 h-3" /> Imprimir MDF-e
+                      </button>
+                      <button type="button" onClick={() => setDocsModalId(selectedViagem.id)} className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#1565C0] bg-white border border-[#B8C5D3] rounded-sm hover:border-[#1565C0] cursor-pointer">
+                        <Layers className="w-3 h-3" /> Incluir / Gerenciar Docs
+                      </button>
+                      {selectedViagem.status === 'aberto' && (
+                        <button type="button" onClick={() => setKmModal({ manifesto: selectedViagem, mode: 'iniciar' })} className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-[#F26522] hover:bg-[#D95314] rounded-sm cursor-pointer">
+                          <Truck className="w-3 h-3" /> Despachar Viagem
+                        </button>
+                      )}
+                      {selectedViagem.status === 'em_viagem' && (
+                        <button type="button" onClick={() => setKmModal({ manifesto: selectedViagem, mode: 'finalizar' })} className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-sm cursor-pointer">
+                          <CheckCircle2 className="w-3 h-3" /> Finalizar Viagem
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-                <div className="border border-[#E2E8F0] rounded p-3 bg-[#F8FAFC]">
-                  <div className="text-[10px] font-bold uppercase text-slate-600">KM Saída / Chegada</div>
-                  <div className="font-mono font-bold text-[#1565C0] mt-0.5">
-                    {selectedViagem.kmSaida ? `${selectedViagem.kmSaida.toLocaleString('pt-BR')} km` : '—'}
-                    {selectedViagem.kmChegada ? ` → ${selectedViagem.kmChegada.toLocaleString('pt-BR')} km` : ''}
-                  </div>
-                </div>
-                <div className="border border-[#E2E8F0] rounded p-3 bg-[#F8FAFC]">
-                  <div className="text-[10px] font-bold uppercase text-slate-600">Volumes Totais</div>
-                  <div className="font-mono font-bold text-[#232E36] mt-0.5">{selectedViagem.volumesTotal}</div>
-                </div>
-                <div className="border border-[#E2E8F0] rounded p-3 bg-[#F8FAFC]">
-                  <div className="text-[10px] font-bold uppercase text-slate-600">Peso Total</div>
-                  <div className="font-mono font-bold text-[#232E36] mt-0.5">{formatKg(selectedViagem.pesoTotalKg)}</div>
-                </div>
-                <div className="border border-[#E2E8F0] rounded p-3 bg-[#F8FAFC]">
-                  <div className="text-[10px] font-bold uppercase text-slate-600">Valor da Carga</div>
-                  <div className="font-mono font-bold text-[#1565C0] mt-0.5">{formatBRL(selectedViagem.valorCargaTotal)}</div>
-                </div>
-                <div className="border border-[#E2E8F0] rounded p-3 bg-[#F8FAFC]">
-                  <div className="text-[10px] font-bold uppercase text-slate-600">Frete Terceiro</div>
-                  <div className="font-mono font-bold text-[#F26522] mt-0.5">{formatBRL(selectedViagem.freteTerceiro ?? 0)}</div>
-                </div>
-                <div className="border border-[#E2E8F0] rounded p-3 bg-[#F8FAFC]">
-                  <div className="text-[10px] font-bold uppercase text-slate-600">Ciente do Motorista</div>
-                  <div className={`text-xs font-bold mt-0.5 ${selectedViagem.motoristaCiente ? 'text-emerald-700' : selectedViagem.status === 'em_viagem' ? 'text-amber-700' : 'text-slate-600'}`}>
-                    {selectedViagem.motoristaCiente
-                      ? `Confirmado (${formatIsoDateTimeBR(selectedViagem.motoristaCienteEm)})`
-                      : selectedViagem.status === 'em_viagem'
-                        ? 'Aguardando CIENTE no App'
-                        : '—'}
-                  </div>
-                </div>
-              </div>
 
-              <div className="border border-[#C6D1DC] rounded overflow-hidden">
-                <div className="px-3.5 py-2 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-center justify-between text-xs">
-                  <span className="font-bold text-[#232E36] inline-flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-[#1565C0]" />
-                    Documentos na Viagem ({selectedDocs.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setDocsModalId(selectedViagem.id)}
-                    className="text-[#1565C0] font-semibold hover:underline cursor-pointer"
-                  >
-                    Expandir em janela
-                  </button>
-                </div>
-                {selectedDocs.length === 0 ? (
-                  <div className="p-5 text-center text-xs text-slate-600">
-                    Nenhum documento/CT-e vinculado a esta viagem do veículo{' '}
-                    <span className="font-mono font-semibold">{selectedViagem.veiculoPlaca}</span>.
+                  <div className="space-y-1.5 text-[11px]">
+                    {/* Linha 1 */}
+                    <div className="flex flex-wrap items-end gap-2">
+                      <div className="w-[150px]">
+                        <label className={labelCls}>Número viagem:</label>
+                        <input readOnly value={selectedViagem.numero} className={`${compactInputCls} font-mono font-bold bg-[#EEF3F8]`} />
+                      </div>
+                      <div className="w-[175px]">
+                        <label className={labelCls}>Status:</label>
+                        {(() => {
+                          const idSetSel = new Set(selectedViagem.minutaIds);
+                          const hasOpenOccSel =
+                            data.ocorrencias.some((o) => idSetSel.has(o.minutaId) && o.status !== 'resolvida') ||
+                            data.minutas.some((d) => idSetSel.has(d.id) && d.status === 'ocorrencia');
+                          return (
+                            <input
+                              readOnly
+                              value={
+                                hasOpenOccSel
+                                  ? 'Pendente (Ocorrência)'
+                                  : selectedViagem.status === 'em_viagem'
+                                    ? 'Aguardando Finalização'
+                                    : MANIFESTO_STATUS_META[selectedViagem.status].label
+                              }
+                              className={`${compactInputCls} font-bold bg-[#EEF3F8] ${
+                                hasOpenOccSel
+                                  ? 'text-amber-800'
+                                  : MANIFESTO_STATUS_META[selectedViagem.status].colorClass
+                              }`}
+                            />
+                          );
+                        })()}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 pb-1 text-[11px]">
+                        <label className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(meta.transbordo)}
+                            onChange={(e) => updateViagemMeta(selectedViagem.id, { transbordo: e.target.checked })}
+                            className="accent-[#1565C0]"
+                          />
+                          Transbordo
+                        </label>
+                        <label className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(meta.transbordada)}
+                            onChange={(e) => updateViagemMeta(selectedViagem.id, { transbordada: e.target.checked })}
+                            className="accent-[#1565C0]"
+                          />
+                          Transbordada
+                        </label>
+                        <label className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(meta.bloqueada)}
+                            onChange={(e) => updateViagemMeta(selectedViagem.id, { bloqueada: e.target.checked })}
+                            className="accent-[#1565C0]"
+                          />
+                          Viagem Bloqueada
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Linha 2 */}
+                    <div className="flex flex-wrap items-end gap-2">
+                      <div className="w-[150px]">
+                        <label className={labelCls}>Tipo de viagem:</label>
+                        <select
+                          value={tipoAtual}
+                          onChange={(e) =>
+                            updateViagemMeta(selectedViagem.id, {
+                              tipoViagem: e.target.value as TipoViagemOption,
+                            })
+                          }
+                          className={`${compactInputCls} font-semibold text-[#1565C0]`}
+                        >
+                          {TIPOS_VIAGEM_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="w-[190px]">
+                        <label className={labelCls}>Viagem Mista:</label>
+                        <input
+                          value={meta.viagemMista ?? (tipoAtual === 'Mista' ? 'Coleta, Entrega' : '')}
+                          onChange={(e) => updateViagemMeta(selectedViagem.id, { viagemMista: e.target.value })}
+                          placeholder="Coleta, Entrega"
+                          className={compactInputCls}
+                        />
+                      </div>
+                      <div className="w-[160px]">
+                        <label className={labelCls}>Linha de viagem:</label>
+                        <input
+                          value={meta.linha ?? ''}
+                          onChange={(e) => updateViagemMeta(selectedViagem.id, { linha: e.target.value })}
+                          placeholder="Ex: CAW-MAC"
+                          className={compactInputCls}
+                        />
+                      </div>
+                      <div className="flex items-center gap-3 pb-1 text-[11px]">
+                        <label className="inline-flex items-center gap-1">
+                          <input type="checkbox" readOnly checked={selectedViagem.status === 'aberto'} className="accent-[#1565C0]" />
+                          Pré-viagem
+                        </label>
+                        <label className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(meta.retornoVazio) || tipoAtual === 'Vazia'}
+                            onChange={(e) => updateViagemMeta(selectedViagem.id, { retornoVazio: e.target.checked })}
+                            className="accent-[#1565C0]"
+                          />
+                          Retorno vazio
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Linha 3 */}
+                    <div className="grid grid-cols-2 md:grid-cols-12 gap-2">
+                      <div className="md:col-span-4">
+                        <label className={labelCls}>Filial origem:</label>
+                        <input readOnly value={selectedViagem.origem} className={`${compactInputCls} bg-[#EEF3F8]`} />
+                      </div>
+                      <div className="md:col-span-2">
+                        <label className={labelCls}>Previsão de saída:</label>
+                        <input
+                          readOnly
+                          value={`${formatDateBR(selectedViagem.dataSaida)}${meta.prevSaidaHora ? ` ${meta.prevSaidaHora}` : ''}`}
+                          className={`${compactInputCls} font-mono bg-[#EEF3F8]`}
+                        />
+                      </div>
+                      <div className="md:col-span-4">
+                        <label className={labelCls}>Filial destino:</label>
+                        <input readOnly value={selectedViagem.destino} className={`${compactInputCls} bg-[#EEF3F8]`} />
+                      </div>
+                      <div className="md:col-span-2">
+                        <label className={labelCls}>Previsão chegada:</label>
+                        <input
+                          readOnly
+                          value={`${formatDateBR(selectedViagem.previsaoChegada || selectedViagem.dataSaida)}${meta.prevChegadaHora ? ` ${meta.prevChegadaHora}` : ''}`}
+                          className={`${compactInputCls} font-mono bg-[#EEF3F8]`}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Linha 4: Veículos */}
+                    <div className="grid grid-cols-2 md:grid-cols-12 gap-2">
+                      <div className="md:col-span-5">
+                        <label className={labelCls}>Veículo Puxador:</label>
+                        <input
+                          readOnly
+                          value={
+                            selectedVehicle
+                              ? `${selectedViagem.veiculoPlaca} — ${selectedVehicle.tipoVeiculo} ${selectedVehicle.modelo}`
+                              : selectedViagem.veiculoPlaca
+                          }
+                          className={`${compactInputCls} font-mono font-bold bg-[#EEF3F8]`}
+                        />
+                      </div>
+                      <div className="md:col-span-2">
+                        <label className={labelCls}>Placa 2:</label>
+                        <input
+                          value={meta.placa2 ?? ''}
+                          onChange={(e) => updateViagemMeta(selectedViagem.id, { placa2: e.target.value.toUpperCase() })}
+                          className={`${compactInputCls} font-mono uppercase`}
+                        />
+                      </div>
+                      <div className="md:col-span-2">
+                        <label className={labelCls}>Placa 3:</label>
+                        <input
+                          value={meta.placa3 ?? ''}
+                          onChange={(e) => updateViagemMeta(selectedViagem.id, { placa3: e.target.value.toUpperCase() })}
+                          className={`${compactInputCls} font-mono uppercase`}
+                        />
+                      </div>
+                      <div className="md:col-span-3">
+                        <label className={labelCls}>Placa 4:</label>
+                        <input
+                          value={meta.placa4 ?? ''}
+                          onChange={(e) => updateViagemMeta(selectedViagem.id, { placa4: e.target.value.toUpperCase() })}
+                          className={`${compactInputCls} font-mono uppercase`}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Linha 5: Motorista, Redespachador, Rotas Fixas */}
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
+                      <div className="md:col-span-4">
+                        <label className={labelCls}>Motorista:</label>
+                        <input readOnly value={selectedViagem.motoristaNome} className={`${compactInputCls} uppercase bg-[#EEF3F8]`} />
+                      </div>
+                      <div className="md:col-span-4">
+                        <label className={labelCls}>Redespachador:</label>
+                        <input
+                          value={meta.redespachador ?? ''}
+                          onChange={(e) => updateViagemMeta(selectedViagem.id, { redespachador: e.target.value })}
+                          className={compactInputCls}
+                        />
+                      </div>
+                      <div className="md:col-span-4">
+                        <label className={labelCls}>Rotas Fixas:</label>
+                        <input
+                          value={meta.rotasFixas ?? ''}
+                          onChange={(e) => updateViagemMeta(selectedViagem.id, { rotasFixas: e.target.value })}
+                          placeholder="Todas..."
+                          className={compactInputCls}
+                        />
+                      </div>
+                    </div>
                   </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs text-left">
-                      <thead className="bg-[#232E36] text-white text-[11px]">
+                </div>
+
+                {/* Seção 2: Dados do Fechamento */}
+                <div className="p-2.5 bg-[#DCE6F2]">
+                  <div className="text-[11px] font-bold text-[#1565C0] inline-flex items-center gap-1 mb-1">
+                    <ChevronDown className="w-3.5 h-3.5" /> Dados do Fechamento:
+                  </div>
+                  <div className="border-b border-[#B8C5D3] mb-2">
+                    <span className="inline-block px-2.5 py-1 text-[10px] font-bold bg-[#FFF5CC] border border-b-0 border-[#D4B85A] rounded-t-sm text-[#232E36]">
+                      Dados do fechamento da viagem
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-[11px]">
+                    <div>
+                      <label className={labelCls}>Início Efetivo:</label>
+                      <input
+                        value={
+                          meta.inicioEfetivo ??
+                          (selectedViagem.motoristaCienteEm
+                            ? formatIsoDateTimeBR(selectedViagem.motoristaCienteEm)
+                            : formatDateBR(selectedViagem.dataSaida))
+                        }
+                        onChange={(e) => updateViagemMeta(selectedViagem.id, { inicioEfetivo: e.target.value })}
+                        className={`${compactInputCls} font-mono`}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Chegada Efetiva:</label>
+                      <input
+                        value={meta.chegadaEfetiva ?? ''}
+                        onChange={(e) => updateViagemMeta(selectedViagem.id, { chegadaEfetiva: e.target.value })}
+                        placeholder="__/__/____ __:__"
+                        className={`${compactInputCls} font-mono`}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Data de Finalização:</label>
+                      <input
+                        value={
+                          meta.dataFinalizacao ??
+                          (selectedViagem.status === 'encerrado' ? formatTimestampBR(selectedViagem.updatedAt) : '')
+                        }
+                        onChange={(e) => updateViagemMeta(selectedViagem.id, { dataFinalizacao: e.target.value })}
+                        placeholder="__/__/____ __:__"
+                        className={`${compactInputCls} font-mono`}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Distância Considerada (Compra):</label>
+                      <input
+                        value={meta.distanciaCompra ?? ''}
+                        onChange={(e) => updateViagemMeta(selectedViagem.id, { distanciaCompra: e.target.value })}
+                        className={`${compactInputCls} font-mono text-right`}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Distância Prevista:</label>
+                      <input
+                        value={meta.distanciaPrevista ?? ''}
+                        onChange={(e) => updateViagemMeta(selectedViagem.id, { distanciaPrevista: e.target.value })}
+                        className={`${compactInputCls} font-mono text-right`}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Distância Percorrida (km):</label>
+                      <input
+                        readOnly
+                        value={distCalc || (selectedViagem.kmSaida ? `Saída: ${selectedViagem.kmSaida}` : '')}
+                        className={`${compactInputCls} font-mono font-bold text-right bg-[#EEF3F8]`}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Linha Base Cálculo:</label>
+                      <input
+                        value={meta.linhaBaseCalculo ?? ''}
+                        onChange={(e) => updateViagemMeta(selectedViagem.id, { linhaBaseCalculo: e.target.value })}
+                        className={compactInputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Distância Considerada (Venda):</label>
+                      <input
+                        value={meta.distanciaVenda ?? ''}
+                        onChange={(e) => updateViagemMeta(selectedViagem.id, { distanciaVenda: e.target.value })}
+                        className={`${compactInputCls} font-mono text-right`}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Seção 3: Relação de Carregamento (TODOS os documentos da viagem: CT-e/Minutas + Coletas) */}
+                <div className="bg-[#DCE6F2]">
+                  <div className="px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-[#B8C5D3]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-bold text-[#1565C0] inline-flex items-center gap-1">
+                        <ChevronDown className="w-3.5 h-3.5" /> Relação de Carregamento:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setDocsModalId(selectedViagem.id)}
+                        title="Incluir ou remover CT-e / Coletas"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-white border border-[#B8C5D3] rounded-sm text-[#1565C0] hover:bg-blue-50 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" /> Incluir / Gerenciar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPrintManifesto(selectedViagem)}
+                        title="Imprimir Manifesto / MDF-e"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-white border border-[#B8C5D3] rounded-sm text-[#232E36] hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Printer className="w-3 h-3" /> Imprimir
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('126')}
+                        title="Abrir Rastreamento de Documentos"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-white border border-[#B8C5D3] rounded-sm text-[#F26522] hover:bg-orange-50 cursor-pointer"
+                      >
+                        <Search className="w-3 h-3" /> Rastreio (#126)
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <label htmlFor="doc-carregamento-busca" className="text-[10px] font-semibold text-[#334155]">
+                        Nr. Documento / NFe / Chave:
+                      </label>
+                      <input
+                        id="doc-carregamento-busca"
+                        value={docSearchQuery}
+                        onChange={(e) => setDocSearchQuery(e.target.value)}
+                        placeholder="Filtrar..."
+                        className="w-48 px-2 py-0.5 text-[11px] bg-white border border-[#B8C5D3] rounded-sm focus:outline-none focus:border-[#F26522]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="bg-white overflow-x-auto min-h-[220px]">
+                    <table className="w-full text-left border-collapse text-[11px]">
+                      <thead className="bg-[#E6EDF5] text-[#232E36] border-b border-[#B8C5D3] sticky top-0">
                         <tr>
-                          <th className="py-2 px-3">Minuta / CT-e</th>
-                          <th className="py-2 px-3">NF-e / AWB</th>
-                          <th className="py-2 px-3">Destinatário</th>
-                          <th className="py-2 px-3">Destino</th>
-                          <th className="py-2 px-3 text-right">Vol.</th>
-                          <th className="py-2 px-3 text-right">Peso</th>
-                          <th className="py-2 px-3 text-right">Valor NF</th>
-                          <th className="py-2 px-3">Status</th>
-                          <th className="py-2 px-3">Baixa / Ocorrência</th>
+                          <th className="py-1.5 px-2 border-r border-[#C6D1DC] font-semibold">Nr.Documento</th>
+                          <th className="py-1.5 px-1.5 text-center border-r border-[#C6D1DC] font-semibold w-8">S</th>
+                          <th className="py-1.5 px-2 border-r border-[#C6D1DC] font-semibold">Data</th>
+                          <th className="py-1.5 px-2 border-r border-[#C6D1DC] font-semibold">Notas</th>
+                          <th className="py-1.5 px-2 border-r border-[#C6D1DC] font-semibold">Previsão Entrega</th>
+                          <th className="py-1.5 px-2 border-r border-[#C6D1DC] font-semibold">Status Documento</th>
+                          <th className="py-1.5 px-2 border-r border-[#C6D1DC] font-semibold">Tipo Documento</th>
+                          <th className="py-1.5 px-2 border-r border-[#C6D1DC] font-semibold">Destino</th>
+                          <th className="py-1.5 px-2 border-r border-[#C6D1DC] font-semibold">Remetente</th>
+                          <th className="py-1.5 px-2 border-r border-[#C6D1DC] font-semibold">Origem</th>
+                          <th className="py-1.5 px-2 border-r border-[#C6D1DC] font-semibold">Endereço Coleta/Entrega</th>
+                          <th className="py-1.5 px-2 font-semibold">Destinatário</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#E2E8F0]">
-                        {selectedDocs.map((min) => {
-                          const occ = data.ocorrencias.find((o) => o.minutaId === min.id);
-                          return (
-                            <tr key={min.id} className="hover:bg-[#FFF7F3] align-top">
-                              <td className="py-2 px-3 font-mono font-bold text-[#1565C0] whitespace-nowrap">
-                                {min.numero}
+                        {selectedCarregamentoRows.length === 0 ? (
+                          <tr>
+                            <td colSpan={12} className="py-10 px-4 text-center text-xs text-slate-500">
+                              Nenhum documento ou coleta vinculado a esta viagem ({selectedViagem.veiculoPlaca}).
+                              <div className="mt-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setDocsModalId(selectedViagem.id)}
+                                  className={btnSecondaryCls}
+                                >
+                                  <Plus className="w-3.5 h-3.5" /> Incluir CT-e ou Coleta
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ) : (
+                          selectedCarregamentoRows.map((row, rIdx) => (
+                            <tr
+                              key={row.key}
+                              className={
+                                rIdx === 0
+                                  ? 'bg-[#0078D7] text-white'
+                                  : rIdx % 2 === 1
+                                    ? 'bg-[#F8FAFC] hover:bg-[#FFF7F3] text-[#1E293B]'
+                                    : 'bg-white hover:bg-[#FFF7F3] text-[#1E293B]'
+                              }
+                            >
+                              <td className="py-1 px-2 font-mono font-bold whitespace-nowrap border-r border-black/5">
+                                <span className="inline-flex items-center gap-1">
+                                  {row.nrDocumento}
+                                  {row.minuta && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setLabelsMinuta(row.minuta!)}
+                                      title="Imprimir etiquetas"
+                                      className={`p-0.5 rounded hover:bg-black/10 cursor-pointer ${rIdx === 0 ? 'text-white' : 'text-slate-500'}`}
+                                    >
+                                      <Tag className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </span>
+                              </td>
+                              <td className="py-1 px-1.5 text-center border-r border-black/5">
+                                <span className="inline-flex items-center justify-center bg-white/95 rounded p-0.5">
+                                  {row.statusIcon === 'ok' && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />}
+                                  {row.statusIcon === 'transit' && <Truck className="w-3.5 h-3.5 text-[#DC2626]" />}
+                                  {row.statusIcon === 'warn' && <AlertCircle className="w-3.5 h-3.5 text-amber-500" />}
+                                  {row.statusIcon === 'cancel' && <Ban className="w-3.5 h-3.5 text-red-600" />}
+                                  {row.statusIcon === 'pending' && <Package className="w-3.5 h-3.5 text-[#1565C0]" />}
+                                </span>
+                              </td>
+                              <td className="py-1 px-2 font-mono whitespace-nowrap border-r border-black/5">
+                                {row.dataDoc}
+                              </td>
+                              <td className="py-1 px-2 font-mono max-w-[140px] truncate border-r border-black/5" title={row.notas}>
+                                {row.notas}
+                              </td>
+                              <td className="py-1 px-2 font-mono whitespace-nowrap border-r border-black/5">
+                                {row.previsaoEntrega}
                               </td>
                               <td
-                                className="py-2 px-3 font-mono text-slate-800 max-w-[140px] truncate"
-                                title={min.numeroNfe || min.awb || ''}
+                                className={`py-1 px-2 font-semibold whitespace-nowrap border-r border-black/5 ${
+                                  rIdx === 0 ? 'text-white' : row.statusColor
+                                }`}
+                                title={row.ocorrenciaTexto}
                               >
-                                {min.numeroNfe || min.awb || '—'}
-                              </td>
-                              <td className="py-2 px-3 text-[#111827] max-w-[180px] truncate" title={min.destinatario}>
-                                {min.destinatario}
-                              </td>
-                              <td className="py-2 px-3 text-slate-800 max-w-[140px] truncate" title={min.destino}>
-                                {min.destino}
-                              </td>
-                              <td className="py-2 px-3 text-right font-mono">{min.volumes}</td>
-                              <td className="py-2 px-3 text-right font-mono whitespace-nowrap">{formatKg(min.pesoKg)}</td>
-                              <td className="py-2 px-3 text-right font-mono whitespace-nowrap">{formatBRL(min.valorNota)}</td>
-                              <td className={`py-2 px-3 font-semibold whitespace-nowrap ${MINUTA_STATUS_META[min.status].colorClass}`}>
-                                {MINUTA_STATUS_META[min.status].label}
-                              </td>
-                              <td className="py-2 px-3 max-w-[230px]">
-                                {min.status === 'entregue' && (
-                                  <div className="text-[11px] font-semibold text-emerald-800 truncate" title={`${min.recebedorNome || 'Confirmada'} (${formatDateBR(min.dataEntrega)})`}>
-                                    Baixa: {min.recebedorNome || 'Confirmada'} · {formatDateBR(min.dataEntrega)}
-                                  </div>
-                                )}
-                                {occ && (
-                                  <div className="text-[11px] font-semibold text-red-700 truncate" title={`${occ.codigo} — ${occ.motivo}: ${occ.descricao}`}>
-                                    Ocor. {occ.codigo}: {occ.motivo}
-                                  </div>
-                                )}
-                                {min.status !== 'entregue' && !occ && (
-                                  <span className="text-[11px] text-slate-500">
-                                    {min.status === 'saiu_entrega' ? 'A caminho' : '—'}
+                                {row.statusLabel}
+                                {row.ocorrenciaTexto && (
+                                  <span className={`ml-1 text-[9px] font-bold ${rIdx === 0 ? 'text-amber-200' : 'text-red-600'}`}>
+                                    ({row.ocorrenciaTexto})
                                   </span>
                                 )}
                               </td>
+                              <td className="py-1 px-2 whitespace-nowrap border-r border-black/5 font-medium">
+                                {row.tipoDocumento}
+                              </td>
+                              <td className="py-1 px-2 whitespace-nowrap max-w-[140px] truncate border-r border-black/5" title={row.destino}>
+                                {row.destino}
+                              </td>
+                              <td className="py-1 px-2 whitespace-nowrap max-w-[160px] truncate border-r border-black/5" title={row.remetente}>
+                                {row.remetente}
+                              </td>
+                              <td className="py-1 px-2 whitespace-nowrap max-w-[130px] truncate border-r border-black/5" title={row.origem}>
+                                {row.origem}
+                              </td>
+                              <td className="py-1 px-2 whitespace-nowrap max-w-[170px] truncate border-r border-black/5" title={row.endereco}>
+                                {row.endereco}
+                              </td>
+                              <td className="py-1 px-2 whitespace-nowrap max-w-[160px] truncate" title={row.destinatario}>
+                                {row.destinatario}
+                              </td>
                             </tr>
-                          );
-                        })}
+                          ))
+                        )}
                       </tbody>
                     </table>
                   </div>
-                )}
+
+                  {/* Barra de totais igual ao rodapé da Relação de Carregamento */}
+                  <div className="px-3 py-1.5 bg-[#E6EDF5] border-t border-[#B8C5D3] flex flex-wrap items-center gap-x-5 gap-y-1 text-[11px] text-[#232E36] font-mono">
+                    <span><strong className="font-sans">Docs Ativos:</strong> {carregamentoTotals.docsAtivos}</span>
+                    <span><strong className="font-sans">Docs:</strong> {carregamentoTotals.docsTotal}</span>
+                    <span><strong className="font-sans">NFs:</strong> {carregamentoTotals.qtdNfs}</span>
+                    <span><strong className="font-sans">Volumes:</strong> {carregamentoTotals.volumes}</span>
+                    <span><strong className="font-sans">Peso:</strong> {formatKg(carregamentoTotals.peso)}</span>
+                    <span><strong className="font-sans">Peso Cubado:</strong> {carregamentoTotals.pesoCubado.toFixed(2).replace('.', ',')}</span>
+                    <span><strong className="font-sans">Total Mercadorias:</strong> {formatBRL(carregamentoTotals.valorMercadorias)}</span>
+                    <span><strong className="font-sans">Total Frete:</strong> {formatBRL(carregamentoTotals.totalFrete)}</span>
+                  </div>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
 
@@ -1746,6 +2655,7 @@ export function ControleViagensScreen({
         onRemoveDocument={handleRemoveDocFromTrip}
         onAddColeta={handleAddColetaToTrip}
         onRemoveColeta={handleRemoveColetaFromTrip}
+        canEditDelivered={canEditDelivered}
         onStartTrip={(m) => {
           setDocsModalId(null);
           setKmModal({ manifesto: m, mode: 'iniciar' });

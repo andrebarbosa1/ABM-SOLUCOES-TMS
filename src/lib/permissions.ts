@@ -142,3 +142,15 @@ export function getScreenPermissionState(
   if (inRole) return 'role';
   return 'none';
 }
+
+/**
+ * Somente o proprietário do workspace, Administrador ou Gerente pode alterar
+ * ou registrar ocorrências em documentos com status "entregue".
+ */
+export function canModifyDeliveredDoc(
+  role?: AppUserRole | null,
+  isOwner?: boolean,
+): boolean {
+  return Boolean(isOwner || role === 'admin' || role === 'gerente');
+}
+

@@ -49,6 +49,13 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/app_users/$(request.auth.uid)).data.cargo == 'admin');
     }
 
+    function isAuthorizedToEditDelivered(wsOwnerId) {
+      return isWorkspaceOwner(wsOwnerId)
+        || (hasActiveMemberDoc()
+          && memberWorkspaceOwnerId() == wsOwnerId
+          && get(/databases/$(database)/documents/app_users/$(request.auth.uid)).data.cargo in ['admin', 'gerente']);
+    }
+
     function isStr(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
@@ -239,7 +246,12 @@ service cloud.firestore {
 
     function isValidClient(data) {
       return data.keys().hasAll(['ownerId', 'razaoSocial', 'documento', 'tipo', 'cidade', 'uf', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'razaoSocial', 'nomeFantasia', 'documento', 'tipo', 'cidade', 'uf', 'cep', 'endereco', 'telefone', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'razaoSocial', 'nomeFantasia', 'documento', 'tipo', 'cidade', 'uf', 'cep', 'endereco',
+          'bairro', 'ie', 'contatoNome', 'telefone', 'whatsapp', 'email',
+          'condicaoPagamento', 'limiteCredito', 'vendedor', 'status', 'observacoes',
+          'createdAt', 'updatedAt'
+        ])
         && ownerMatchesAuth(data)
         && isStr(data.razaoSocial, 2, 140)
         && isOptStr(data, 'nomeFantasia', 100)
@@ -249,8 +261,17 @@ service cloud.firestore {
         && isUf(data.uf)
         && isOptStr(data, 'cep', 12)
         && isOptStr(data, 'endereco', 180)
+        && isOptStr(data, 'bairro', 80)
+        && isOptStr(data, 'ie', 25)
+        && isOptStr(data, 'contatoNome', 80)
         && isOptStr(data, 'telefone', 25)
+        && isOptStr(data, 'whatsapp', 25)
         && isOptStr(data, 'email', 120)
+        && isOptStr(data, 'condicaoPagamento', 40)
+        && isOptNum(data, 'limiteCredito', 100000000)
+        && isOptStr(data, 'vendedor', 80)
+        && (!('status' in data) || data.status in ['ativo', 'inativo'])
+        && isOptStr(data, 'observacoes', 400)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -260,6 +281,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'placa', 'modelo', 'tipoVeiculo', 'vinculo', 'capacidadeKg', 'capacidadeM3', 'kmAtual', 'status',
           'codigo', 'marca', 'cor', 'unidade', 'tipoCarroceria', 'tipoRodado', 'uf', 'rastreador', 'itensAdicionais', 'proprietario', 'renavam',
+          'anoFabricacao', 'anoModelo', 'chassi', 'proprietarioDoc', 'rntrc', 'eixos', 'taraKg',
+          'rastreadorOperadora', 'rastreadorId', 'vencimentoLicenciamento', 'vencimentoSeguro', 'observacoes',
           'createdAt', 'updatedAt'
         ])
         && ownerMatchesAuth(data)
@@ -282,6 +305,18 @@ service cloud.firestore {
         && isOptStr(data, 'itensAdicionais', 200)
         && isOptStr(data, 'proprietario', 100)
         && isOptStr(data, 'renavam', 20)
+        && isOptStr(data, 'anoFabricacao', 4)
+        && isOptStr(data, 'anoModelo', 4)
+        && isOptStr(data, 'chassi', 25)
+        && isOptStr(data, 'proprietarioDoc', 20)
+        && isOptStr(data, 'rntrc', 20)
+        && isOptNum(data, 'eixos', 20)
+        && isOptNum(data, 'taraKg', 100000)
+        && isOptStr(data, 'rastreadorOperadora', 40)
+        && isOptStr(data, 'rastreadorId', 40)
+        && isOptStr(data, 'vencimentoLicenciamento', 20)
+        && isOptStr(data, 'vencimentoSeguro', 20)
+        && isOptStr(data, 'observacoes', 400)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -349,81 +384,38 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidColeta(data) {
+    function isValidColetaBase(data) {
       return data.keys().hasAll(['ownerId', 'numero', 'solicitante', 'endereco', 'cidadeUf', 'dataColeta', 'volumes', 'pesoKg', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly([
-          'ownerId', 'numero', 'solicitante', 'solicitanteDoc', 'contatoCliente', 'endereco', 'cidadeUf',
-          'destinatario', 'destinatarioDoc', 'destinatarioEndereco', 'destino', 'dataColeta', 'janela',
-          'volumes', 'pesoKg', 'cubagemM3', 'valorFrete', 'modal', 'motoristaNome', 'veiculoPlaca',
-          'chaveNfe', 'origemCotacaoId', 'origemCotacaoNumero', 'aprovadoPorCanal', 'status', 'observacoes',
-          'filialInclusao', 'filialColeta', 'numeroAct', 'serieAct', 'servico', 'ddd', 'contatoNome',
-          'contatoComplemento', 'contatoEmail', 'contatoLocalColeta', 'pedidoRef', 'dataConclusao',
-          'dataSolicitacao', 'coletarAte', 'previsaoEntrega', 'tomadorServico', 'negociacao', 'operacao',
-          'tipoVeiculo', 'subtipoVeiculo', 'redespachador', 'redespachadorNome', 'cartaCorrecao',
-          'concluidoRadio', 'cargaPaletizada', 'fobDirigido', 'utilizadoCalendario', 'clienteEpp',
-          'participanteTipo', 'participanteNome', 'participanteEndereco', 'rota',
-          'createdAt', 'updatedAt'
-        ])
+        && data.keys().size() <= 60
         && ownerMatchesAuth(data)
         && isStr(data.numero, 3, 24)
         && isStr(data.solicitante, 2, 140)
-        && isOptStr(data, 'solicitanteDoc', 20)
-        && isOptStr(data, 'contatoCliente', 30)
         && isStr(data.endereco, 4, 200)
         && isStr(data.cidadeUf, 2, 90)
-        && isOptStr(data, 'destinatario', 140)
-        && isOptStr(data, 'destinatarioDoc', 20)
-        && isOptStr(data, 'destinatarioEndereco', 200)
-        && isOptStr(data, 'destino', 90)
         && isStr(data.dataColeta, 4, 20)
-        && isOptStr(data, 'janela', 40)
         && isNonNegNum(data.volumes, 100000)
         && isNonNegNum(data.pesoKg, 500000)
-        && isOptNum(data, 'cubagemM3', 1000)
-        && isOptNum(data, 'valorFrete', 10000000)
-        && (!('modal' in data) || data.modal in ['rodoviario', 'aereo', ''])
-        && isOptStr(data, 'motoristaNome', 120)
-        && isOptStr(data, 'veiculoPlaca', 12)
-        && isOptStr(data, 'chaveNfe', 44)
-        && isOptStr(data, 'origemCotacaoId', 128)
-        && isOptStr(data, 'origemCotacaoNumero', 24)
-        && (!('aprovadoPorCanal' in data) || data.aprovadoPorCanal in ['whatsapp', 'email', 'manual', ''])
         && data.status in ['pendente', 'agendada', 'em_rota', 'coletada', 'cancelada']
-        && isOptStr(data, 'observacoes', 400)
-        && isOptStr(data, 'filialInclusao', 80)
-        && isOptStr(data, 'filialColeta', 80)
-        && isOptStr(data, 'numeroAct', 30)
-        && isOptStr(data, 'serieAct', 16)
-        && isOptStr(data, 'servico', 40)
-        && isOptStr(data, 'ddd', 6)
-        && isOptStr(data, 'contatoNome', 80)
-        && isOptStr(data, 'contatoComplemento', 100)
-        && isOptStr(data, 'contatoEmail', 120)
-        && isOptStr(data, 'contatoLocalColeta', 100)
-        && isOptStr(data, 'pedidoRef', 40)
-        && isOptStr(data, 'dataConclusao', 30)
-        && isOptStr(data, 'dataSolicitacao', 30)
-        && isOptStr(data, 'coletarAte', 30)
-        && isOptStr(data, 'previsaoEntrega', 30)
-        && isOptStr(data, 'tomadorServico', 40)
-        && isOptStr(data, 'negociacao', 30)
-        && isOptStr(data, 'operacao', 40)
-        && isOptStr(data, 'tipoVeiculo', 40)
-        && isOptStr(data, 'subtipoVeiculo', 40)
-        && isOptBool(data, 'redespachador')
-        && isOptStr(data, 'redespachadorNome', 120)
-        && isOptBool(data, 'cartaCorrecao')
-        && isOptBool(data, 'concluidoRadio')
-        && isOptBool(data, 'cargaPaletizada')
-        && isOptBool(data, 'fobDirigido')
-        && isOptBool(data, 'utilizadoCalendario')
-        && isOptBool(data, 'clienteEpp')
-        && isOptStr(data, 'participanteTipo', 40)
-        && isOptStr(data, 'participanteNome', 140)
-        && isOptStr(data, 'participanteEndereco', 200)
-        && isOptStr(data, 'rota', 120)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidColeta(data) {
+      return isValidColetaBase(data)
+        && (!('solicitanteDoc' in data) || (data.solicitanteDoc is string && data.solicitanteDoc.size() <= 20))
+        && (!('contatoCliente' in data) || (data.contatoCliente is string && data.contatoCliente.size() <= 30))
+        && (!('destino' in data) || (data.destino is string && data.destino.size() <= 90))
+        && (!('janela' in data) || (data.janela is string && data.janela.size() <= 40))
+        && (!('cubagemM3' in data) || isNonNegNum(data.cubagemM3, 1000))
+        && (!('valorFrete' in data) || isNonNegNum(data.valorFrete, 10000000))
+        && (!('modal' in data) || data.modal in ['rodoviario', 'aereo', ''])
+        && (!('motoristaNome' in data) || (data.motoristaNome is string && data.motoristaNome.size() <= 120))
+        && (!('veiculoPlaca' in data) || (data.veiculoPlaca is string && data.veiculoPlaca.size() <= 12))
+        && (!('chaveNfe' in data) || (data.chaveNfe is string && data.chaveNfe.size() <= 44))
+        && (!('origemCotacaoId' in data) || (data.origemCotacaoId is string && data.origemCotacaoId.size() <= 128))
+        && (!('origemCotacaoNumero' in data) || (data.origemCotacaoNumero is string && data.origemCotacaoNumero.size() <= 24))
+        && (!('aprovadoPorCanal' in data) || data.aprovadoPorCanal in ['whatsapp', 'email', 'manual', ''])
+        && (!('observacoes' in data) || (data.observacoes is string && data.observacoes.size() <= 400));
     }
 
     function isValidMinuta(data) {
@@ -680,15 +672,17 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(workspaceId) && isWorkspaceMember(workspaceId)
-        && isValidWorkspace(incoming())
-        && ownerAndCreatedImmutable()
         && incoming().updatedAt == request.time
         && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['proximoMinuta', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['proximoColeta', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['proximoManifesto', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['proximoFatura', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['companyName', 'nomeSistema', 'logoUrl', 'corPrimaria', 'cnpj', 'rntrc', 'city', 'state', 'ie', 'telefone', 'seguradoraPadrao', 'apolicePadrao', 'proximoMinuta', 'proximoColeta', 'proximoManifesto', 'proximoFatura', 'seeded', 'updatedAt'])
+          (incoming().diff(existing()).affectedKeys().hasOnly(['proximoMinuta', 'updatedAt']) && isNonNegNum(incoming().proximoMinuta, 9999999))
+          || (incoming().diff(existing()).affectedKeys().hasOnly(['proximoColeta', 'updatedAt']) && isNonNegNum(incoming().proximoColeta, 9999999))
+          || (incoming().diff(existing()).affectedKeys().hasOnly(['proximoManifesto', 'updatedAt']) && isNonNegNum(incoming().proximoManifesto, 9999999))
+          || (incoming().diff(existing()).affectedKeys().hasOnly(['proximoFatura', 'updatedAt']) && isNonNegNum(incoming().proximoFatura, 9999999))
+          || (
+            ownerAndCreatedImmutable()
+            && isValidWorkspace(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['companyName', 'nomeSistema', 'logoUrl', 'corPrimaria', 'cnpj', 'rntrc', 'city', 'state', 'ie', 'telefone', 'seguradoraPadrao', 'apolicePadrao', 'proximoMinuta', 'proximoColeta', 'proximoManifesto', 'proximoFatura', 'seeded', 'updatedAt'])
+          )
         );
       allow delete: if false;
     }
@@ -722,7 +716,12 @@ service cloud.firestore {
         && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['razaoSocial', 'nomeFantasia', 'documento', 'tipo', 'cidade', 'uf', 'cep', 'endereco', 'telefone', 'email', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'razaoSocial', 'nomeFantasia', 'documento', 'tipo', 'cidade', 'uf', 'cep', 'endereco',
+          'bairro', 'ie', 'contatoNome', 'telefone', 'whatsapp', 'email',
+          'condicaoPagamento', 'limiteCredito', 'vendedor', 'status', 'observacoes',
+          'updatedAt'
+        ]);
       allow delete: if isValidId(clientId) && isWorkspaceMember(existing().ownerId);
     }
 
@@ -744,6 +743,8 @@ service cloud.firestore {
           || incoming().diff(existing()).affectedKeys().hasOnly([
             'placa', 'modelo', 'tipoVeiculo', 'vinculo', 'capacidadeKg', 'capacidadeM3', 'kmAtual', 'status',
             'codigo', 'marca', 'cor', 'unidade', 'tipoCarroceria', 'tipoRodado', 'uf', 'rastreador', 'itensAdicionais', 'proprietario', 'renavam',
+            'anoFabricacao', 'anoModelo', 'chassi', 'proprietarioDoc', 'rntrc', 'eixos', 'taraKg',
+            'rastreadorOperadora', 'rastreadorId', 'vencimentoLicenciamento', 'vencimentoSeguro', 'observacoes',
             'updatedAt'
           ])
         );
@@ -790,18 +791,28 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isSignedIn() && isValidId(cotacaoId)
-        && isValidCotacao(incoming())
         && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && !(existing().status in ['convertida', 'perdida', 'recusada'])
         && incoming().updatedAt == request.time
+        && incoming().status in ['rascunho', 'em_analise', 'enviada', 'aprovada', 'recusada', 'coleta_gerada', 'perdida', 'convertida']
+        && (!('tokenAprovacao' in incoming()) || incoming().tokenAprovacao == null || (incoming().tokenAprovacao is string && incoming().tokenAprovacao.size() <= 64))
+        && isOptStr(incoming(), 'coletaId', 128)
+        && isOptStr(incoming(), 'coletaNumero', 24)
+        && (!('aprovadoPorCanal' in incoming()) || incoming().aprovadoPorCanal in ['whatsapp', 'email', 'manual', ''])
+        && isOptStr(incoming(), 'enderecoColeta', 200)
+        && isOptStr(incoming(), 'dataColetaPreferida', 20)
+        && isOptStr(incoming(), 'janelaColeta', 40)
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'tokenAprovacao', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'aprovadoPorCanal', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'coletaId', 'coletaNumero', 'aprovadoPorCanal', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'coletaId', 'coletaNumero', 'aprovadoPorCanal', 'enderecoColeta', 'dataColetaPreferida', 'janelaColeta', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['clienteId', 'clienteNome', 'clienteTelefone', 'clienteEmail', 'enderecoColeta', 'dataColetaPreferida', 'janelaColeta', 'modal', 'origem', 'destino', 'pesoKg', 'cubagemM3', 'pesoTaxado', 'valorNota', 'valorFrete', 'prazoDias', 'observacoes', 'status', 'tokenAprovacao', 'updatedAt'])
+          || (
+            isValidCotacao(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['clienteId', 'clienteNome', 'clienteTelefone', 'clienteEmail', 'enderecoColeta', 'dataColetaPreferida', 'janelaColeta', 'modal', 'origem', 'destino', 'pesoKg', 'cubagemM3', 'pesoTaxado', 'valorNota', 'valorFrete', 'prazoDias', 'observacoes', 'status', 'tokenAprovacao', 'updatedAt'])
+          )
         );
       allow delete: if isValidId(cotacaoId) && isWorkspaceMember(existing().ownerId);
     }
@@ -814,30 +825,43 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isSignedIn() && isValidId(coletaId)
-        && isValidColeta(incoming())
         && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
-        && !(existing().status in ['coletada', 'cancelada'])
+        && (
+          !(existing().status in ['coletada', 'cancelada'])
+          || (existing().status == 'cancelada' && incoming().status in ['pendente', 'agendada'] && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          || isAuthorizedToEditDelivered(existing().ownerId)
+        )
         && incoming().updatedAt == request.time
+        && incoming().status in ['pendente', 'agendada', 'em_rota', 'coletada', 'cancelada']
+        && isOptStr(incoming(), 'observacoes', 400)
+        && isOptStr(incoming(), 'motoristaNome', 120)
+        && isOptStr(incoming(), 'veiculoPlaca', 12)
+        && isOptStr(incoming(), 'dataConclusao', 30)
+        && isOptStr(incoming(), 'chaveNfe', 44)
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dataConclusao', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['observacoes', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['chaveNfe', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['motoristaNome', 'veiculoPlaca', 'status', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly([
-            'solicitante', 'solicitanteDoc', 'contatoCliente', 'endereco', 'cidadeUf',
-            'destinatario', 'destinatarioDoc', 'destinatarioEndereco', 'destino',
-            'dataColeta', 'janela', 'volumes', 'pesoKg', 'cubagemM3', 'valorFrete',
-            'modal', 'motoristaNome', 'veiculoPlaca', 'chaveNfe', 'observacoes', 'status',
-            'filialInclusao', 'filialColeta', 'numeroAct', 'serieAct', 'servico', 'ddd',
-            'contatoNome', 'contatoComplemento', 'contatoEmail', 'contatoLocalColeta',
-            'pedidoRef', 'dataConclusao', 'dataSolicitacao', 'coletarAte', 'previsaoEntrega',
-            'tomadorServico', 'negociacao', 'operacao', 'tipoVeiculo', 'subtipoVeiculo',
-            'redespachador', 'redespachadorNome', 'cartaCorrecao', 'concluidoRadio',
-            'cargaPaletizada', 'fobDirigido', 'utilizadoCalendario', 'clienteEpp',
-            'participanteTipo', 'participanteNome', 'participanteEndereco', 'rota',
-            'updatedAt'
-          ])
+          || (
+            isValidColeta(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'solicitante', 'solicitanteDoc', 'contatoCliente', 'endereco', 'cidadeUf',
+              'destinatario', 'destinatarioDoc', 'destinatarioEndereco', 'destino',
+              'dataColeta', 'janela', 'volumes', 'pesoKg', 'cubagemM3', 'valorFrete',
+              'modal', 'motoristaNome', 'veiculoPlaca', 'chaveNfe', 'observacoes', 'status',
+              'filialInclusao', 'filialColeta', 'numeroAct', 'serieAct', 'servico', 'ddd',
+              'contatoNome', 'contatoComplemento', 'contatoEmail', 'contatoLocalColeta',
+              'pedidoRef', 'dataConclusao', 'dataSolicitacao', 'coletarAte', 'previsaoEntrega',
+              'tomadorServico', 'negociacao', 'operacao', 'tipoVeiculo', 'subtipoVeiculo',
+              'redespachador', 'redespachadorNome', 'cartaCorrecao', 'concluidoRadio',
+              'cargaPaletizada', 'fobDirigido', 'utilizadoCalendario', 'clienteEpp',
+              'participanteTipo', 'participanteNome', 'participanteEndereco', 'rota',
+              'updatedAt'
+            ])
+          )
         );
       allow delete: if isValidId(coletaId) && isWorkspaceMember(existing().ownerId);
     }
@@ -852,7 +876,8 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(minutaId)
         && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
-        && !(existing().status in ['entregue', 'cancelada'])
+        && existing().status != 'cancelada'
+        && (existing().status != 'entregue' || isAuthorizedToEditDelivered(existing().ownerId))
         && incoming().updatedAt == request.time
         && incoming().status in ['emitida', 'em_transito', 'saiu_entrega', 'entregue', 'ocorrencia', 'cancelada']
         && isOptStr(incoming(), 'recebedorNome', 120)
@@ -924,7 +949,9 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/minutas/$(incoming().minutaId))
-        && isWorkspaceMember(get(/databases/$(database)/documents/minutas/$(incoming().minutaId)).data.ownerId);
+        && isWorkspaceMember(get(/databases/$(database)/documents/minutas/$(incoming().minutaId)).data.ownerId)
+        && (get(/databases/$(database)/documents/minutas/$(incoming().minutaId)).data.status != 'entregue'
+          || isAuthorizedToEditDelivered(incoming().ownerId));
       allow update: if isSignedIn() && isValidId(ocorrenciaId)
         && isValidOcorrencia(incoming())
         && isWorkspaceMember(existing().ownerId)

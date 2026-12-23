@@ -12,11 +12,32 @@ import {
   Table2,
   Trash2,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
-import { bumpWorkspaceCounter, createRecord } from '../../lib/tmsService';
-import { exportToCsv, formatBRL, formatDateBR, todayISO } from '../../lib/tmsUtils';
-import { Client, CrmUsuario, MinutaPrefill, ScreenCode, TmsDataState } from '../../lib/types';
+import { formatFirestoreErrorMessage } from '../../lib/firebase';
+import { createColetaFromCotacao, createRecord, updateRecord } from '../../lib/tmsService';
+import {
+  APPROVAL_CHANNEL_LABEL,
+  clampNum,
+  clampStr,
+  exportToCsv,
+  formatBRL,
+  formatDateBR,
+  generateApprovalToken,
+  todayISO,
+} from '../../lib/tmsUtils';
+import {
+  Client,
+  Cotacao,
+  CotacaoApprovalChannel,
+  CrmUsuario,
+  MinutaPrefill,
+  ScreenCode,
+  TmsDataState,
+} from '../../lib/types';
+import { CotacaoApprovalModal } from '../CotacaoApprovalModal';
+import { ClientesScreen } from '../screens/CadastrosScreens';
 import { CotacoesScreen, TabelasScreen } from '../screens/ComercialScreens';
 import { CrmComercialScreen } from '../screens/CrmComercialScreen';
 import { ModuleMenuTab, ModuleTopNav } from './ModuleTopNav';
@@ -38,6 +59,7 @@ const COMERCIAL_TABS: ModuleMenuTab[] = [
       { code: '177', label: '177 - Importar Cotação em Lote' },
     ],
   },
+  { key: 'clientes', label: 'Clientes', icon: <Users className="w-3.5 h-3.5 text-[#1565C0]" /> },
   { key: 'campanha', label: 'Campanha', icon: <Megaphone className="w-3.5 h-3.5 text-[#666]" /> },
   { key: 'tabelas', label: 'Tabelas', icon: <Table2 className="w-3.5 h-3.5 text-[#666]" /> },
   { key: 'servicos', label: 'Serviços', icon: <Globe className="w-3.5 h-3.5 text-[#666]" /> },
@@ -329,12 +351,14 @@ function IncluirCotacao026View({
   onRefresh,
   onNotify,
   onOpenList,
+  onNavigate,
 }: {
   uid: string;
   data: TmsDataState;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error' | 'ok' | 'err') => void;
   onOpenList: () => void;
+  onNavigate: (code: ScreenCode) => void;
 }) {
   const defaultBase = data.workspace?.city
     ? `${data.workspace.city.slice(0, 3).toUpperCase()} ${data.workspace.state || ''}`.trim()
@@ -372,6 +396,11 @@ function IncluirCotacao026View({
   const [observacoes, setObservacoes] = useState('');
 
   const [saving, setSaving] = useState(false);
+  const [approvalCotacao, setApprovalCotacao] = useState<Cotacao | null>(null);
+  const [approvalDoc, setApprovalDoc] = useState('');
+  const [approvalVolumes, setApprovalVolumes] = useState(1);
+  const [approvalNf, setApprovalNf] = useState('');
+  const [creatingColeta, setCreatingColeta] = useState(false);
   const [pickerTarget, setPickerTarget] = useState<
     null | 'pagador' | 'remetente' | 'destinatario' | 'expedidor' | 'localEntrega'
   >(null);
@@ -463,30 +492,45 @@ function IncluirCotacao026View({
         observacoes.trim(),
       ].filter(Boolean);
 
-      await createRecord('cotacoes', docId, uid, {
+      const tokenAprovacao = generateApprovalToken();
+      const cotacaoPayload = {
         numero,
-        clienteId: pagadorId || '',
-        clienteNome: pagadorNome.trim().slice(0, 140),
-        clienteTelefone: telefone.trim().slice(0, 30),
+        clienteId: clampStr(pagadorId, 128),
+        clienteNome: clampStr(pagadorNome, 140),
+        clienteTelefone: clampStr(telefone, 30),
         clienteEmail: '',
-        enderecoColeta: [remetente.endereco, remetente.numero, remetente.bairro].filter(Boolean).join(', ').slice(0, 200),
+        enderecoColeta: clampStr(
+          [remetente.endereco, remetente.numero, remetente.bairro].filter(Boolean).join(', '),
+          200,
+        ),
         dataColetaPreferida: dataColeta,
-        janelaColeta: `${horaDe} - ${horaAte}`.slice(0, 40),
+        janelaColeta: clampStr(`${horaDe} - ${horaAte}`, 40),
         modal,
         origem,
         destino,
-        pesoKg: peso,
-        cubagemM3: cub,
-        pesoTaxado: Number(pesoTaxado.toFixed(2)),
-        valorNota: Number(valorMercadoria) || 0,
-        valorFrete: Number(valorFrete) || 0,
-        prazoDias: Number(prazoDias) || 3,
-        status: 'enviada',
-        observacoes: obsParts.join(' | ').slice(0, 400),
-      });
-      await bumpWorkspaceCounter(uid, 'proximoColeta', Math.max(data.workspace?.proximoColeta ?? 1001, 1001));
+        pesoKg: clampNum(peso, 500000),
+        cubagemM3: clampNum(cub, 1000),
+        pesoTaxado: clampNum(pesoTaxado, 500000),
+        valorNota: clampNum(valorMercadoria, 100000000),
+        valorFrete: clampNum(valorFrete, 10000000),
+        prazoDias: clampNum(prazoDias || 3, 120),
+        status: 'enviada' as const,
+        tokenAprovacao,
+        coletaId: '',
+        coletaNumero: '',
+        aprovadoPorCanal: '' as const,
+        observacoes: clampStr(obsParts.join(' | '), 400),
+      };
+
+      await createRecord('cotacoes', docId, uid, cotacaoPayload);
+      const createdCotacao: Cotacao = { id: docId, ownerId: uid, ...cotacaoPayload };
+      setApprovalDoc(pagadorDoc || remetente.doc || '');
+      setApprovalVolumes(Math.max(1, Math.round(Number(volumes) || 1)));
+      setApprovalNf(notaFiscal.trim());
+      setApprovalCotacao(createdCotacao);
+
       await onRefresh();
-      onNotify(`Cotação ${numero} gravada com sucesso!`);
+      onNotify(`Cotação ${numero} gravada! Aprove agora para gerar o pedido de coleta.`);
       setSolicitante('');
       setMercadoria('');
       setNotaFiscal('');
@@ -951,6 +995,78 @@ function IncluirCotacao026View({
           onClose={() => setPickerTarget(null)}
         />
       )}
+
+      <CotacaoApprovalModal
+        open={Boolean(approvalCotacao)}
+        cotacao={approvalCotacao}
+        workspace={data.workspace}
+        defaultChannel="whatsapp"
+        submitting={creatingColeta}
+        onApprove={async (cot, canal: CotacaoApprovalChannel) => {
+          setCreatingColeta(true);
+          try {
+            const seqCol = data.workspace?.proximoColeta ?? 1001;
+            const matchedCli = data.clients.find(
+              (cl) =>
+                (cot.clienteId && cl.id === cot.clienteId) ||
+                cl.razaoSocial.trim().toLowerCase() === cot.clienteNome.trim().toLowerCase(),
+            );
+            const { coletaId, coletaNumero } = await createColetaFromCotacao({
+              uid,
+              cotacao: cot,
+              nextColetaSeq: seqCol,
+              canal,
+              solicitanteDoc: approvalDoc || matchedCli?.documento || '',
+              volumes: approvalVolumes,
+              chaveNfe: approvalNf,
+            });
+            setApprovalCotacao({
+              ...cot,
+              status: 'coleta_gerada',
+              coletaId,
+              coletaNumero,
+              aprovadoPorCanal: canal,
+            });
+            void onRefresh();
+            onNotify(
+              `Pedido de coleta ${coletaNumero} gerado a partir da cotação ${cot.numero} (${APPROVAL_CHANNEL_LABEL[canal]})!`,
+            );
+            return { coletaNumero };
+          } catch (err) {
+            onNotify(
+              formatFirestoreErrorMessage(
+                err,
+                'Falha ao aprovar cotação e gerar pedido de coleta.',
+              ),
+              'error',
+            );
+            return null;
+          } finally {
+            setCreatingColeta(false);
+          }
+        }}
+        onReject={async (cot, canal: CotacaoApprovalChannel) => {
+          setCreatingColeta(true);
+          try {
+            await updateRecord('cotacoes', cot.id, {
+              status: 'recusada',
+              aprovadoPorCanal: canal,
+            });
+            setApprovalCotacao({ ...cot, status: 'recusada', aprovadoPorCanal: canal });
+            await onRefresh();
+            onNotify(`Cotação ${cot.numero} marcada como recusada.`);
+          } catch {
+            onNotify('Falha ao recusar cotação.', 'error');
+          } finally {
+            setCreatingColeta(false);
+          }
+        }}
+        onGoToColetas={() => {
+          setApprovalCotacao(null);
+          onNavigate('382');
+        }}
+        onClose={() => setApprovalCotacao(null)}
+      />
     </div>
   );
 }
@@ -1211,6 +1327,7 @@ export function ComercialHub({
           onRefresh={onRefresh}
           onNotify={onNotify}
           onOpenList={() => setActive({ group: 'cotacoes', code: '027' })}
+          onNavigate={onNavigate}
         />
       );
     }
@@ -1276,6 +1393,16 @@ export function ComercialHub({
             </tbody>
           </table>
         </div>
+      );
+    }
+    if (active.group === 'clientes') {
+      return (
+        <ClientesScreen
+          uid={uid}
+          data={data}
+          onRefresh={onRefresh}
+          onNotify={(m, t) => onNotify(m, t)}
+        />
       );
     }
     if (active.group === 'cotacoes' && active.code === '410') {

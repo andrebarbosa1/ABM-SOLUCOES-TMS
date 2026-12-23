@@ -32,7 +32,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { auth } from './lib/firebase';
+import { auth, formatFirestoreErrorMessage } from './lib/firebase';
 import {
   BrandingConfig,
   cacheBranding,
@@ -43,7 +43,7 @@ import {
   normalizeBranding,
   sanitizeHexColor,
 } from './lib/branding';
-import { getEffectiveScreens, ROLE_META } from './lib/permissions';
+import { canModifyDeliveredDoc, getEffectiveScreens, ROLE_META } from './lib/permissions';
 import { getMyAppUserProfile } from './lib/userService';
 import {
   createColetaFromCotacao,
@@ -421,6 +421,7 @@ function TmsWorkspace() {
     appUserProfile !== null &&
     allowedByRole.length === 1 &&
     allowedByRole[0] === '700';
+  const canEditDelivered = canModifyDeliveredDoc(appUserProfile?.cargo, isWorkspaceOwner);
 
   const refreshData = useCallback(async () => {
     if (!user || !effectiveOwnerId || (appUserProfile && !appUserProfile.ativo)) return;
@@ -1157,6 +1158,7 @@ function TmsWorkspace() {
             initialLabel="126 - Rastreamento de Remessas"
             uid={effectiveOwnerId}
             data={data}
+            canEditDelivered={canEditDelivered}
             onRefresh={refreshData}
             onNotify={notify}
             onNavigate={handleNavigate}
@@ -1180,6 +1182,7 @@ function TmsWorkspace() {
             initialLabel="186 - Manifestos > Agentes representantes"
             uid={effectiveOwnerId}
             data={data}
+            canEditDelivered={canEditDelivered}
             onRefresh={refreshData}
             onNotify={notify}
             onNavigate={handleNavigate}
@@ -1191,6 +1194,7 @@ function TmsWorkspace() {
             uid={effectiveOwnerId}
             operatorName={operatorDisplayName}
             data={data}
+            canEditDelivered={canEditDelivered}
             onRefresh={refreshData}
             onNotify={notify}
             onNavigate={handleNavigate}
@@ -1344,6 +1348,7 @@ function TmsWorkspace() {
           <OcorrenciasScreen
             uid={effectiveOwnerId}
             data={data}
+            canEditDelivered={canEditDelivered}
             onRefresh={refreshData}
             onNotify={notify}
           />
@@ -1597,6 +1602,23 @@ function TmsWorkspace() {
                     }`}
                   >
                     Fiscal
+                  </button>
+                )}
+                {mod === 'Comercial' && allowedScreenSet.has('410') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      setFiscalFocused(false);
+                      handleNavigate('410');
+                    }}
+                    className={`px-2 py-0.5 rounded-[2px] transition-colors cursor-pointer whitespace-nowrap border ${
+                      !fiscalFocused && activeScreen === '410'
+                        ? 'bg-[#FFEFC8] border-[#D4A23A] text-[#0E233A] font-semibold'
+                        : 'border-transparent text-[#16304A] hover:bg-[#D7E6F7] hover:border-[#8FAAC8]'
+                    }`}
+                  >
+                    Clientes
                   </button>
                 )}
               </React.Fragment>
@@ -2278,13 +2300,16 @@ function TmsWorkspace() {
               coletaNumero,
               aprovadoPorCanal: canal,
             });
-            await refreshData();
+            void refreshData();
             notify(
               `Nova coleta gerada! ${coletaNumero} (Cotação ${cot.numero} aprovada por ${APPROVAL_CHANNEL_LABEL[canal]}).`,
             );
             return { coletaNumero };
-          } catch {
-            notify('Erro ao aprovar cotação e criar coleta.', 'error');
+          } catch (err) {
+            notify(
+              formatFirestoreErrorMessage(err, 'Erro ao aprovar cotação e criar coleta.'),
+              'error',
+            );
             return null;
           } finally {
             setUrlApprovalSubmitting(false);

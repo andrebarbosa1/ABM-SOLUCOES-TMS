@@ -306,6 +306,7 @@ export function OcorrenciaDocModal({
   minuta,
   ocorrencias,
   busy,
+  canEditDelivered = false,
   onCreateOcorrencia,
   onOpenFullScreen,
   onClose,
@@ -314,22 +315,27 @@ export function OcorrenciaDocModal({
   minuta: Minuta | null;
   ocorrencias: Ocorrencia[];
   busy: boolean;
+  canEditDelivered?: boolean;
   onCreateOcorrencia: (codigo: string, motivo: string, descricao: string) => Promise<void>;
   onOpenFullScreen: () => void;
   onClose: () => void;
 }) {
   const [codigo, setCodigo] = useState<string>(OCORRENCIA_CODIGOS[0]?.codigo ?? '01');
   const [descricao, setDescricao] = useState('');
+  const [unlockDelivered, setUnlockDelivered] = useState(false);
 
   useEffect(() => {
     setDescricao('');
+    setUnlockDelivered(false);
   }, [minuta, open]);
 
   if (!minuta) return null;
 
   const related = ocorrencias.filter((o) => o.minutaId === minuta.id);
   const selectedOpt = OCORRENCIA_CODIGOS.find((o) => o.codigo === codigo);
-  const terminal = minuta.status === 'entregue' || minuta.status === 'cancelada';
+  const isDelivered = minuta.status === 'entregue';
+  const isCanceled = minuta.status === 'cancelada';
+  const terminal = isCanceled || (isDelivered && !(canEditDelivered && unlockDelivered));
 
   return (
     <DocDialogFrame
@@ -365,11 +371,31 @@ export function OcorrenciaDocModal({
           )}
         </div>
 
+        {isDelivered && (
+          <div className="px-2.5 py-2 border border-amber-400 bg-amber-50 text-amber-950 rounded-sm flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong>Documento entregue — protegido.</strong>{' '}
+              {canEditDelivered
+                ? 'Somente a equipe autorizada (Admin / Gerência) pode registrar ocorrência administrativa.'
+                : 'Somente equipe autorizada (Admin / Gerência) pode alterar este documento.'}
+            </span>
+            {canEditDelivered && !unlockDelivered && (
+              <button
+                type="button"
+                onClick={() => setUnlockDelivered(true)}
+                className="px-2 py-0.5 bg-amber-700 hover:bg-amber-800 text-white font-bold text-[10px] rounded-sm cursor-pointer"
+              >
+                Liberar edição (Equipe Autorizada)
+              </button>
+            )}
+          </div>
+        )}
+
         {!terminal && (
           <div className="space-y-2 border-t border-[#B0C6DF] pt-2">
             <div className="font-bold text-[#142840] flex items-center gap-1">
               <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-              Registrar Nova Ocorrência
+              {isDelivered ? 'Registrar Ocorrência Administrativa (Entregue)' : 'Registrar Nova Ocorrência'}
             </div>
             <div>
               <label className={xpLabelCls}>Motivo (Código):</label>

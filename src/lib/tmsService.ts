@@ -447,20 +447,41 @@ export async function createColetaFromCotacao(params: {
   dataColeta?: string;
   janelaColeta?: string;
   enderecoColeta?: string;
+  solicitanteDoc?: string;
+  volumes?: number;
+  chaveNfe?: string;
 }): Promise<{ coletaId: string; coletaNumero: string }> {
-  const { uid, cotacao, nextColetaSeq, canal } = params;
+  const { uid, cotacao, canal } = params;
+  const safeSeq = Math.max(1, Math.min(9999998, Math.round(Number(params.nextColetaSeq) || 1001)));
   const coletaId = generateDocId('COL');
-  const coletaNumero = generateSeqCode('COL', nextColetaSeq);
-  const enderecoFinal = clampStr(
+  const coletaNumero = generateSeqCode('COL', safeSeq);
+  const rawSolicitante = clampStr(cotacao.clienteNome, 140);
+  const solicitanteFinal = rawSolicitante.length >= 2 ? rawSolicitante : 'Cliente da Cotação';
+  const rawCidadeUf = clampStr(cotacao.origem, 90);
+  const cidadeUfFinal = rawCidadeUf.length >= 2 ? rawCidadeUf : 'São Paulo / SP';
+  const rawEndereco = clampStr(
     params.enderecoColeta || cotacao.enderecoColeta || `Coleta conforme cotação ${cotacao.numero}`,
     200,
   );
-  const dataFinal = clampStr(params.dataColeta || cotacao.dataColetaPreferida || todayISO(), 20);
+  const enderecoFinal = rawEndereco.length >= 4 ? rawEndereco : 'Endereço a confirmar';
+  const rawData = clampStr(params.dataColeta || cotacao.dataColetaPreferida || todayISO(), 20);
+  const dataFinal = rawData.length >= 4 ? rawData : todayISO();
   const janelaFinal = clampStr(
     mapJanelaColetaToHorario(params.janelaColeta || cotacao.janelaColeta),
     40,
   );
-  const canalLabel = canal === 'whatsapp' ? 'WhatsApp' : canal === 'email' ? 'E-mail' : 'Manual';
+  const modalFinal: 'rodoviario' | 'aereo' = cotacao.modal === 'aereo' ? 'aereo' : 'rodoviario';
+  const canalFinal: CotacaoApprovalChannel =
+    canal === 'whatsapp' || canal === 'email' ? canal : 'manual';
+  const obsVolMatch = cotacao.observacoes?.match(/Vols?:\s*(\d+)/i);
+  const parsedVols = obsVolMatch ? Number(obsVolMatch[1]) : 1;
+  const volumesFinal = clampNum(
+    params.volumes != null && params.volumes > 0 ? params.volumes : parsedVols || 1,
+    100000,
+  );
+  const obsNfMatch = cotacao.observacoes?.match(/NF:\s*([0-9A-Za-z-]{1,44})/i);
+  const chaveNfeFinal = clampStr(params.chaveNfe || (obsNfMatch ? obsNfMatch[1] : ''), 44);
+  const canalLabel = canalFinal === 'whatsapp' ? 'WhatsApp' : canalFinal === 'email' ? 'E-mail' : 'Manual';
   const obsBase = [
     `Gerada pela Cotação ${cotacao.numero} (${canalLabel}).`,
     `Destino: ${cotacao.destino}.`,
@@ -469,57 +490,72 @@ export async function createColetaFromCotacao(params: {
     .filter(Boolean)
     .join(' ');
 
-  const path = `coletas/${coletaId}`;
-  try {
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'coletas', coletaId), {
-      ownerId: uid,
-      numero: coletaNumero,
-      solicitante: clampStr(cotacao.clienteNome, 140),
-      contatoCliente: clampStr(cotacao.clienteTelefone || cotacao.clienteEmail || '', 30),
-      endereco: enderecoFinal.length >= 4 ? enderecoFinal : 'Endereço a confirmar',
-      cidadeUf: clampStr(cotacao.origem, 90),
-      destino: clampStr(cotacao.destino, 90),
-      dataColeta: dataFinal,
-      janela: janelaFinal,
-      volumes: 1,
-      pesoKg: clampNum(cotacao.pesoKg, 500000),
-      cubagemM3: clampNum(cotacao.cubagemM3, 1000),
-      valorFrete: clampNum(cotacao.valorFrete, 10000000),
-      modal: cotacao.modal,
-      motoristaNome: '',
-      veiculoPlaca: '',
-      chaveNfe: '',
-      origemCotacaoId: cotacao.id,
-      origemCotacaoNumero: clampStr(cotacao.numero, 24),
-      aprovadoPorCanal: canal,
-      status: 'pendente',
-      observacoes: clampStr(obsBase, 400),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+  if (!uid || !cotacao?.id) {
+    throw new Error('Sessão ou cotação inválida para gerar pedido de coleta.');
+  }
 
-    batch.update(doc(db, 'cotacoes', cotacao.id), {
+  const coletaPath = `coletas/${coletaId}`;
+  const cotacaoPath = `cotacoes/${cotacao.id}`;
+  const coletaPayload = {
+    ownerId: uid,
+    numero: clampStr(coletaNumero, 24),
+    solicitante: solicitanteFinal,
+    solicitanteDoc: clampStr(params.solicitanteDoc || '', 20),
+    contatoCliente: clampStr(cotacao.clienteTelefone || cotacao.clienteEmail || '', 30),
+    endereco: enderecoFinal,
+    cidadeUf: cidadeUfFinal,
+    destino: clampStr(cotacao.destino, 90),
+    dataColeta: dataFinal,
+    janela: janelaFinal,
+    volumes: volumesFinal,
+    pesoKg: clampNum(cotacao.pesoKg, 500000),
+    cubagemM3: clampNum(cotacao.cubagemM3, 1000),
+    valorFrete: clampNum(cotacao.valorFrete, 10000000),
+    modal: modalFinal,
+    motoristaNome: '',
+    veiculoPlaca: '',
+    chaveNfe: chaveNfeFinal,
+    origemCotacaoId: clampStr(cotacao.id, 128),
+    origemCotacaoNumero: clampStr(cotacao.numero || 'COT', 24),
+    aprovadoPorCanal: canalFinal,
+    status: 'pendente' as const,
+    observacoes: clampStr(obsBase, 400),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'coletas', coletaId), coletaPayload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, coletaPath);
+  }
+
+  try {
+    await updateDoc(doc(db, 'cotacoes', cotacao.id), {
       status: 'coleta_gerada',
       coletaId,
       coletaNumero,
-      aprovadoPorCanal: canal,
+      aprovadoPorCanal: canalFinal,
       enderecoColeta: enderecoFinal,
       dataColetaPreferida: dataFinal,
       janelaColeta: clampStr(params.janelaColeta || cotacao.janelaColeta || 'Manhã', 40),
       updatedAt: serverTimestamp(),
     });
+  } catch (err) {
+    await deleteDoc(doc(db, 'coletas', coletaId)).catch(() => {});
+    handleFirestoreError(err, OperationType.UPDATE, cotacaoPath);
+  }
 
-    batch.update(doc(db, 'workspaces', uid), {
-      proximoColeta: Math.max(1, Math.round(nextColetaSeq + 1)),
+  try {
+    await updateDoc(doc(db, 'workspaces', uid), {
+      proximoColeta: safeSeq + 1,
       updatedAt: serverTimestamp(),
     });
-
-    await batch.commit();
-    return { coletaId, coletaNumero };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, path);
+  } catch (seqErr) {
+    console.warn('Não foi possível atualizar contador proximoColeta:', seqErr);
   }
+
+  return { coletaId, coletaNumero };
 }
 
 export async function seedDemoWorkspace(uid: string): Promise<void> {

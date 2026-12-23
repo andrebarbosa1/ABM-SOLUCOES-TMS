@@ -847,13 +847,21 @@ export function ListaColetasView({
       onNotify('Selecione ao menos uma coleta para finalizar.', 'error');
       return;
     }
+    const eligible = data.coletas.filter(
+      (c) => selectedIds.includes(c.id) && c.status !== 'coletada' && c.status !== 'cancelada',
+    );
+    if (eligible.length === 0) {
+      onNotify('As coletas selecionadas já estão finalizadas ou canceladas.');
+      setSelectedIds([]);
+      return;
+    }
     try {
       await Promise.all(
-        selectedIds.map((id) => updateRecord('coletas', id, { status: 'coletada' })),
+        eligible.map((c) => updateRecord('coletas', c.id, { status: 'coletada' })),
       );
       await onRefresh();
       setSelectedIds([]);
-      onNotify(`${selectedIds.length} coleta(s) marcada(s) como Coletada / Finalizada.`);
+      onNotify(`${eligible.length} coleta(s) marcada(s) como Coletada / Finalizada.`);
     } catch {
       onNotify('Erro ao atualizar status das coletas.', 'error');
     }
@@ -1183,16 +1191,24 @@ export function AgendamentoColetasView({
       onNotify('Selecione ao menos um agendamento.', 'error');
       return;
     }
+    const eligible = data.coletas.filter(
+      (c) => selectedIds.includes(c.id) && c.status !== next && c.status !== 'coletada',
+    );
+    if (eligible.length === 0) {
+      onNotify('Nenhuma coleta elegível para essa alteração de status.');
+      setSelectedIds([]);
+      return;
+    }
     try {
-      await Promise.all(selectedIds.map((id) => updateRecord('coletas', id, { status: next })));
+      await Promise.all(eligible.map((c) => updateRecord('coletas', c.id, { status: next })));
       await onRefresh();
       setSelectedIds([]);
       onNotify(
         next === 'cancelada'
-          ? 'Coleta(s) desabilitada(s).'
+          ? `${eligible.length} coleta(s) desabilitada(s).`
           : next === 'agendada'
-            ? 'Coleta(s) habilitada(s).'
-            : 'Coleta(s) gerada(s) como pendentes.',
+            ? `${eligible.length} coleta(s) habilitada(s).`
+            : `${eligible.length} coleta(s) gerada(s) como pendentes.`,
       );
     } catch {
       onNotify('Erro ao atualizar agendamentos.', 'error');

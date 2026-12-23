@@ -139,6 +139,20 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function formatFirestoreErrorMessage(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  try {
+    const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
+    if (parsed && parsed.error) {
+      const target = parsed.path ? ` (${parsed.operationType ?? 'op'} em ${parsed.path})` : '';
+      return `${fallback} Detalhe: ${parsed.error}${target}`;
+    }
+  } catch {
+    // Not a JSON-encoded FirestoreErrorInfo
+  }
+  return raw ? `${fallback} (${raw.slice(0, 140)})` : fallback;
+}
+
 let connectionTested = false;
 export async function testConnection(): Promise<void> {
   if (connectionTested) return;

@@ -225,6 +225,12 @@ export function CotacaoApprovalModal({
             </div>
           ) : (
             <div className="space-y-3 pt-1">
+              {cotacao.status === 'aprovada' && (
+                <div className="p-2.5 rounded bg-emerald-50 border border-emerald-300 text-xs font-semibold text-emerald-900 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>Cotação já aprovada pelo cliente — confirme abaixo para gerar o pedido de coleta em #382.</span>
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-slate-700">Canal da resposta:</span>
                 <div className="flex items-center gap-1.5">
@@ -262,11 +268,15 @@ export function CotacaoApprovalModal({
                   className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-md text-sm font-bold bg-[#16A34A] hover:bg-[#15803D] text-white shadow-sm transition-colors cursor-pointer disabled:opacity-60"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  {submitting ? 'Gerando coleta...' : 'APROVAR E GERAR COLETA'}
+                  {submitting
+                    ? 'Gerando coleta...'
+                    : cotacao.status === 'aprovada'
+                      ? 'GERAR PEDIDO DE COLETA'
+                      : 'APROVAR E GERAR COLETA'}
                 </button>
               </div>
               <p className="text-[11px] text-slate-600 text-center">
-                Ao clicar em <strong>APROVAR</strong>, a ordem de coleta nasce automaticamente no sistema com todos os dados desta cotação.
+                Ao clicar em <strong>{cotacao.status === 'aprovada' ? 'GERAR PEDIDO DE COLETA' : 'APROVAR'}</strong>, o pedido de coleta nasce automaticamente no sistema com todos os dados desta cotação.
               </p>
             </div>
           )}

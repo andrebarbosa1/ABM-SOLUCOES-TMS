@@ -3,8 +3,10 @@ import {
   Barcode,
   Copy,
   FileCheck2,
+  Lock,
   MoreHorizontal,
   RefreshCw,
+  ShieldCheck,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -99,6 +101,7 @@ export function DocumentoDetailTab({
   onOpenOcorrencia,
   onDeleteMinuta,
   onNotify,
+  canEditDelivered = false,
   defaultSubTab = 'geral',
 }: {
   minuta: Minuta;
@@ -117,15 +120,18 @@ export function DocumentoDetailTab({
   onOpenOcorrencia: () => void;
   onDeleteMinuta: () => void;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
+  canEditDelivered?: boolean;
   defaultSubTab?: SubTabId;
 }) {
   const [subTab, setSubTab] = useState<SubTabId>(defaultSubTab);
   const [prazoDraft, setPrazoDraft] = useState(minuta.previsaoEntrega || '');
   const [obsDraft, setObsDraft] = useState(minuta.observacoes || '');
   const [canhotoUrl, setCanhotoUrl] = useState<string | null>(() => getCanhotoPreviewLocal(minuta.id));
+  const [deliveredUnlocked, setDeliveredUnlocked] = useState(false);
 
   useEffect(() => {
     setSubTab(defaultSubTab);
+    setDeliveredUnlocked(false);
   }, [minuta.id, defaultSubTab]);
 
   useEffect(() => {
@@ -134,7 +140,9 @@ export function DocumentoDetailTab({
     setCanhotoUrl(getCanhotoPreviewLocal(minuta.id));
   }, [minuta.id, minuta.previsaoEntrega, minuta.observacoes]);
 
-  const terminal = minuta.status === 'entregue' || minuta.status === 'cancelada';
+  const isDelivered = minuta.status === 'entregue';
+  const isCanceled = minuta.status === 'cancelada';
+  const terminal = isCanceled || (isDelivered && !(canEditDelivered && deliveredUnlocked));
   const createdInfo = getMinutaCreatedAt(minuta);
   const sigUrl = getSignaturePreviewLocal(minuta.id);
   const filial = workspace?.city && workspace?.state ? `${workspace.city} - ${workspace.state}` : workspace?.city || 'Matriz';
@@ -206,6 +214,39 @@ export function DocumentoDetailTab({
 
   return (
     <div className="p-2.5 bg-[#DCE8F5] space-y-2 text-[11px] select-text">
+      {isDelivered && (
+        <div
+          className={`px-2.5 py-1.5 border flex flex-wrap items-center justify-between gap-2 ${
+            deliveredUnlocked && canEditDelivered
+              ? 'bg-emerald-50 border-emerald-500 text-emerald-950'
+              : 'bg-amber-50 border-amber-500 text-amber-950'
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            {deliveredUnlocked && canEditDelivered ? (
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+            ) : (
+              <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+            )}
+            {deliveredUnlocked && canEditDelivered
+              ? 'Edição liberada pela equipe autorizada (Admin / Gerência) para este documento entregue.'
+              : 'Documento entregue — protegido. Somente equipe autorizada (Admin / Gerência) pode alterar.'}
+          </span>
+          {canEditDelivered && (
+            <button
+              type="button"
+              onClick={() => setDeliveredUnlocked((v) => !v)}
+              className={`h-[22px] px-2.5 text-[10px] font-bold border cursor-pointer ${
+                deliveredUnlocked
+                  ? 'bg-white border-emerald-700 text-emerald-800 hover:bg-emerald-100'
+                  : 'bg-amber-700 border-amber-900 text-white hover:bg-amber-800'
+              }`}
+            >
+              {deliveredUnlocked ? 'Bloquear novamente' : 'Liberar edição (Equipe Autorizada)'}
+            </button>
+          )}
+        </div>
+      )}
       {/* Top Document Header (exact match to Image 2) */}
       <div className="space-y-1.5">
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-12 gap-1.5 items-end">
@@ -638,11 +679,13 @@ export function DocumentoDetailTab({
                 <Barcode className="w-3.5 h-3.5" />
                 Imprimir Etiquetas
               </button>
-              <label className="h-[26px] px-3 border border-[#7F9DB9] bg-gradient-to-b from-white to-[#CFE0F2] text-[#142840] font-semibold inline-flex items-center gap-1 cursor-pointer">
-                <Upload className="w-3.5 h-3.5" />
-                Anexar Canhoto (Local)
-                <input type="file" accept="image/*" onChange={handleUploadCanhoto} className="hidden" />
-              </label>
+              {!terminal && (
+                <label className="h-[26px] px-3 border border-[#7F9DB9] bg-gradient-to-b from-white to-[#CFE0F2] text-[#142840] font-semibold inline-flex items-center gap-1 cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  Anexar Canhoto (Local)
+                  <input type="file" accept="image/*" onChange={handleUploadCanhoto} className="hidden" />
+                </label>
+              )}
             </div>
             {canhotoUrl && (
               <div className="mt-3">

@@ -6,6 +6,7 @@ import {
   ClipboardCheck,
   FileText,
   Gauge,
+  Lock,
   Package,
   Printer,
   ScanBarcode,
@@ -52,6 +53,7 @@ export interface TripDocumentsModalProps {
   onMarkEmRota?: (doc: Minuta) => void;
   onOpenBaixa?: (doc: Minuta) => void;
   onOpenOcorrencia?: (doc: Minuta) => void;
+  canEditDelivered?: boolean;
 }
 
 const MINUTA_BADGE_CLASSES: Record<MinutaStatus, string> = {
@@ -59,7 +61,7 @@ const MINUTA_BADGE_CLASSES: Record<MinutaStatus, string> = {
   em_transito: 'bg-blue-50 text-[#1565C0] border-blue-300',
   saiu_entrega: 'bg-orange-50 text-[#C2410C] border-orange-300',
   entregue: 'bg-emerald-50 text-emerald-800 border-emerald-300',
-  ocorrencia: 'bg-red-50 text-red-700 border-red-300',
+  ocorrencia: 'bg-amber-50 text-amber-900 border-amber-400',
   cancelada: 'bg-red-100 text-red-900 border-red-400',
 };
 
@@ -95,6 +97,7 @@ export function TripDocumentsModal({
   onMarkEmRota,
   onOpenBaixa,
   onOpenOcorrencia,
+  canEditDelivered = false,
 }: TripDocumentsModalProps) {
   const [query, setQuery] = useState('');
   const [docTypeFilter, setDocTypeFilter] = useState<DocReadFilter>('todos');
@@ -651,11 +654,22 @@ export function TripDocumentsModal({
                           {formatBRL(doc.valorNota)}
                         </td>
                         <td className="py-2 px-3 whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded border text-[10px] font-bold ${MINUTA_BADGE_CLASSES[doc.status]}`}
-                          >
-                            {st.label}
-                          </span>
+                          {(() => {
+                            const hasOpenOcc = docOccs.some((o) => o.status !== 'resolvida');
+                            const isPendingOcc = doc.status === 'ocorrencia' || (hasOpenOcc && doc.status !== 'entregue');
+                            return (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold ${
+                                  isPendingOcc
+                                    ? 'bg-amber-50 text-amber-900 border-amber-400'
+                                    : MINUTA_BADGE_CLASSES[doc.status]
+                                }`}
+                              >
+                                {doc.status === 'entregue' && <Lock className="w-2.5 h-2.5" />}
+                                {isPendingOcc ? 'Pendente (Ocorrência)' : st.label}
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td className="py-2 px-3 min-w-[210px] max-w-[280px]">
                           <div className="space-y-1">
@@ -675,21 +689,27 @@ export function TripDocumentsModal({
                               </div>
                             )}
                             {latestOcc && (
-                              <div className="text-[11px] text-red-900 bg-red-50 border border-red-200 rounded px-2 py-1">
+                              <div
+                                className={`text-[11px] rounded px-2 py-1 border ${
+                                  latestOcc.status !== 'resolvida'
+                                    ? 'text-amber-950 bg-amber-50 border-amber-300'
+                                    : 'text-slate-800 bg-slate-50 border-slate-300'
+                                }`}
+                              >
                                 <div className="font-bold flex items-center justify-between gap-1">
                                   <span className="inline-flex items-center gap-1 truncate">
-                                    <AlertTriangle className="w-3 h-3 text-red-600 shrink-0" />
+                                    <AlertTriangle className={`w-3 h-3 shrink-0 ${latestOcc.status !== 'resolvida' ? 'text-amber-600' : 'text-slate-500'}`} />
                                     {latestOcc.codigo} — {latestOcc.motivo}
                                   </span>
-                                  <span className={`text-[9px] uppercase font-bold shrink-0 ${OCORRENCIA_STATUS_META[latestOcc.status].colorClass}`}>
-                                    {OCORRENCIA_STATUS_META[latestOcc.status].label}
+                                  <span className={`text-[9px] uppercase font-bold shrink-0 ${latestOcc.status !== 'resolvida' ? 'text-amber-800' : OCORRENCIA_STATUS_META[latestOcc.status].colorClass}`}>
+                                    {latestOcc.status !== 'resolvida' ? 'Pendente' : OCORRENCIA_STATUS_META[latestOcc.status].label}
                                   </span>
                                 </div>
-                                <div className="text-[10px] text-red-800 truncate" title={latestOcc.descricao}>
+                                <div className="text-[10px] truncate" title={latestOcc.descricao}>
                                   {latestOcc.descricao}
                                 </div>
                                 {docOccs.length > 1 && (
-                                  <div className="text-[10px] font-semibold text-red-700">
+                                  <div className="text-[10px] font-semibold">
                                     +{docOccs.length - 1} outra(s) ocorrência(s)
                                   </div>
                                 )}
@@ -748,7 +768,7 @@ export function TripDocumentsModal({
                                   <Tag className="w-3.5 h-3.5" />
                                 </button>
                               )}
-                              {onRemoveDocument && manifesto.status === 'aberto' && (
+                              {onRemoveDocument && manifesto.status === 'aberto' && (doc.status !== 'entregue' || canEditDelivered) && (
                                 <button
                                   type="button"
                                   onClick={() => void onRemoveDocument(manifesto, doc)}
@@ -757,6 +777,14 @@ export function TripDocumentsModal({
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
+                              )}
+                              {onRemoveDocument && manifesto.status === 'aberto' && doc.status === 'entregue' && !canEditDelivered && (
+                                <span
+                                  title="Documento entregue protegido — somente equipe autorizada"
+                                  className="p-1 text-amber-700 inline-flex items-center"
+                                >
+                                  <Lock className="w-3.5 h-3.5" />
+                                </span>
                               )}
                             </div>
                           </td>
@@ -788,11 +816,22 @@ export function TripDocumentsModal({
                           NF-e / AWB: {nfeLabel}
                         </div>
                       </div>
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded border text-[10px] font-bold shrink-0 ${MINUTA_BADGE_CLASSES[doc.status]}`}
-                      >
-                        {st.label}
-                      </span>
+                      {(() => {
+                        const hasOpenOcc = docOccs.some((o) => o.status !== 'resolvida');
+                        const isPendingOcc = doc.status === 'ocorrencia' || (hasOpenOcc && doc.status !== 'entregue');
+                        return (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold shrink-0 ${
+                              isPendingOcc
+                                ? 'bg-amber-50 text-amber-900 border-amber-400'
+                                : MINUTA_BADGE_CLASSES[doc.status]
+                            }`}
+                          >
+                            {doc.status === 'entregue' && <Lock className="w-2.5 h-2.5" />}
+                            {isPendingOcc ? 'Pendente (Ocorrência)' : st.label}
+                          </span>
+                        );
+                      })()}
                     </div>
                     <div className="space-y-0.5 text-[11px]">
                       <div className="text-slate-700 truncate">
@@ -816,12 +855,23 @@ export function TripDocumentsModal({
                       </div>
                     )}
                     {latestOcc && (
-                      <div className="text-[11px] text-red-900 bg-red-50 border border-red-200 rounded px-2.5 py-1.5">
-                        <div className="font-bold flex items-center gap-1">
-                          <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                          {latestOcc.codigo} — {latestOcc.motivo}
+                      <div
+                        className={`text-[11px] rounded px-2.5 py-1.5 border ${
+                          latestOcc.status !== 'resolvida'
+                            ? 'text-amber-950 bg-amber-50 border-amber-300'
+                            : 'text-slate-800 bg-slate-50 border-slate-300'
+                        }`}
+                      >
+                        <div className="font-bold flex items-center justify-between gap-1">
+                          <span className="inline-flex items-center gap-1">
+                            <AlertTriangle className={`w-3.5 h-3.5 shrink-0 ${latestOcc.status !== 'resolvida' ? 'text-amber-600' : 'text-slate-500'}`} />
+                            {latestOcc.codigo} — {latestOcc.motivo}
+                          </span>
+                          <span className="text-[9px] uppercase font-bold">
+                            {latestOcc.status !== 'resolvida' ? 'Pendente' : OCORRENCIA_STATUS_META[latestOcc.status].label}
+                          </span>
                         </div>
-                        <div className="text-[10px] text-red-800">{latestOcc.descricao}</div>
+                        <div className="text-[10px]">{latestOcc.descricao}</div>
                       </div>
                     )}
 

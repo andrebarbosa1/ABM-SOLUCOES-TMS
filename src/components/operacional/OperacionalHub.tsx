@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { MinutaPrefill, ScreenCode, TmsDataState } from '../../lib/types';
 import { EmitirMinutaScreen } from '../screens/EmitirMinutaScreen';
+import { RastreamentoScreen } from '../screens/RastreamentoScreen';
 import {
   AgendamentoColetasView,
   EmitirColetaView,
@@ -35,6 +36,7 @@ export function OperacionalHub({
   onRefresh,
   onNotify,
   onNavigate,
+  canEditDelivered = false,
 }: {
   initialGroup?: OperacionalGroupKey;
   initialCode?: string;
@@ -46,6 +48,7 @@ export function OperacionalHub({
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error' | 'ok' | 'err') => void;
   onNavigate: (code: ScreenCode) => void;
+  canEditDelivered?: boolean;
 }) {
   const [active, setActive] = useState<ActiveSubView>({
     group: initialGroup,
@@ -199,28 +202,49 @@ export function OperacionalHub({
       group === 'rastreamento' ||
       (group === 'ferramentas' && ['95', '104', '403', '580', '610', '731'].includes(code))
     ) {
-      const preset =
-        code === '154'
-          ? 'atrasados'
-          : code === '353'
-            ? 'awb'
-            : code === '399'
-              ? 'agendadas'
-              : 'todos';
+      if (code === '154' || code === '353' || code === '399') {
+        const preset =
+          code === '154'
+            ? 'atrasados'
+            : code === '353'
+              ? 'awb'
+              : 'agendadas';
+        return (
+          <RastreamentoRemessasView
+            data={data}
+            title={label}
+            presetMode={preset}
+            onRefresh={onRefresh}
+            onNotify={onNotify}
+            onNavigate={onNavigate}
+            onOpenDespacho={() =>
+              setActive({ group: 'despachos', code: '130', label: '130 - Incluir despachos' })
+            }
+            onOpenManifestos={() =>
+              setActive({ group: 'manifestos', code: '186', label: '186 - Agente' })
+            }
+          />
+        );
+      }
+
       return (
-        <RastreamentoRemessasView
+        <RastreamentoScreen
+          uid={uid}
           data={data}
-          title={code === '126' ? '126 - Rastreamento de Remessas' : label}
-          presetMode={preset}
+          canEditDelivered={canEditDelivered}
           onRefresh={onRefresh}
-          onNotify={onNotify}
-          onNavigate={onNavigate}
-          onOpenDespacho={() =>
-            setActive({ group: 'despachos', code: '130', label: '130 - Incluir despachos' })
-          }
-          onOpenManifestos={() =>
-            setActive({ group: 'manifestos', code: '186', label: '186 - Agente' })
-          }
+          onNotify={(msg, tone) => onNotify(msg, tone)}
+          onNavigate={(targetCode) => {
+            if (targetCode === '001') {
+              setActive({ group: 'emissao', code: '001', label: '001 - Emitir Minuta' });
+              return;
+            }
+            if (targetCode === '129') {
+              onNavigate('130');
+              return;
+            }
+            onNavigate(targetCode);
+          }}
         />
       );
     }

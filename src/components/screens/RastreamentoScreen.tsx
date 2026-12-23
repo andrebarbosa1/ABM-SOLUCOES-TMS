@@ -121,6 +121,7 @@ export function RastreamentoScreen({
   onNavigate,
   isFavorite,
   onToggleFavorite,
+  canEditDelivered = false,
 }: {
   uid: string;
   data: TmsDataState;
@@ -129,6 +130,7 @@ export function RastreamentoScreen({
   onNavigate: (code: ScreenCode) => void;
   isFavorite?: boolean;
   onToggleFavorite?: () => void;
+  canEditDelivered?: boolean;
 }) {
   const defaultFilial = useMemo(() => {
     const city = data.workspace?.city?.trim() || 'Matriz';
@@ -641,6 +643,10 @@ export function RastreamentoScreen({
 
   const handleCreateOcorrencia = async (codigo: string, motivo: string, descricao: string) => {
     if (!ocorrenciaDoc) return;
+    if (ocorrenciaDoc.status === 'entregue' && !canEditDelivered) {
+      onNotify('Documento entregue protegido. Somente equipe autorizada (Admin / Gerência) pode alterar.', 'error');
+      return;
+    }
     setBusyAction(true);
     try {
       const occId = generateDocId('OC');
@@ -678,7 +684,11 @@ export function RastreamentoScreen({
 
   const handleSavePrazoObs = async (patch: { previsaoEntrega: string; observacoes: string }) => {
     if (!detailMinuta) return;
-    if (detailMinuta.status === 'entregue' || detailMinuta.status === 'cancelada') return;
+    if (detailMinuta.status === 'cancelada') return;
+    if (detailMinuta.status === 'entregue' && !canEditDelivered) {
+      onNotify('Documento entregue protegido. Somente equipe autorizada (Admin / Gerência) pode alterar.', 'error');
+      return;
+    }
     setSavingPatch(true);
     try {
       await updateRecord('minutas', detailMinuta.id, {
@@ -1027,6 +1037,12 @@ export function RastreamentoScreen({
 
                   <button
                     type="button"
+                    disabled={detailMinuta.status === 'entregue' && !canEditDelivered}
+                    title={
+                      detailMinuta.status === 'entregue' && !canEditDelivered
+                        ? 'Documento entregue protegido — somente equipe autorizada'
+                        : 'Ocorrências'
+                    }
                     onClick={() => setOcorrenciaDoc(detailMinuta)}
                     className={TOOLBAR_TEXT_BTN_CLS}
                   >
@@ -1922,6 +1938,7 @@ export function RastreamentoScreen({
                 onOpenOcorrencia={() => setOcorrenciaDoc(detailMinuta)}
                 onDeleteMinuta={() => void handleDeleteMinuta(detailMinuta)}
                 onNotify={onNotify}
+                canEditDelivered={canEditDelivered}
               />
             </div>
           ) : (
@@ -1952,6 +1969,7 @@ export function RastreamentoScreen({
         minuta={ocorrenciaDoc}
         ocorrencias={data.ocorrencias}
         busy={busyAction}
+        canEditDelivered={canEditDelivered}
         onCreateOcorrencia={handleCreateOcorrencia}
         onOpenFullScreen={() => {
           setOcorrenciaDoc(null);

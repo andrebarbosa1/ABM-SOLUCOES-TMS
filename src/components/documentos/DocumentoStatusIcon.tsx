@@ -77,7 +77,7 @@ export function getMinutaErpStatusLabel(status: MinutaStatus): string {
     case 'entregue':
       return 'Entregue';
     case 'ocorrencia':
-      return 'Ocorrência';
+      return 'Pendente (Ocorrência)';
     case 'cancelada':
       return 'Cancelado';
   }

@@ -691,6 +691,10 @@ export function AppMotoristaScreen({
   };
 
   const handleStartDelivery = async (m: Minuta) => {
+    if (m.status === 'entregue') {
+      onNotify('Documento entregue é protegido. Somente equipe autorizada pode alterar.', 'error');
+      return;
+    }
     setBusyId(m.id);
     try {
       await addMinutaEventAndStatus(uid, m.id, 'saiu_entrega', {
@@ -711,6 +715,11 @@ export function AppMotoristaScreen({
   const handleConfirmOcc = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!occMinuta) return;
+    if (occMinuta.status === 'entregue') {
+      onNotify('Documento entregue é protegido. Somente equipe autorizada pode registrar ocorrência.', 'error');
+      setOccMinuta(null);
+      return;
+    }
     const item = OCORRENCIA_CODIGOS.find((o) => o.codigo === occCodigo) ?? OCORRENCIA_CODIGOS[1];
     setSavingOcc(true);
     try {
@@ -745,6 +754,10 @@ export function AppMotoristaScreen({
   };
 
   const handleColetaStatus = async (c: Coleta, status: Coleta['status']) => {
+    if (c.status === 'coletada' || c.status === 'cancelada') {
+      onNotify('Esta coleta já está finalizada ou cancelada.', 'error');
+      return;
+    }
     setBusyId(c.id);
     try {
       await updateRecord('coletas', c.id, {
@@ -1487,15 +1500,35 @@ export function AppMotoristaScreen({
               visibleDeliveries.map((m) => {
                 const st = MINUTA_STATUS_META[m.status];
                 const isDone = m.status === 'entregue';
+                const openOcc = data.ocorrencias.find((o) => o.minutaId === m.id && o.status !== 'resolvida');
+                const isPendingOcc = !isDone && (m.status === 'ocorrencia' || Boolean(openOcc));
                 return (
-                  <div key={m.id} className="bg-white border border-[#DCE3EB] rounded-xl p-3 space-y-2">
+                  <div
+                    key={m.id}
+                    className={`bg-white border rounded-xl p-3 space-y-2 ${
+                      isPendingOcc ? 'border-amber-400 bg-amber-50/30' : 'border-[#DCE3EB]'
+                    }`}
+                  >
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="font-mono text-xs font-bold text-[#1565C0]">{m.numero}</div>
                         <div className="text-xs font-bold text-[#232E36]">{m.destinatario}</div>
                       </div>
-                      <span className={`text-[10px] font-bold ${st.colorClass}`}>{st.label}</span>
+                      {isPendingOcc ? (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-400 text-amber-900 text-[10px] font-bold">
+                          PENDENTE (Ocorrência)
+                        </span>
+                      ) : (
+                        <span className={`text-[10px] font-bold ${st.colorClass}`}>{st.label}</span>
+                      )}
                     </div>
+
+                    {isPendingOcc && openOcc && (
+                      <div className="text-[11px] bg-amber-50 border border-amber-300 text-amber-950 rounded-lg px-2.5 py-1.5">
+                        <span className="font-bold">Pendente:</span> {openOcc.codigo} — {openOcc.motivo}
+                        {openOcc.descricao ? ` (${openOcc.descricao})` : ''}
+                      </div>
+                    )}
 
                     <div className="text-[11px] text-slate-600 flex items-center gap-1.5">
                       <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />

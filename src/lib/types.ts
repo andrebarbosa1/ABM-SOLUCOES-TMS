@@ -184,8 +184,17 @@ export interface Client {
   uf: string;
   cep?: string;
   endereco?: string;
+  bairro?: string;
+  ie?: string;
+  contatoNome?: string;
   telefone?: string;
+  whatsapp?: string;
   email?: string;
+  condicaoPagamento?: string;
+  limiteCredito?: number;
+  vendedor?: string;
+  status?: 'ativo' | 'inativo';
+  observacoes?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -211,7 +220,19 @@ export interface Vehicle {
   rastreador?: boolean;
   itensAdicionais?: string;
   proprietario?: string;
+  proprietarioDoc?: string;
+  rntrc?: string;
   renavam?: string;
+  anoFabricacao?: string;
+  anoModelo?: string;
+  chassi?: string;
+  eixos?: number;
+  taraKg?: number;
+  rastreadorOperadora?: string;
+  rastreadorId?: string;
+  vencimentoLicenciamento?: string;
+  vencimentoSeguro?: string;
+  observacoes?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

@@ -35,6 +35,7 @@ import {
   mapJanelaColetaToHorario,
   todayISO,
 } from '../../lib/tmsUtils';
+import { formatFirestoreErrorMessage } from '../../lib/firebase';
 import {
   createColetaFromCotacao,
   createRecord,
@@ -261,6 +262,11 @@ export function CotacoesScreen({
     setCreatingColeta(true);
     try {
       const seqCol = data.workspace?.proximoColeta ?? 1001;
+      const matchedCli = data.clients.find(
+        (cl) =>
+          (manualColetaCotacao.clienteId && cl.id === manualColetaCotacao.clienteId) ||
+          cl.razaoSocial.trim().toLowerCase() === manualColetaCotacao.clienteNome.trim().toLowerCase(),
+      );
       const { coletaNumero } = await createColetaFromCotacao({
         uid,
         cotacao: manualColetaCotacao,
@@ -269,12 +275,13 @@ export function CotacoesScreen({
         dataColeta: confirmDataColeta,
         janelaColeta: confirmJanela,
         enderecoColeta: confirmEndereco,
+        solicitanteDoc: matchedCli?.documento || '',
       });
       setManualColetaCotacao(null);
-      await onRefresh();
+      void onRefresh();
       onNotify(`Coleta ${coletaNumero} criada a partir da cotação ${manualColetaCotacao.numero}!`);
-    } catch {
-      onNotify('Erro ao gerar pedido de coleta.', 'error');
+    } catch (err) {
+      onNotify(formatFirestoreErrorMessage(err, 'Erro ao gerar pedido de coleta.'), 'error');
     } finally {
       setCreatingColeta(false);
     }
@@ -287,26 +294,37 @@ export function CotacoesScreen({
     setCreatingColeta(true);
     try {
       const seqCol = data.workspace?.proximoColeta ?? 1001;
+      const matchedCli = data.clients.find(
+        (cl) =>
+          (c.clienteId && cl.id === c.clienteId) ||
+          cl.razaoSocial.trim().toLowerCase() === c.clienteNome.trim().toLowerCase(),
+      );
       const { coletaId, coletaNumero } = await createColetaFromCotacao({
         uid,
         cotacao: c,
         nextColetaSeq: seqCol,
         canal,
+        solicitanteDoc: matchedCli?.documento || '',
       });
-      setPreviewApproval({
+      const updatedCot: Cotacao = {
         ...c,
         status: 'coleta_gerada',
         coletaId,
         coletaNumero,
         aprovadoPorCanal: canal,
-      });
-      await onRefresh();
+      };
+      setPreviewApproval(updatedCot);
+      setViewCotacao((prev) => (prev && prev.id === c.id ? updatedCot : prev));
+      void onRefresh();
       onNotify(
         `Nova coleta gerada! ${coletaNumero} (Cotação ${c.numero} aprovada por ${APPROVAL_CHANNEL_LABEL[canal]}).`,
       );
       return { coletaNumero };
-    } catch {
-      onNotify('Falha ao aprovar cotação e criar coleta.', 'error');
+    } catch (err) {
+      onNotify(
+        formatFirestoreErrorMessage(err, 'Falha ao aprovar cotação e criar coleta.'),
+        'error',
+      );
       return null;
     } finally {
       setCreatingColeta(false);
@@ -570,14 +588,27 @@ export function CotacoesScreen({
                             ) : (
                               !isRejected &&
                               !isConvertedMinuta && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenManualColeta(c)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#F26522] hover:bg-[#D95316] text-[11px] font-bold text-white cursor-pointer"
-                                >
-                                  <PackagePlus className="w-3 h-3" />
-                                  Gerar Pedido de Coleta
-                                </button>
+                                <>
+                                  {c.status !== 'aprovada' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewApproval(c)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#16A34A] hover:bg-[#15803D] text-[11px] font-bold text-white cursor-pointer"
+                                      title="Registrar aprovação do cliente e gerar pedido de coleta"
+                                    >
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      Aprovar
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenManualColeta(c)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#F26522] hover:bg-[#D95316] text-[11px] font-bold text-white cursor-pointer"
+                                  >
+                                    <PackagePlus className="w-3 h-3" />
+                                    Gerar Pedido de Coleta
+                                  </button>
+                                </>
                               )
                             )}
 
@@ -1036,8 +1067,8 @@ export function CotacoesScreen({
               </div>
             )}
 
-            <div className="flex flex-wrap justify-between gap-2 pt-3 border-t border-[#EEF2F6]">
-              <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#EEF2F6]">
+              <div className="flex flex-wrap items-center gap-2">
                 {viewCotacao.coletaId || viewCotacao.status === 'coleta_gerada' ? (
                   <button
                     type="button"
@@ -1050,7 +1081,40 @@ export function CotacoesScreen({
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     Coleta {viewCotacao.coletaNumero || ''} Criada - Ver Coleta
                   </button>
-                ) : null}
+                ) : (
+                  viewCotacao.status !== 'recusada' &&
+                  viewCotacao.status !== 'perdida' &&
+                  viewCotacao.status !== 'convertida' && (
+                    <>
+                      {viewCotacao.status !== 'aprovada' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const target = viewCotacao;
+                            setViewCotacao(null);
+                            setPreviewApproval(target);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded text-xs font-bold bg-[#16A34A] hover:bg-[#15803D] text-white cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Aprovar e Gerar Coleta
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = viewCotacao;
+                          setViewCotacao(null);
+                          handleOpenManualColeta(target);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded text-xs font-bold bg-[#F26522] hover:bg-[#D95316] text-white cursor-pointer"
+                      >
+                        <PackagePlus className="w-3.5 h-3.5" />
+                        Gerar Pedido de Coleta
+                      </button>
+                    </>
+                  )
+                )}
               </div>
               <button type="button" onClick={() => setViewCotacao(null)} className={btnSecondaryCls}>
                 Fechar
