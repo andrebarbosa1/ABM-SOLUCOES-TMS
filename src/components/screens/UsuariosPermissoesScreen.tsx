@@ -386,14 +386,14 @@ export function UsuariosPermissoesScreen({
   };
 
   return (
-    <div className="bg-[#E2E2E2] min-h-[calc(100vh-140px)] -mx-2 sm:-mx-3 -mt-2 sm:-mt-3 flex flex-col">
+    <div className="bg-[#E2E2E2] min-h-full flex flex-col">
       <SistemaTopNav
         activeSection={section}
         brandName={brandName}
         onSelect={handleSelectSection}
       />
 
-      <div className="p-3 sm:p-4 flex-1">
+      <div className="p-2.5 flex-1">
         {section.group === 'clientes' ? (
           <SistemaClientesView
             workspaceOwnerId={workspaceOwnerId}

@@ -1,19 +1,28 @@
-import React, { useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Edit3, Lock, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
   OCORRENCIA_CODIGOS,
   OCORRENCIA_STATUS_META,
   clampStr,
   formatTimestampBR,
   generateDocId,
+  isOcorrenciaAtiva,
 } from '../../lib/tmsUtils';
 import {
   addMinutaEventAndStatus,
+  corrigirOcorrencia,
   createRecord,
   deleteRecord,
+  estornarOcorrencia,
   updateRecord,
 } from '../../lib/tmsService';
-import { Ocorrencia, TmsDataState } from '../../lib/types';
+import { formatFirestoreErrorMessage } from '../../lib/firebase';
+import { Minuta, Ocorrencia, TmsDataState } from '../../lib/types';
+import {
+  EstornoModalMode,
+  EstornoOcorrenciaModal,
+  isDriverOccurrence,
+} from '../EstornoOcorrenciaModal';
 import {
   EmptyState,
   Field,
@@ -26,18 +35,22 @@ import {
   inputCls,
 } from '../UiPrimitives';
 
+type OccFilter = 'todas' | 'pendentes' | 'resolvidas' | 'estornadas';
+
 export function OcorrenciasScreen({
   uid,
   data,
   onRefresh,
   onNotify,
   canEditDelivered = false,
+  operatorName,
 }: {
   uid: string;
   data: TmsDataState;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
   canEditDelivered?: boolean;
+  operatorName?: string;
 }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [minutaId, setMinutaId] = useState('');
@@ -46,8 +59,30 @@ export function OcorrenciasScreen({
   const [responsavel, setResponsavel] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const [filter, setFilter] = useState<OccFilter>('todas');
   const [resolving, setResolving] = useState<Ocorrencia | null>(null);
   const [resolucao, setResolucao] = useState('');
+
+  const [estornoTarget, setEstornoTarget] = useState<{
+    oc: Ocorrencia;
+    mode: EstornoModalMode;
+  } | null>(null);
+
+  const autorNome = operatorName || data.crmUsuarios[0]?.nome || 'Equipe Autorizada';
+
+  const counts = useMemo(() => {
+    const pendentes = data.ocorrencias.filter((o) => isOcorrenciaAtiva(o.status)).length;
+    const resolvidas = data.ocorrencias.filter((o) => o.status === 'resolvida').length;
+    const estornadas = data.ocorrencias.filter((o) => o.status === 'estornada').length;
+    return { todas: data.ocorrencias.length, pendentes, resolvidas, estornadas };
+  }, [data.ocorrencias]);
+
+  const filteredOccs = useMemo(() => {
+    if (filter === 'pendentes') return data.ocorrencias.filter((o) => isOcorrenciaAtiva(o.status));
+    if (filter === 'resolvidas') return data.ocorrencias.filter((o) => o.status === 'resolvida');
+    if (filter === 'estornadas') return data.ocorrencias.filter((o) => o.status === 'estornada');
+    return data.ocorrencias;
+  }, [data.ocorrencias, filter]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -73,6 +108,7 @@ export function OcorrenciasScreen({
         responsavel: clampStr(responsavel, 100),
         resolucao: '',
         status: 'aberta',
+        origem: 'interno',
       });
 
       if (target.status !== 'entregue' && target.status !== 'cancelada') {
@@ -89,8 +125,8 @@ export function OcorrenciasScreen({
       setResponsavel('');
       await onRefresh();
       onNotify(`Ocorrência ${ocMeta.codigo} registrada na minuta ${target.numero}.`);
-    } catch {
-      onNotify('Erro ao registrar ocorrência.', 'error');
+    } catch (err) {
+      onNotify(formatFirestoreErrorMessage(err, 'Erro ao registrar ocorrência.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -109,12 +145,100 @@ export function OcorrenciasScreen({
       setResolucao('');
       await onRefresh();
       onNotify(`Ocorrência da minuta ${resolving.minutaNumero} resolvida.`);
-    } catch {
-      onNotify('Falha ao resolver ocorrência.', 'error');
+    } catch (err) {
+      onNotify(formatFirestoreErrorMessage(err, 'Falha ao resolver ocorrência.'), 'error');
     } finally {
       setSaving(false);
     }
   };
+
+  const handleConfirmEstorno = async (params: {
+    motivoEstorno: string;
+    novoStatusMinuta: Minuta['status'] | null;
+    reabrirComCorrecao: { codigo: string; motivo: string; descricao: string } | null;
+  }) => {
+    if (!estornoTarget) return;
+    if (!canEditDelivered) {
+      onNotify('Somente equipe autorizada (Admin / Gerência / Proprietário) pode estornar ocorrências.', 'error');
+      return;
+    }
+    const oc = estornoTarget.oc;
+    const min = data.minutas.find((m) => m.id === oc.minutaId) ?? null;
+    const hasOthers = data.ocorrencias.some(
+      (o) => o.minutaId === oc.minutaId && o.id !== oc.id && isOcorrenciaAtiva(o.status),
+    );
+    setSaving(true);
+    try {
+      await estornarOcorrencia({
+        uid,
+        ocorrencia: oc,
+        minuta: min,
+        motivoEstorno: params.motivoEstorno,
+        autorNome,
+        novoStatusMinuta: params.novoStatusMinuta,
+        hasOtherActiveOcorrencias: hasOthers,
+        reabrirComCorrecao: params.reabrirComCorrecao,
+      });
+      setEstornoTarget(null);
+      await onRefresh();
+      onNotify(
+        params.reabrirComCorrecao
+          ? `Ocorrência ${oc.codigo} estornada e nova ocorrência ${params.reabrirComCorrecao.codigo} lançada na minuta ${oc.minutaNumero}.`
+          : `Ocorrência ${oc.codigo} da minuta ${oc.minutaNumero} estornada.`,
+      );
+    } catch (err) {
+      onNotify(formatFirestoreErrorMessage(err, 'Falha ao estornar ocorrência.'), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmCorrecao = async (params: {
+    codigo: string;
+    motivo: string;
+    descricao: string;
+    responsavel: string;
+  }) => {
+    if (!estornoTarget) return;
+    if (!canEditDelivered) {
+      onNotify('Somente equipe autorizada (Admin / Gerência / Proprietário) pode corrigir ocorrências.', 'error');
+      return;
+    }
+    const oc = estornoTarget.oc;
+    const min = data.minutas.find((m) => m.id === oc.minutaId) ?? null;
+    setSaving(true);
+    try {
+      await corrigirOcorrencia({
+        uid,
+        ocorrencia: oc,
+        minuta: min,
+        codigo: params.codigo,
+        motivo: params.motivo,
+        descricao: params.descricao,
+        responsavel: params.responsavel,
+        autorNome,
+      });
+      setEstornoTarget(null);
+      await onRefresh();
+      onNotify(`Ocorrência da minuta ${oc.minutaNumero} corrigida.`);
+    } catch (err) {
+      onNotify(formatFirestoreErrorMessage(err, 'Falha ao corrigir ocorrência.'), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const estornoMinuta = estornoTarget
+    ? data.minutas.find((m) => m.id === estornoTarget.oc.minutaId) ?? null
+    : null;
+  const estornoHasOtherActive = estornoTarget
+    ? data.ocorrencias.some(
+        (o) =>
+          o.minutaId === estornoTarget.oc.minutaId &&
+          o.id !== estornoTarget.oc.id &&
+          isOcorrenciaAtiva(o.status),
+      )
+    : false;
 
   return (
     <div>
@@ -122,7 +246,7 @@ export function OcorrenciasScreen({
         code="510"
         moduleName="SAC"
         title="Ocorrências de Entrega"
-        description="Abertura e tratativa de anomalias, recusas, avarias e atrasos vinculados diretamente às minutas."
+        description="Abertura, tratativa, correção e estorno com auditoria de anomalias vinculadas às minutas."
         actions={
           <button
             type="button"
@@ -139,14 +263,50 @@ export function OcorrenciasScreen({
         }
       />
 
+      {/* Filter Tabs */}
+      <div className="mb-3 flex flex-wrap items-center gap-1.5">
+        {(
+          [
+            { id: 'todas', label: 'Todas', count: counts.todas },
+            { id: 'pendentes', label: 'Pendentes', count: counts.pendentes },
+            { id: 'resolvidas', label: 'Resolvidas', count: counts.resolvidas },
+            { id: 'estornadas', label: 'Estornadas', count: counts.estornadas },
+          ] as Array<{ id: OccFilter; label: string; count: number }>
+        ).map((tab) => {
+          const active = filter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setFilter(tab.id)}
+              className={`px-3 py-1.5 text-xs font-semibold border rounded transition-colors cursor-pointer ${
+                active
+                  ? 'bg-[#232E36] text-white border-[#232E36]'
+                  : 'bg-white text-[#232E36] border-[#CBD5E1] hover:bg-slate-50'
+              }`}
+            >
+              {tab.label} ({tab.count})
+            </button>
+          );
+        })}
+        {!canEditDelivered && (
+          <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 px-2 py-1 rounded">
+            <Lock className="w-3 h-3" />
+            Estorno/correção restrito a Admin / Gerência
+          </span>
+        )}
+      </div>
+
       <Panel>
-        {data.ocorrencias.length === 0 ? (
+        {filteredOccs.length === 0 ? (
           <EmptyState
-            title="Nenhuma ocorrência registrada"
+            title="Nenhuma ocorrência encontrada"
             description={
               data.minutas.length === 0
                 ? 'Emita uma minuta na tela 001 antes de registrar chamados de ocorrência.'
-                : 'Todas as entregas seguem sem anomalias abertas no momento.'
+                : filter === 'todas'
+                  ? 'Todas as entregas seguem sem anomalias abertas no momento.'
+                  : 'Nenhum registro corresponde ao filtro selecionado.'
             }
           />
         ) : (
@@ -156,7 +316,7 @@ export function OcorrenciasScreen({
                 <tr className="bg-[#232E36] text-white text-[11px] font-semibold">
                   <th className="py-2.5 px-4">Minuta</th>
                   <th className="py-2.5 px-4">Código / Motivo</th>
-                  <th className="py-2.5 px-4">Descrição</th>
+                  <th className="py-2.5 px-4">Descrição / Auditoria</th>
                   <th className="py-2.5 px-4">Responsável</th>
                   <th className="py-2.5 px-4">Registro</th>
                   <th className="py-2.5 px-4">Status</th>
@@ -164,23 +324,49 @@ export function OcorrenciasScreen({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EEF2F6] text-xs">
-                {data.ocorrencias.map((oc) => {
+                {filteredOccs.map((oc) => {
                   const st = OCORRENCIA_STATUS_META[oc.status];
+                  const isDriver = isDriverOccurrence(oc);
+                  const isEstornada = oc.status === 'estornada';
                   return (
-                    <tr key={oc.id} className="hover:bg-[#FFF7F3]">
+                    <tr
+                      key={oc.id}
+                      className={isEstornada ? 'bg-slate-50/75 text-slate-500' : 'hover:bg-[#FFF7F3]'}
+                    >
                       <td className="py-2.5 px-4 font-mono font-semibold text-[#F26522] whitespace-nowrap">
                         {oc.minutaNumero}
                       </td>
                       <td className="py-2.5 px-4 whitespace-nowrap">
-                        <span className="font-mono text-slate-500 mr-1.5">{oc.codigo}</span>
-                        <span className="font-medium text-[#232E36]">{oc.motivo}</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-slate-500">{oc.codigo}</span>
+                          <span
+                            className={`font-medium ${isEstornada ? 'line-through text-slate-500' : 'text-[#232E36]'}`}
+                          >
+                            {oc.motivo}
+                          </span>
+                          {isDriver && (
+                            <span className="px-1.5 py-0.5 text-[10px] font-bold bg-orange-50 text-[#C2410C] border border-orange-300 rounded">
+                              App Motorista
+                            </span>
+                          )}
+                        </div>
                       </td>
-                      <td className="py-2.5 px-4 text-slate-600 max-w-[260px]">
-                        <div className="truncate">{oc.descricao}</div>
-                        {oc.resolucao && (
-                          <div className="text-[11px] text-emerald-700 truncate">
-                            Solução: {oc.resolucao}
+                      <td className="py-2.5 px-4 text-slate-600 max-w-[300px]">
+                        <div className={`truncate ${isEstornada ? 'line-through text-slate-400' : ''}`}>
+                          {oc.descricao}
+                        </div>
+                        {isEstornada ? (
+                          <div className="text-[11px] text-[#9A3412] mt-0.5">
+                            Estornada{oc.estornadaPor ? ` por ${oc.estornadaPor}` : ''}
+                            {oc.estornadaEm ? ` em ${new Date(oc.estornadaEm).toLocaleString('pt-BR')}` : ''}
+                            {oc.estornadaMotivo ? ` — ${oc.estornadaMotivo}` : ''}
                           </div>
+                        ) : (
+                          oc.resolucao && (
+                            <div className="text-[11px] text-emerald-700 truncate">
+                              Solução: {oc.resolucao}
+                            </div>
+                          )
                         )}
                       </td>
                       <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
@@ -192,34 +378,73 @@ export function OcorrenciasScreen({
                       <td className="py-2.5 px-4 whitespace-nowrap">
                         <StatusText label={st.label} colorClass={st.colorClass} />
                       </td>
-                      <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-2">
-                        {oc.status !== 'resolvida' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setResolving(oc);
-                              setResolucao('');
-                            }}
-                            className="text-emerald-700 hover:underline font-medium cursor-pointer"
-                          >
-                            Resolver
-                          </button>
-                        )}
-                        {oc.status === 'aberta' && (
-                          <button
-                            type="button"
-                            aria-label={`Excluir ocorrência ${oc.minutaNumero}`}
-                            onClick={() =>
-                              void deleteRecord('ocorrencias', oc.id).then(() => {
-                                void onRefresh();
-                                onNotify('Ocorrência excluída.');
-                              })
-                            }
-                            className="text-red-600 hover:text-red-800 inline-flex align-middle cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-2">
+                          {isOcorrenciaAtiva(oc.status) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setResolving(oc);
+                                setResolucao('');
+                              }}
+                              className="text-emerald-700 hover:underline font-medium cursor-pointer"
+                            >
+                              Resolver
+                            </button>
+                          )}
+                          {!isEstornada &&
+                            (canEditDelivered ? (
+                              <>
+                                <button
+                                  type="button"
+                                  title="Corrigir dados da ocorrência"
+                                  onClick={() => setEstornoTarget({ oc, mode: 'corrigir' })}
+                                  className="inline-flex items-center gap-1 text-[#1565C0] hover:underline font-medium cursor-pointer"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                  Corrigir
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Estornar ocorrência e reverter status"
+                                  onClick={() => setEstornoTarget({ oc, mode: 'estornar' })}
+                                  className="inline-flex items-center gap-1 text-[#C2410C] hover:underline font-medium cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  Estornar
+                                </button>
+                              </>
+                            ) : (
+                              <span
+                                title="Somente Admin / Gerência / Proprietário pode corrigir ou estornar"
+                                className="inline-flex items-center gap-0.5 text-slate-400 cursor-not-allowed"
+                              >
+                                <Lock className="w-3.5 h-3.5" />
+                              </span>
+                            ))}
+                          {oc.status === 'aberta' && (
+                            <button
+                              type="button"
+                              aria-label={`Excluir ocorrência ${oc.minutaNumero}`}
+                              onClick={() =>
+                                void deleteRecord('ocorrencias', oc.id)
+                                  .then(() => {
+                                    void onRefresh();
+                                    onNotify('Ocorrência excluída.');
+                                  })
+                                  .catch((err) =>
+                                    onNotify(
+                                      formatFirestoreErrorMessage(err, 'Erro ao excluir ocorrência.'),
+                                      'error',
+                                    ),
+                                  )
+                              }
+                              className="text-red-600 hover:text-red-800 inline-flex align-middle cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -325,6 +550,18 @@ export function OcorrenciasScreen({
           </div>
         </form>
       </ModalShell>
+
+      <EstornoOcorrenciaModal
+        open={Boolean(estornoTarget)}
+        mode={estornoTarget?.mode ?? 'estornar'}
+        ocorrencia={estornoTarget?.oc ?? null}
+        minuta={estornoMinuta}
+        hasOtherActiveOcorrencias={estornoHasOtherActive}
+        busy={saving}
+        onConfirmEstorno={handleConfirmEstorno}
+        onConfirmCorrecao={handleConfirmCorrecao}
+        onClose={() => setEstornoTarget(null)}
+      />
     </div>
   );
 }

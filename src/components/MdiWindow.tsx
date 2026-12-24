@@ -227,7 +227,7 @@ export function MdiWindow({
       </div>
 
       {/* Scrollable Inner Screen Content */}
-      <div className="flex-1 min-h-0 overflow-auto brudam-scroll bg-[#DFE8F3] p-2.5">
+      <div className="flex-1 min-h-0 overflow-auto brudam-scroll bg-[#DFE8F3] p-2">
         {children}
       </div>
 

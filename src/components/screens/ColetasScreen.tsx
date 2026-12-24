@@ -46,6 +46,7 @@ import {
   formatKg,
   generateDocId,
   generateSeqCode,
+  getColetaCancelLock,
   parseNfeBarcode,
   todayISO,
 } from '../../lib/tmsUtils';
@@ -343,6 +344,28 @@ export function ColetasScreen({
     [activeTarget, data.minutas, data.manifestos],
   );
 
+  const activeCancelLock = useMemo(
+    () =>
+      activeTarget
+        ? getColetaCancelLock(activeTarget, data.minutas, data.manifestos)
+        : null,
+    [activeTarget, data.minutas, data.manifestos],
+  );
+  const selectedCancelLock = useMemo(
+    () =>
+      selectedColeta
+        ? getColetaCancelLock(selectedColeta, data.minutas, data.manifestos)
+        : null,
+    [selectedColeta, data.minutas, data.manifestos],
+  );
+  const editingCancelLock = useMemo(
+    () =>
+      editingColeta
+        ? getColetaCancelLock(editingColeta, data.minutas, data.manifestos)
+        : null,
+    [editingColeta, data.minutas, data.manifestos],
+  );
+
   const isEditingTerminalLocked =
     lockedView ||
     Boolean(editingColeta && (editingColeta.status === 'coletada' || editingColeta.status === 'cancelada'));
@@ -419,6 +442,10 @@ export function ColetasScreen({
   const handleSaveForm = async () => {
     if (isEditingTerminalLocked) {
       onNotify('Coleta concluída ou cancelada está bloqueada para edição. Use Copiar Pedido.', 'error');
+      return;
+    }
+    if (editingColeta && form.status === 'cancelada' && editingCancelLock?.locked) {
+      onNotify(editingCancelLock.reason, 'error');
       return;
     }
     if (!form.solicitante.trim() || form.solicitante.trim().length < 2) {
@@ -528,6 +555,13 @@ export function ColetasScreen({
       onNotify('Esta coleta já está finalizada ou cancelada.', 'error');
       return;
     }
+    if (status === 'cancelada') {
+      const lock = getColetaCancelLock(c, data.minutas, data.manifestos);
+      if (lock.locked) {
+        onNotify(lock.reason, 'error');
+        return;
+      }
+    }
     setBusyAction(true);
     try {
       await updateRecord('coletas', c.id, { status, ...(extra || {}) });
@@ -550,6 +584,11 @@ export function ColetasScreen({
   };
 
   const handleDeleteColeta = async (c: Coleta) => {
+    const lock = getColetaCancelLock(c, data.minutas, data.manifestos);
+    if (lock.locked) {
+      onNotify(lock.reason, 'error');
+      return;
+    }
     setBusyAction(true);
     try {
       await deleteRecord('coletas', c.id);
@@ -944,9 +983,14 @@ export function ColetasScreen({
                       <div className="my-0.5 border-t border-[#C4D4E5]" />
                       <button
                         type="button"
-                        disabled={!activeTarget}
+                        disabled={!activeTarget || Boolean(activeCancelLock?.locked)}
+                        title={activeCancelLock?.locked ? activeCancelLock.reason : 'Excluir pedido selecionado'}
                         onClick={() => {
                           setOpenMenu(null);
+                          if (activeCancelLock?.locked) {
+                            onNotify(activeCancelLock.reason, 'error');
+                            return;
+                          }
                           if (activeTarget) {
                             setConfirmState({ kind: 'excluir', coleta: activeTarget });
                           }
@@ -1025,9 +1069,13 @@ export function ColetasScreen({
 
                 <button
                   type="button"
-                  disabled={!activeTarget || activeTarget.status === 'coletada' || activeTarget.status === 'cancelada'}
-                  title="Cancelar Coleta"
+                  disabled={!activeTarget || Boolean(activeCancelLock?.locked)}
+                  title={activeCancelLock?.locked ? activeCancelLock.reason : 'Cancelar Coleta'}
                   onClick={() => {
+                    if (activeCancelLock?.locked) {
+                      onNotify(activeCancelLock.reason, 'error');
+                      return;
+                    }
                     if (activeTarget) setConfirmState({ kind: 'cancelar', coleta: activeTarget });
                   }}
                   className={TOOLBAR_BTN_CLS}
@@ -1140,12 +1188,24 @@ export function ColetasScreen({
                 </button>
                 <button
                   type="button"
-                  title={formOpen ? 'Cancelar edição e voltar para Pesquisa' : 'Cancelar Coleta Selecionada'}
+                  disabled={
+                    !(formOpen && activeTab !== 'pesquisar') &&
+                    (!selectedColeta || Boolean(selectedCancelLock?.locked))
+                  }
+                  title={
+                    formOpen && activeTab !== 'pesquisar'
+                      ? 'Cancelar edição e voltar para Pesquisa'
+                      : selectedCancelLock?.locked
+                        ? selectedCancelLock.reason
+                        : 'Cancelar Coleta Selecionada'
+                  }
                   onClick={() => {
                     if (formOpen && activeTab !== 'pesquisar') {
                       setFormOpen(false);
                       setEditingId(null);
                       setActiveTab('pesquisar');
+                    } else if (selectedColeta && selectedCancelLock?.locked) {
+                      onNotify(selectedCancelLock.reason, 'error');
                     } else if (selectedColeta && canModifySelected) {
                       setConfirmState({ kind: 'cancelar', coleta: selectedColeta });
                     }
@@ -1831,6 +1891,7 @@ export function ColetasScreen({
                     setActiveTab('pesquisar');
                   }}
                   onNotify={onNotify}
+                  cancelLockReason={editingCancelLock?.locked ? editingCancelLock.reason : undefined}
                 />
               </div>
             )}

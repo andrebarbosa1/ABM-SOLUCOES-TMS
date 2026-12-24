@@ -20,6 +20,7 @@ import {
   formatKg,
   generateDocId,
   generateSeqCode,
+  getColetaCancelLock,
   todayISO,
 } from '../../lib/tmsUtils';
 import { bumpWorkspaceCounter, createRecord, updateRecord } from '../../lib/tmsService';
@@ -1191,11 +1192,21 @@ export function AgendamentoColetasView({
       onNotify('Selecione ao menos um agendamento.', 'error');
       return;
     }
-    const eligible = data.coletas.filter(
+    const candidates = data.coletas.filter(
       (c) => selectedIds.includes(c.id) && c.status !== next && c.status !== 'coletada',
     );
+    const eligible =
+      next === 'cancelada'
+        ? candidates.filter((c) => !getColetaCancelLock(c, data.minutas, data.manifestos).locked)
+        : candidates;
+    const blockedCount = candidates.length - eligible.length;
     if (eligible.length === 0) {
-      onNotify('Nenhuma coleta elegível para essa alteração de status.');
+      onNotify(
+        blockedCount > 0
+          ? 'As coletas selecionadas já estão em trânsito ou vinculadas a documento/viagem e não podem ser canceladas.'
+          : 'Nenhuma coleta elegível para essa alteração de status.',
+        blockedCount > 0 ? 'error' : 'success',
+      );
       setSelectedIds([]);
       return;
     }
@@ -1205,7 +1216,7 @@ export function AgendamentoColetasView({
       setSelectedIds([]);
       onNotify(
         next === 'cancelada'
-          ? `${eligible.length} coleta(s) desabilitada(s).`
+          ? `${eligible.length} coleta(s) desabilitada(s).${blockedCount > 0 ? ` ${blockedCount} protegida(s) (em trânsito/vinculada).` : ''}`
           : next === 'agendada'
             ? `${eligible.length} coleta(s) habilitada(s).`
             : `${eligible.length} coleta(s) gerada(s) como pendentes.`,

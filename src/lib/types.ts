@@ -54,7 +54,7 @@ export type CotacaoStatus =
   | 'perdida'
   | 'convertida';
 export type CotacaoApprovalChannel = 'whatsapp' | 'email' | 'manual';
-export type OcorrenciaStatus = 'aberta' | 'em_tratativa' | 'resolvida';
+export type OcorrenciaStatus = 'aberta' | 'em_tratativa' | 'resolvida' | 'estornada';
 export type OcorrenciaEtapaCrm =
   | 'nova'
   | 'em_analise'
@@ -482,6 +482,10 @@ export interface Ocorrencia {
   slaLimite?: string;
   canalContato?: CrmCanalContato;
   clienteNome?: string;
+  origem?: 'motorista' | 'interno' | '';
+  estornadaMotivo?: string;
+  estornadaPor?: string;
+  estornadaEm?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

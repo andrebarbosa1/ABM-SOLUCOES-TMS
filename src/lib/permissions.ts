@@ -48,7 +48,7 @@ export const ROLE_META: Record<
     label: 'Operacional',
     description: 'Minutas, CT-e, coletas, manifestos, viagens, rastreamento e cadastros básicos.',
     colorClass: 'bg-orange-50 text-[#C2410C] border-orange-300',
-    defaultScreens: ['000', '001', '126', '127', '129', '130', '131', '382', '410', '437', '450', '510'],
+    defaultScreens: ['001', '126', '127', '129', '130', '131', '382', '410', '437', '450', '510'],
   },
   comercial: {
     label: 'Comercial / CRM',
@@ -64,9 +64,9 @@ export const ROLE_META: Record<
   },
   financeiro: {
     label: 'Financeiro',
-    description: 'Contas a receber, contas a pagar, fechamento, dashboard e consulta de clientes.',
+    description: 'Contas a receber, contas a pagar, fechamento e consulta de clientes.',
     colorClass: 'bg-emerald-50 text-emerald-800 border-emerald-300',
-    defaultScreens: ['000', '610', '620', '630', '410', '210', '126'],
+    defaultScreens: ['610', '620', '630', '410', '210', '126'],
   },
   frota: {
     label: 'Frota & Manutenção',
@@ -112,6 +112,13 @@ export function resolveLoginEmail(rawIdentifier: string): string {
   return userPart ? `${userPart}@${USERNAME_EMAIL_DOMAIN}` : '';
 }
 
+export function canAccessGerencia(
+  role?: AppUserRole | null,
+  isOwner?: boolean,
+): boolean {
+  return Boolean(isOwner || role === 'admin' || role === 'gerente');
+}
+
 export function getEffectiveScreens(
   profile: Pick<AppUser, 'cargo' | 'permissoesExtras' | 'permissoesBloqueadas'> | null,
   isWorkspaceOwner: boolean,
@@ -124,6 +131,9 @@ export function getEffectiveScreens(
   }
   for (const blocked of profile.permissoesBloqueadas ?? []) {
     base.delete(blocked);
+  }
+  if (!canAccessGerencia(profile.cargo, isWorkspaceOwner)) {
+    base.delete('000');
   }
   return ALL_SCREEN_CODES.filter((code) => base.has(code));
 }

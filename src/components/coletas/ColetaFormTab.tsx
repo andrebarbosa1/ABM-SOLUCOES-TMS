@@ -53,6 +53,7 @@ export function ColetaFormTab({
   onConvertToCte,
   onCancel,
   onNotify,
+  cancelLockReason,
 }: {
   form: ColetaFormState;
   onChange: (patch: Partial<ColetaFormState>) => void;
@@ -70,6 +71,7 @@ export function ColetaFormTab({
   onConvertToCte?: () => void;
   onCancel: () => void;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
+  cancelLockReason?: string;
 }) {
   const [lookupTarget, setLookupTarget] = useState<LookupTarget>(null);
   const [participanteTab, setParticipanteTab] = useState<0 | 1 | 2>(0);
@@ -313,7 +315,14 @@ export function ColetaFormTab({
             <option value="agendada">Ag. Distribuição</option>
             <option value="em_rota">Em Trânsito</option>
             <option value="coletada">Concluído (Coletada)</option>
-            <option value="cancelada">Cancelado</option>
+            <option
+              value="cancelada"
+              disabled={Boolean(cancelLockReason) && form.status !== 'cancelada'}
+            >
+              {cancelLockReason && form.status !== 'cancelada'
+                ? 'Cancelado (bloqueado)'
+                : 'Cancelado'}
+            </option>
           </select>
         </div>
         <div>

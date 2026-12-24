@@ -9,12 +9,14 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  ChevronUp,
   Clock,
   Download,
   Eraser,
   FileSpreadsheet,
   FileText,
   Filter,
+  FolderOpen,
   GitFork,
   Layers,
   Lock,
@@ -26,6 +28,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Star,
   Tag,
   Truck,
@@ -51,6 +54,7 @@ import {
   formatTimestampBR,
   generateDocId,
   generateSeqCode,
+  isOcorrenciaAtiva,
   MANIFESTO_STATUS_META,
   MINUTA_STATUS_META,
   todayISO,
@@ -211,6 +215,7 @@ export function ControleViagensScreen({
   const [activeTab, setActiveTab] = useState<ViagemTab>('pesquisar');
   const [selectedId, setSelectedId] = useState<string | null>(data.manifestos[0]?.id ?? null);
   const [detailsOpen, setDetailsOpen] = useState(true);
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
 
   // Filtros (alinhados com a imagem de Controle de Viagens)
   const [ano, setAno] = useState(String(new Date().getFullYear()));
@@ -546,9 +551,9 @@ export function ControleViagensScreen({
     const rows: CarregamentoRow[] = [];
 
     for (const min of selectedDocs) {
-      const occ = data.ocorrencias.find((o) => o.minutaId === min.id && o.status !== 'resolvida')
+      const occ = data.ocorrencias.find((o) => o.minutaId === min.id && isOcorrenciaAtiva(o.status))
         ?? data.ocorrencias.find((o) => o.minutaId === min.id);
-      const hasOpenOcc = Boolean(occ && occ.status !== 'resolvida');
+      const hasOpenOcc = Boolean(occ && isOcorrenciaAtiva(occ.status));
       const isPendingOcc = min.status !== 'entregue' && min.status !== 'cancelada' && (min.status === 'ocorrencia' || hasOpenOcc);
       const statusIcon: CarregamentoRow['statusIcon'] =
         min.status === 'entregue'
@@ -1102,25 +1107,291 @@ export function ControleViagensScreen({
         })}
       </div>
 
-      {/* CONTEÚDO DA ABA 1: PESQUISAR (idêntica à imagem do Controle de Viagens) */}
+      {/* CONTEÚDO DA ABA 1: PESQUISAR (compacto e direto) */}
       {activeTab === 'pesquisar' && (
         <div className="bg-[#EEF3F8]">
-          {/* Bloco de Filtros (esquerda) + Opções (direita) */}
-          <div className="p-2.5 grid grid-cols-1 xl:grid-cols-12 gap-2.5 border-b border-[#C6D1DC]">
-            {/* Filtros */}
-            <fieldset className="xl:col-span-8 border border-[#B8C5D3] rounded-sm p-2.5 bg-[#E6EDF5]">
-              <legend className="px-1.5 text-[10px] font-bold text-[#232E36] inline-flex items-center gap-1">
-                <Filter className="w-3 h-3 text-[#F26522]" /> Filtros
-              </legend>
+          {/* Barra principal de filtros enxuta + botão "Mais filtros" */}
+          <div className="p-2 border-b border-[#C6D1DC] bg-[#E6EDF5] space-y-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-12 gap-1.5 items-end">
+              <div className="lg:col-span-2">
+                <label className={labelCls}>Número:</label>
+                <input
+                  value={numero}
+                  onChange={(e) => setNumero(e.target.value)}
+                  className={`${compactInputCls} font-mono`}
+                  placeholder="MDF-..."
+                />
+              </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
+              <div className="lg:col-span-2">
+                <label className={labelCls}>Status:</label>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+                  className={compactInputCls}
+                >
+                  <option value="ativas">Ativas</option>
+                  <option value="todas">Todas</option>
+                  <option value="aberto">Pré-Viagem</option>
+                  <option value="em_viagem">Em Trânsito</option>
+                  <option value="encerrado">Finalizada</option>
+                  <option value="cancelado">Cancelada</option>
+                </select>
+              </div>
+
+              <div className="lg:col-span-2 relative">
+                <label className={labelCls}>Tipo de viagem:</label>
+                <div className="flex items-stretch">
+                  <button
+                    type="button"
+                    onClick={openTipoPopup}
+                    className={`${compactInputCls} rounded-r-none text-left truncate flex items-center justify-between gap-1 cursor-pointer ${
+                      tiposViagemSelected.length > 0 ? 'font-semibold text-[#1565C0]' : ''
+                    }`}
+                    title={
+                      tiposViagemSelected.length > 0
+                        ? `Tipos selecionados: ${tiposViagemSelected.join(', ')}`
+                        : 'Selecionar tipos de viagem'
+                    }
+                  >
+                    <span className="truncate">
+                      {tiposViagemSelected.length === 0
+                        ? 'Todos...'
+                        : tiposViagemSelected.join(', ')}
+                    </span>
+                    <ChevronDown className="w-3 h-3 text-slate-600 shrink-0" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTiposViagemSelected([]);
+                      setTipoDraftSelected([]);
+                      setTipoPopupOpen(false);
+                    }}
+                    title="Limpar tipos de viagem"
+                    className="px-1.5 border border-l-0 border-[#B8C5D3] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-sm cursor-pointer flex items-center"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+
+                {tipoPopupOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-30"
+                      onClick={() => setTipoPopupOpen(false)}
+                    />
+                    <div className="absolute left-0 sm:left-auto sm:right-0 top-full mt-0.5 z-40 w-[390px] max-w-[92vw] bg-[#E6EDF5] border-2 border-[#94A8BF] shadow-xl rounded-sm p-2">
+                      <div className="grid grid-cols-[1fr_34px_1fr] gap-1.5 items-stretch">
+                        <div className="flex flex-col">
+                          <span className="text-[10px] font-semibold text-[#232E36] mb-1">
+                            Opções:
+                          </span>
+                          <div className="bg-white border border-[#94A8BF] h-[165px] overflow-y-auto text-[11px] select-none">
+                            {tipoAvailableOptions.length === 0 ? (
+                              <div className="p-2 text-[10px] text-slate-400 italic">
+                                Todas selecionadas
+                              </div>
+                            ) : (
+                              tipoAvailableOptions.map((opt) => {
+                                const active = tipoLeftActive.includes(opt);
+                                return (
+                                  <button
+                                    key={opt}
+                                    type="button"
+                                    onClick={(e) => toggleLeftActive(opt, e.ctrlKey || e.metaKey)}
+                                    onDoubleClick={() => {
+                                      setTipoDraftSelected((prev) =>
+                                        Array.from(new Set([...prev, opt])),
+                                      );
+                                      setTipoLeftActive([]);
+                                    }}
+                                    className={`w-full text-left px-2 py-1 cursor-pointer block ${
+                                      active
+                                        ? 'bg-[#0078D7] text-white font-semibold'
+                                        : 'text-[#1E293B] hover:bg-[#E8F2FC]'
+                                    }`}
+                                  >
+                                    {opt}
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col items-center justify-center gap-1 pt-4">
+                          <button
+                            type="button"
+                            onClick={confirmTiposPopup}
+                            title="Aplicar seleção"
+                            className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-emerald-50 border border-[#94A8BF] rounded-sm text-emerald-700 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={moveTiposLeft}
+                            disabled={tipoDraftSelected.length === 0}
+                            title="Remover selecionado(s)"
+                            className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-sm text-[#334155] disabled:opacity-40 cursor-pointer"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={moveTiposRight}
+                            disabled={tipoAvailableOptions.length === 0}
+                            title="Adicionar selecionado(s)"
+                            className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-blue-50 border border-[#94A8BF] rounded-sm text-[#1565C0] disabled:opacity-40 cursor-pointer"
+                          >
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={moveAllTiposLeft}
+                            disabled={tipoDraftSelected.length === 0}
+                            title="Remover todos"
+                            className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-sm text-[#334155] disabled:opacity-40 cursor-pointer"
+                          >
+                            <ChevronsLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={moveAllTiposRight}
+                            disabled={tipoAvailableOptions.length === 0}
+                            title="Adicionar todos"
+                            className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-blue-50 border border-[#94A8BF] rounded-sm text-[#1565C0] disabled:opacity-40 cursor-pointer"
+                          >
+                            <ChevronsRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="flex flex-col">
+                          <span className="text-[10px] font-semibold text-[#232E36] mb-1">
+                            Filtrar estes:
+                          </span>
+                          <div className="bg-white border border-[#94A8BF] h-[165px] overflow-y-auto text-[11px] select-none">
+                            {tipoDraftSelected.length === 0 ? (
+                              <div className="p-2 text-[10px] text-slate-400 italic">
+                                Todos os tipos
+                              </div>
+                            ) : (
+                              tipoDraftSelected.map((opt) => {
+                                const active = tipoRightActive.includes(opt);
+                                return (
+                                  <button
+                                    key={opt}
+                                    type="button"
+                                    onClick={(e) => toggleRightActive(opt, e.ctrlKey || e.metaKey)}
+                                    onDoubleClick={() => {
+                                      setTipoDraftSelected((prev) =>
+                                        prev.filter((x) => x !== opt),
+                                      );
+                                      setTipoRightActive([]);
+                                    }}
+                                    className={`w-full text-left px-2 py-1 cursor-pointer block ${
+                                      active
+                                        ? 'bg-[#0078D7] text-white font-semibold'
+                                        : 'text-[#1E293B] hover:bg-[#E8F2FC]'
+                                    }`}
+                                  >
+                                    {opt}
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="lg:col-span-2">
+                <label className={labelCls}>Veículo:</label>
+                <select
+                  value={veiculoFilter}
+                  onChange={(e) => setVeiculoFilter(e.target.value)}
+                  className={`${compactInputCls} font-mono`}
+                >
+                  <option value="">Todos...</option>
+                  {data.vehicles.map((v) => (
+                    <option key={v.id} value={v.placa}>
+                      {v.placa}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="lg:col-span-2">
+                <label className={labelCls}>Motorista:</label>
+                <select
+                  value={motoristaFilter}
+                  onChange={(e) => setMotoristaFilter(e.target.value)}
+                  className={compactInputCls}
+                >
+                  <option value="">Todos...</option>
+                  {data.drivers.map((d) => (
+                    <option key={d.id} value={d.nome}>
+                      {d.nome}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="lg:col-span-2 flex items-end justify-end">
+                {(() => {
+                  const extraCount = [
+                    Boolean(nrDocumento.trim()),
+                    Boolean(periodoDe),
+                    Boolean(periodoAte),
+                    Boolean(filialOrigem),
+                    Boolean(filialDestino),
+                    Boolean(municipioOrigem.trim()),
+                    Boolean(municipioDestino.trim()),
+                    smpFilter !== 'todas',
+                    optSomentePreViagem,
+                    optComCiot,
+                    optComTerceiro,
+                    optFiltrarPeriodo !== 'todos',
+                    optMotoristaStatus !== 'todos',
+                    ano !== String(new Date().getFullYear()),
+                  ].filter(Boolean).length;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setMoreFiltersOpen((v) => !v)}
+                      className={`w-full h-[26px] px-2 inline-flex items-center justify-center gap-1 text-[11px] font-semibold rounded-sm border cursor-pointer transition-colors ${
+                        moreFiltersOpen || extraCount > 0
+                          ? 'bg-[#FFF3EB] border-[#F26522] text-[#B8450D]'
+                          : 'bg-white border-[#B8C5D3] text-[#232E36] hover:bg-slate-50'
+                      }`}
+                    >
+                      <SlidersHorizontal className="w-3 h-3 shrink-0" />
+                      <span>Mais filtros</span>
+                      {extraCount > 0 && (
+                        <span className="px-1 rounded-sm bg-[#F26522] text-white text-[9px] font-bold">
+                          {extraCount}
+                        </span>
+                      )}
+                      {moreFiltersOpen ? (
+                        <ChevronUp className="w-3 h-3 shrink-0" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3 shrink-0" />
+                      )}
+                    </button>
+                  );
+                })()}
+              </div>
+            </div>
+
+            {moreFiltersOpen && (
+              <div className="pt-2 border-t border-[#C6D1DC] grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-1.5 text-[11px]">
                 <div>
                   <label className={labelCls}>Ano:</label>
                   <input value={ano} onChange={(e) => setAno(e.target.value)} className={`${compactInputCls} font-mono`} placeholder="2026" />
-                </div>
-                <div>
-                  <label className={labelCls}>Número:</label>
-                  <input value={numero} onChange={(e) => setNumero(e.target.value)} className={`${compactInputCls} font-mono`} placeholder="MDF-..." />
                 </div>
                 <div>
                   <label className={labelCls}>Tipo docto:</label>
@@ -1143,319 +1414,106 @@ export function ControleViagensScreen({
                   <label className={labelCls}>até:</label>
                   <input type="date" value={periodoAte} onChange={(e) => setPeriodoAte(e.target.value)} className={`${compactInputCls} font-mono`} />
                 </div>
-
-                <div className="sm:col-span-2">
-                  <label className={labelCls}>Filial origem:</label>
-                  <select value={filialOrigem} onChange={(e) => setFilialOrigem(e.target.value)} className={compactInputCls}>
-                    <option value="">Todos...</option>
-                    {origensUnicas.map((o) => <option key={o} value={o}>{o}</option>)}
-                  </select>
-                </div>
-                <div className="sm:col-span-2">
-                  <label className={labelCls}>Filial destino:</label>
-                  <select value={filialDestino} onChange={(e) => setFilialDestino(e.target.value)} className={compactInputCls}>
-                    <option value="">Todos...</option>
-                    {destinosUnicos.map((d) => <option key={d} value={d}>{d}</option>)}
-                  </select>
-                </div>
-                <div className="sm:col-span-2">
+                <div>
                   <label className={labelCls}>Status SMP:</label>
                   <select value={smpFilter} onChange={(e) => setSmpFilter(e.target.value as typeof smpFilter)} className={compactInputCls}>
                     <option value="todas">Todas...</option>
                     <option value="aprovada">Aprovada (CIOT OK)</option>
-                    <option value="aguardando">Aguardando Monitoramento</option>
+                    <option value="aguardando">Aguardando Monitor.</option>
                     <option value="pendente">Pendente / N/A</option>
                     <option value="recusada">Recusada</option>
                   </select>
                 </div>
-
-                <div className="sm:col-span-2">
-                  <label className={labelCls}>Município Origem:</label>
+                <div>
+                  <label className={labelCls}>Filial origem:</label>
+                  <select value={filialOrigem} onChange={(e) => setFilialOrigem(e.target.value)} className={compactInputCls}>
+                    <option value="">Todas...</option>
+                    {origensUnicas.map((o) => <option key={o} value={o}>{o}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className={labelCls}>Filial destino:</label>
+                  <select value={filialDestino} onChange={(e) => setFilialDestino(e.target.value)} className={compactInputCls}>
+                    <option value="">Todas...</option>
+                    {destinosUnicos.map((d) => <option key={d} value={d}>{d}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className={labelCls}>Munic. Origem:</label>
                   <input value={municipioOrigem} onChange={(e) => setMunicipioOrigem(e.target.value)} placeholder="Todos..." className={compactInputCls} />
                 </div>
-                <div className="sm:col-span-2">
-                  <label className={labelCls}>Município Destino:</label>
+                <div>
+                  <label className={labelCls}>Munic. Destino:</label>
                   <input value={municipioDestino} onChange={(e) => setMunicipioDestino(e.target.value)} placeholder="Todos..." className={compactInputCls} />
                 </div>
-                <div className="sm:col-span-2">
-                  <label className={labelCls}>Motorista:</label>
-                  <select value={motoristaFilter} onChange={(e) => setMotoristaFilter(e.target.value)} className={compactInputCls}>
-                    <option value="">Todos...</option>
-                    {data.drivers.map((d) => <option key={d.id} value={d.nome}>{d.nome}</option>)}
-                  </select>
+                <div className="col-span-2 flex flex-wrap items-end gap-x-3 gap-y-1 pb-1">
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="checkbox" checked={optSomentePreViagem} onChange={(e) => setOptSomentePreViagem(e.target.checked)} className="accent-[#F26522]" />
+                    Pré-Viagem
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="checkbox" checked={optComCiot} onChange={(e) => setOptComCiot(e.target.checked)} className="accent-[#F26522]" />
+                    Com CIOT
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="checkbox" checked={optComTerceiro} onChange={(e) => setOptComTerceiro(e.target.checked)} className="accent-[#F26522]" />
+                    Terceiro
+                  </label>
                 </div>
-
-                <div className="sm:col-span-2">
-                  <label className={labelCls}>Veículo / Placa:</label>
-                  <select value={veiculoFilter} onChange={(e) => setVeiculoFilter(e.target.value)} className={`${compactInputCls} font-mono`}>
-                    <option value="">Todos...</option>
-                    {data.vehicles.map((v) => <option key={v.id} value={v.placa}>{v.placa} · {v.tipoVeiculo}</option>)}
-                  </select>
-                </div>
-                <div className="sm:col-span-2">
-                  <label className={labelCls}>Status:</label>
-                  <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)} className={compactInputCls}>
-                    <option value="ativas">Montadas e Em Trânsito</option>
-                    <option value="todas">Todas...</option>
-                    <option value="aberto">Pré-Viagem / Montada</option>
-                    <option value="em_viagem">Em Trânsito</option>
-                    <option value="encerrado">Finalizada</option>
-                    <option value="cancelado">Cancelada</option>
-                  </select>
-                </div>
-                <div className="sm:col-span-2 relative">
-                  <label className={labelCls}>Tipos de viagem:</label>
-                  <div className="flex items-stretch">
-                    <button
-                      type="button"
-                      onClick={openTipoPopup}
-                      className={`${compactInputCls} rounded-r-none text-left truncate flex items-center justify-between gap-1 cursor-pointer ${
-                        tiposViagemSelected.length > 0 ? 'font-semibold text-[#1565C0]' : ''
-                      }`}
-                      title={
-                        tiposViagemSelected.length > 0
-                          ? `Tipos selecionados: ${tiposViagemSelected.join(', ')}`
-                          : 'Selecionar tipos de viagem'
-                      }
-                    >
-                      <span className="truncate">
-                        {tiposViagemSelected.length === 0
-                          ? 'Todos...'
-                          : tiposViagemSelected.join(', ')}
-                      </span>
-                      <ChevronDown className="w-3 h-3 text-slate-600 shrink-0" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTiposViagemSelected([]);
-                        setTipoDraftSelected([]);
-                        setTipoPopupOpen(false);
-                      }}
-                      title="Limpar tipos de viagem"
-                      className="px-1.5 border border-l-0 border-[#B8C5D3] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-sm cursor-pointer flex items-center"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
+                <div className="col-span-2 sm:col-span-4 lg:col-span-6 pt-1 border-t border-[#D2DCE8] flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="font-semibold text-slate-600">Período:</span>
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input type="radio" name="fp" checked={optFiltrarPeriodo === 'todos'} onChange={() => setOptFiltrarPeriodo('todos')} className="accent-[#1565C0]" />
+                      Todas datas
+                    </label>
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input type="radio" name="fp" checked={optFiltrarPeriodo === 'saida'} onChange={() => setOptFiltrarPeriodo('saida')} className="accent-[#1565C0]" />
+                      Previsão Partida
+                    </label>
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input type="radio" name="fp" checked={optFiltrarPeriodo === 'inclusao'} onChange={() => setOptFiltrarPeriodo('inclusao')} className="accent-[#1565C0]" />
+                      Inclusão
+                    </label>
                   </div>
-
-                  {tipoPopupOpen && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-30"
-                        onClick={() => setTipoPopupOpen(false)}
-                      />
-                      <div className="absolute right-0 top-full mt-0.5 z-40 w-[390px] max-w-[92vw] bg-[#E6EDF5] border-2 border-[#94A8BF] shadow-xl rounded-sm p-2">
-                        <div className="grid grid-cols-[1fr_34px_1fr] gap-1.5 items-stretch">
-                          <div className="flex flex-col">
-                            <span className="text-[10px] font-semibold text-[#232E36] mb-1">
-                              Opções:
-                            </span>
-                            <div className="bg-white border border-[#94A8BF] h-[165px] overflow-y-auto text-[11px] select-none">
-                              {tipoAvailableOptions.length === 0 ? (
-                                <div className="p-2 text-[10px] text-slate-400 italic">
-                                  Todas selecionadas
-                                </div>
-                              ) : (
-                                tipoAvailableOptions.map((opt) => {
-                                  const active = tipoLeftActive.includes(opt);
-                                  return (
-                                    <button
-                                      key={opt}
-                                      type="button"
-                                      onClick={(e) => toggleLeftActive(opt, e.ctrlKey || e.metaKey)}
-                                      onDoubleClick={() => {
-                                        setTipoDraftSelected((prev) =>
-                                          Array.from(new Set([...prev, opt])),
-                                        );
-                                        setTipoLeftActive([]);
-                                      }}
-                                      className={`w-full text-left px-2 py-1 cursor-pointer block ${
-                                        active
-                                          ? 'bg-[#0078D7] text-white font-semibold'
-                                          : 'text-[#1E293B] hover:bg-[#E8F2FC]'
-                                      }`}
-                                    >
-                                      {opt}
-                                    </button>
-                                  );
-                                })
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="flex flex-col items-center justify-center gap-1 pt-4">
-                            <button
-                              type="button"
-                              onClick={confirmTiposPopup}
-                              title="Aplicar seleção"
-                              className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-emerald-50 border border-[#94A8BF] rounded-sm text-emerald-700 cursor-pointer"
-                            >
-                              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={moveTiposLeft}
-                              disabled={tipoDraftSelected.length === 0}
-                              title="Remover selecionado(s)"
-                              className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-sm text-[#334155] disabled:opacity-40 cursor-pointer"
-                            >
-                              <ChevronLeft className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={moveTiposRight}
-                              disabled={tipoAvailableOptions.length === 0}
-                              title="Adicionar selecionado(s)"
-                              className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-blue-50 border border-[#94A8BF] rounded-sm text-[#1565C0] disabled:opacity-40 cursor-pointer"
-                            >
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={moveAllTiposLeft}
-                              disabled={tipoDraftSelected.length === 0}
-                              title="Remover todos"
-                              className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-sm text-[#334155] disabled:opacity-40 cursor-pointer"
-                            >
-                              <ChevronsLeft className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={moveAllTiposRight}
-                              disabled={tipoAvailableOptions.length === 0}
-                              title="Adicionar todos"
-                              className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-blue-50 border border-[#94A8BF] rounded-sm text-[#1565C0] disabled:opacity-40 cursor-pointer"
-                            >
-                              <ChevronsRight className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-
-                          <div className="flex flex-col">
-                            <span className="text-[10px] font-semibold text-[#232E36] mb-1">
-                              Filtrar estes:
-                            </span>
-                            <div className="bg-white border border-[#94A8BF] h-[165px] overflow-y-auto text-[11px] select-none">
-                              {tipoDraftSelected.length === 0 ? (
-                                <div className="p-2 text-[10px] text-slate-400 italic">
-                                  Todos os tipos
-                                </div>
-                              ) : (
-                                tipoDraftSelected.map((opt) => {
-                                  const active = tipoRightActive.includes(opt);
-                                  return (
-                                    <button
-                                      key={opt}
-                                      type="button"
-                                      onClick={(e) => toggleRightActive(opt, e.ctrlKey || e.metaKey)}
-                                      onDoubleClick={() => {
-                                        setTipoDraftSelected((prev) =>
-                                          prev.filter((x) => x !== opt),
-                                        );
-                                        setTipoRightActive([]);
-                                      }}
-                                      className={`w-full text-left px-2 py-1 cursor-pointer block ${
-                                        active
-                                          ? 'bg-[#0078D7] text-white font-semibold'
-                                          : 'text-[#1E293B] hover:bg-[#E8F2FC]'
-                                      }`}
-                                    >
-                                      {opt}
-                                    </button>
-                                  );
-                                })
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </>
-                  )}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="font-semibold text-slate-600">Motorista:</span>
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input type="radio" name="fm" checked={optMotoristaStatus === 'todos'} onChange={() => setOptMotoristaStatus('todos')} className="accent-[#1565C0]" />
+                      Todos
+                    </label>
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input type="radio" name="fm" checked={optMotoristaStatus === 'ativo'} onChange={() => setOptMotoristaStatus('ativo')} className="accent-[#1565C0]" />
+                      Liberado
+                    </label>
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input type="radio" name="fm" checked={optMotoristaStatus === 'em_viagem'} onChange={() => setOptMotoristaStatus('em_viagem')} className="accent-[#1565C0]" />
+                      Em viagem
+                    </label>
+                  </div>
                 </div>
               </div>
-            </fieldset>
-
-            {/* Opções */}
-            <fieldset className="xl:col-span-4 border border-[#B8C5D3] rounded-sm p-2.5 bg-[#E6EDF5] space-y-2 text-[11px] text-[#232E36]">
-              <legend className="px-1.5 text-[10px] font-bold text-[#232E36]">Opções</legend>
-
-              <div className="flex flex-wrap gap-x-4 gap-y-1">
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" checked={optSomentePreViagem} onChange={(e) => setOptSomentePreViagem(e.target.checked)} className="accent-[#F26522]" />
-                  Pré-Viagem
-                </label>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" checked={optComCiot} onChange={(e) => setOptComCiot(e.target.checked)} className="accent-[#F26522]" />
-                  Com CIOT
-                </label>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" checked={optComTerceiro} onChange={(e) => setOptComTerceiro(e.target.checked)} className="accent-[#F26522]" />
-                  Frete Terceiro
-                </label>
-              </div>
-
-              <div className="border-t border-[#C6D1DC] pt-1.5">
-                <div className="text-[10px] font-semibold text-slate-600 mb-1">Filtrar Período:</div>
-                <div className="flex flex-wrap gap-x-3 gap-y-1">
-                  <label className="inline-flex items-center gap-1 cursor-pointer">
-                    <input type="radio" name="fp" checked={optFiltrarPeriodo === 'todos'} onChange={() => setOptFiltrarPeriodo('todos')} className="accent-[#1565C0]" />
-                    Todas datas
-                  </label>
-                  <label className="inline-flex items-center gap-1 cursor-pointer">
-                    <input type="radio" name="fp" checked={optFiltrarPeriodo === 'saida'} onChange={() => setOptFiltrarPeriodo('saida')} className="accent-[#1565C0]" />
-                    Previsão Partida
-                  </label>
-                  <label className="inline-flex items-center gap-1 cursor-pointer">
-                    <input type="radio" name="fp" checked={optFiltrarPeriodo === 'inclusao'} onChange={() => setOptFiltrarPeriodo('inclusao')} className="accent-[#1565C0]" />
-                    Inclusão da Viagem
-                  </label>
-                </div>
-              </div>
-
-              <div className="border-t border-[#C6D1DC] pt-1.5">
-                <div className="text-[10px] font-semibold text-slate-600 mb-1">Filtrar motorista:</div>
-                <div className="flex flex-wrap gap-x-3 gap-y-1">
-                  <label className="inline-flex items-center gap-1 cursor-pointer">
-                    <input type="radio" name="fm" checked={optMotoristaStatus === 'todos'} onChange={() => setOptMotoristaStatus('todos')} className="accent-[#1565C0]" />
-                    Todos
-                  </label>
-                  <label className="inline-flex items-center gap-1 cursor-pointer">
-                    <input type="radio" name="fm" checked={optMotoristaStatus === 'ativo'} onChange={() => setOptMotoristaStatus('ativo')} className="accent-[#1565C0]" />
-                    Liberado
-                  </label>
-                  <label className="inline-flex items-center gap-1 cursor-pointer">
-                    <input type="radio" name="fm" checked={optMotoristaStatus === 'em_viagem'} onChange={() => setOptMotoristaStatus('em_viagem')} className="accent-[#1565C0]" />
-                    Em viagem
-                  </label>
-                </div>
-              </div>
-            </fieldset>
+            )}
           </div>
 
-          {/* Grade densa de viagens (colunas idênticas à foto!) */}
-          <div className="bg-white min-h-[290px] overflow-x-auto">
+          {/* Grade enxuta e legível de 7 colunas (cabe sem rolagem horizontal) */}
+          <div className="bg-white min-h-[250px] overflow-x-auto">
             <table className="w-full text-left border-collapse text-[11px]">
               <thead className="bg-[#232E36] text-white sticky top-0">
                 <tr>
-                  <th className="py-1.5 px-2 text-center w-9 border-r border-white/10" title="Status da Viagem">S</th>
-                  <th className="py-1.5 px-2 text-center w-10 border-r border-white/10" title="Status SMP / Monitoramento">SMP</th>
-                  <th className="py-1.5 px-2.5 border-r border-white/10">Placas / Veículo</th>
-                  <th className="py-1.5 px-2.5 border-r border-white/10">Motorista</th>
-                  <th className="py-1.5 px-2.5 border-r border-white/10">Tipo Viagem</th>
-                  <th className="py-1.5 px-2.5 border-r border-white/10">Número</th>
-                  <th className="py-1.5 px-2.5 border-r border-white/10">Filial Origem</th>
-                  <th className="py-1.5 px-2.5 border-r border-white/10">Filial Destino</th>
-                  <th className="py-1.5 px-2.5 border-r border-white/10">Usuário incluiu</th>
-                  <th className="py-1.5 px-2.5 border-r border-white/10">Linha</th>
-                  <th className="py-1.5 px-2.5 border-r border-white/10">Data inclusão</th>
-                  <th className="py-1.5 px-2.5 border-r border-white/10">Chegada Efetiva</th>
-                  <th className="py-1.5 px-2.5">Usuário alterou</th>
+                  <th className="py-1.5 px-2 border-r border-white/10">Viagem</th>
+                  <th className="py-1.5 px-2 border-r border-white/10">Tipo</th>
+                  <th className="py-1.5 px-2 border-r border-white/10">Veículo / Motorista</th>
+                  <th className="py-1.5 px-2 border-r border-white/10">Rota</th>
+                  <th className="py-1.5 px-2 border-r border-white/10">Saída / Previsão</th>
+                  <th className="py-1.5 px-2 border-r border-white/10">Status</th>
+                  <th className="py-1.5 px-2 text-right w-[108px]">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
                 {filteredViagens.length === 0 ? (
                   <tr>
-                    <td colSpan={13} className="py-14 px-6 text-center text-slate-500 text-xs">
+                    <td colSpan={7} className="py-12 px-6 text-center text-slate-500 text-xs">
                       Nenhuma viagem encontrada para os filtros selecionados
                       {tiposViagemSelected.length > 0 && (
                         <span className="block mt-1 font-semibold text-[#1565C0]">
@@ -1497,10 +1555,28 @@ export function ControleViagensScreen({
                     const tipoLabel = getTipoViagem(m);
                     const coletasCount = getLinkedColetas(m).length;
                     const totalDocsTrip = m.minutaIds.length + coletasCount;
+                    const idSet = new Set(m.minutaIds);
+                    const openOccCount = data.ocorrencias.filter(
+                      (o) => idSet.has(o.minutaId) && isOcorrenciaAtiva(o.status),
+                    ).length;
+                    const occDocCount = data.minutas.filter(
+                      (d) => idSet.has(d.id) && d.status === 'ocorrencia',
+                    ).length;
+                    const pendingOccCount = Math.max(openOccCount, occDocCount);
+                    const entCount = data.minutas.filter((d) => idSet.has(d.id) && d.status === 'entregue').length;
+                    const hasOpenOccTrip = pendingOccCount > 0;
+                    const previsaoLabel =
+                      meta?.chegadaEfetiva ||
+                      (m.status === 'encerrado'
+                        ? formatDateBR(m.previsaoChegada || m.dataSaida)
+                        : m.previsaoChegada
+                          ? formatDateBR(m.previsaoChegada)
+                          : '');
+
                     return (
                       <tr
                         key={m.id}
-                        title="Clique para selecionar · Duplo clique para abrir a aba Viagem com todos os documentos"
+                        title="Clique para selecionar · Duplo clique para abrir a ficha da viagem"
                         onClick={() => setSelectedId(m.id)}
                         onDoubleClick={() => {
                           setSelectedId(m.id);
@@ -1514,147 +1590,189 @@ export function ControleViagensScreen({
                               : 'bg-white hover:bg-[#FFF7F3] text-[#1E293B]'
                         }`}
                       >
-                        <td className="py-1.5 px-2 text-center border-r border-black/5">
-                          {(() => {
-                            const idSetTrip = new Set(m.minutaIds);
-                            const hasOpenOccTrip =
-                              data.ocorrencias.some((o) => idSetTrip.has(o.minutaId) && o.status !== 'resolvida') ||
-                              data.minutas.some((d) => idSetTrip.has(d.id) && d.status === 'ocorrencia');
-                            return (
-                              <span
-                                className="inline-flex items-center justify-center bg-white/95 rounded p-0.5"
-                                title={hasOpenOccTrip ? 'Pendente (ocorrência em aberto)' : MANIFESTO_STATUS_META[m.status].label}
-                              >
-                                {hasOpenOccTrip ? (
-                                  <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
-                                ) : (
-                                  renderStatusIcon(m.status)
-                                )}
-                              </span>
-                            );
-                          })()}
-                        </td>
-                        <td className="py-1.5 px-2 text-center border-r border-black/5">
-                          <span className="inline-flex items-center justify-center">
-                            {renderSmpIcon(smp)}
-                          </span>
-                        </td>
-                        <td className="py-1.5 px-2.5 whitespace-nowrap border-r border-black/5">
-                          <div className={`font-mono font-bold ${isSelected ? 'text-white' : 'text-[#1E293B]'}`}>
-                            {m.veiculoPlaca}
-                            {meta?.placa2 ? `, ${meta.placa2}` : ''}
+                        {/* Viagem */}
+                        <td className="py-1.5 px-2 border-r border-black/5 align-middle">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="inline-flex items-center justify-center bg-white/95 rounded p-0.5 shrink-0"
+                              title={hasOpenOccTrip ? 'Pendente (ocorrência em aberto)' : MANIFESTO_STATUS_META[m.status].label}
+                            >
+                              {hasOpenOccTrip ? (
+                                <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
+                              ) : (
+                                renderStatusIcon(m.status)
+                              )}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedId(m.id);
+                                setActiveTab('viagem');
+                              }}
+                              className={`font-mono font-bold hover:underline cursor-pointer ${
+                                isSelected ? 'text-white' : 'text-[#1565C0]'
+                              }`}
+                            >
+                              {m.numero}
+                            </button>
+                            <span className="inline-flex items-center shrink-0" title={`SMP: ${smp}`}>
+                              {renderSmpIcon(smp)}
+                            </span>
                           </div>
-                          {veh && (
-                            <div className={`text-[10px] truncate max-w-[160px] ${isSelected ? 'text-blue-100' : 'text-slate-500'}`}>
-                              {veh.tipoVeiculo} · {veh.modelo}
+                          <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                            <span
+                              className={`px-1 py-0.2 rounded text-[9px] font-bold ${
+                                isSelected ? 'bg-white/20 text-white' : 'bg-[#E8EEF5] text-[#1565C0]'
+                              }`}
+                              title={`${m.minutaIds.length} CT-e/minuta(s) · ${coletasCount} coleta(s)`}
+                            >
+                              {totalDocsTrip} doc{totalDocsTrip === 1 ? '' : 's'}
+                            </span>
+                            {entCount > 0 && (
+                              <span
+                                title={`${entCount} baixa(s) de entrega`}
+                                className={`px-1 py-0.2 rounded text-[9px] font-bold ${
+                                  isSelected ? 'bg-emerald-300 text-emerald-950' : 'bg-emerald-100 text-emerald-800'
+                                }`}
+                              >
+                                {entCount} bx
+                              </span>
+                            )}
+                            {pendingOccCount > 0 && (
+                              <span
+                                title={`${pendingOccCount} ocorrência(s) pendente(s)`}
+                                className={`px-1 py-0.2 rounded text-[9px] font-bold ${
+                                  isSelected ? 'bg-amber-300 text-amber-950' : 'bg-amber-100 text-amber-900 border border-amber-400'
+                                }`}
+                              >
+                                Pendente ({pendingOccCount})
+                              </span>
+                            )}
+                            {m.status === 'em_viagem' && (
+                              <span
+                                title={
+                                  m.motoristaCiente
+                                    ? `Motorista deu CIENTE em ${formatIsoDateTimeBR(m.motoristaCienteEm)}`
+                                    : 'Aguardando motorista dar CIENTE no App (#700)'
+                                }
+                                className={`px-1 py-0.2 rounded text-[9px] font-bold ${
+                                  m.motoristaCiente
+                                    ? isSelected
+                                      ? 'bg-emerald-300 text-emerald-950'
+                                      : 'bg-emerald-100 text-emerald-800'
+                                    : isSelected
+                                      ? 'bg-amber-300 text-amber-950'
+                                      : 'bg-amber-100 text-amber-900'
+                                }`}
+                              >
+                                {m.motoristaCiente ? 'CIENTE' : 'PEND. CIENTE'}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Tipo */}
+                        <td className="py-1.5 px-2 whitespace-nowrap border-r border-black/5 align-middle font-semibold">
+                          {tipoLabel}
+                        </td>
+
+                        {/* Veículo / Motorista */}
+                        <td className="py-1.5 px-2 border-r border-black/5 align-middle">
+                          <div className="flex items-center gap-1 whitespace-nowrap">
+                            <span className={`font-mono font-bold ${isSelected ? 'text-white' : 'text-[#1E293B]'}`}>
+                              {m.veiculoPlaca}
+                              {meta?.placa2 ? `, ${meta.placa2}` : ''}
+                            </span>
+                            {veh && (
+                              <span className={`text-[10px] truncate max-w-[90px] ${isSelected ? 'text-blue-100' : 'text-slate-500'}`}>
+                                · {veh.tipoVeiculo}
+                              </span>
+                            )}
+                          </div>
+                          <div className={`text-[10px] uppercase truncate max-w-[175px] ${isSelected ? 'text-blue-100' : 'text-slate-600'}`}>
+                            {m.motoristaNome}
+                          </div>
+                        </td>
+
+                        {/* Rota */}
+                        <td className="py-1.5 px-2 border-r border-black/5 align-middle">
+                          <div className="font-medium whitespace-nowrap">
+                            {m.origem} <span className={isSelected ? 'text-blue-200' : 'text-slate-400'}>→</span> {m.destino}
+                          </div>
+                          {(meta?.linha || m.ciot) && (
+                            <div className={`text-[10px] font-mono truncate max-w-[155px] ${isSelected ? 'text-blue-100' : 'text-slate-500'}`}>
+                              {meta?.linha ? `Linha: ${meta.linha}` : `CIOT: ${m.ciot}`}
                             </div>
                           )}
                         </td>
-                        <td className="py-1.5 px-2.5 whitespace-nowrap border-r border-black/5 max-w-[180px] truncate uppercase">
-                          {m.motoristaNome}
+
+                        {/* Saída / Previsão */}
+                        <td className="py-1.5 px-2 border-r border-black/5 align-middle font-mono tabular-nums whitespace-nowrap">
+                          <div>{formatTimestampBR(m.createdAt)}</div>
+                          {previsaoLabel && (
+                            <div className={`text-[10px] ${isSelected ? 'text-blue-100' : 'text-slate-500'}`}>
+                              Prev: {previsaoLabel}
+                            </div>
+                          )}
                         </td>
-                        <td className="py-1.5 px-2.5 whitespace-nowrap border-r border-black/5 font-semibold">
-                          {tipoLabel}
-                        </td>
-                        <td className={`py-1.5 px-2.5 font-mono font-bold whitespace-nowrap border-r border-black/5 ${isSelected ? 'text-white' : 'text-[#1565C0]'}`}>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedId(m.id);
-                              setActiveTab('viagem');
-                            }}
-                            title="Abrir documentos da viagem"
-                            className="hover:underline cursor-pointer"
-                          >
-                            {m.numero}
-                          </button>
+
+                        {/* Status */}
+                        <td className="py-1.5 px-2 border-r border-black/5 align-middle whitespace-nowrap">
                           <span
-                            className={`ml-1.5 inline-block px-1 py-0.2 rounded text-[9px] font-bold align-middle ${
-                              isSelected ? 'bg-white/25 text-white' : 'bg-[#E8EEF5] text-[#1565C0]'
+                            className={`inline-block px-1.5 py-0.5 rounded-sm text-[10px] font-bold ${
+                              isSelected
+                                ? 'bg-white/20 text-white'
+                                : m.status === 'encerrado'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : m.status === 'em_viagem'
+                                    ? 'bg-blue-100 text-blue-800'
+                                    : m.status === 'cancelado'
+                                      ? 'bg-red-100 text-red-800'
+                                      : 'bg-slate-200 text-slate-800'
                             }`}
-                            title={`${m.minutaIds.length} CT-e/minuta(s) · ${coletasCount} coleta(s)`}
                           >
-                            {totalDocsTrip} doc{totalDocsTrip === 1 ? '' : 's'}
+                            {MANIFESTO_STATUS_META[m.status].label}
                           </span>
-                          {m.status === 'em_viagem' && (
-                            <span
-                              title={
-                                m.motoristaCiente
-                                  ? `Motorista deu CIENTE em ${formatIsoDateTimeBR(m.motoristaCienteEm)}`
-                                  : 'Aguardando motorista dar CIENTE no App (#700)'
-                              }
-                              className={`ml-1 inline-block px-1 py-0.2 rounded text-[9px] font-bold align-middle ${
-                                m.motoristaCiente
-                                  ? isSelected
-                                    ? 'bg-emerald-300 text-emerald-950'
-                                    : 'bg-emerald-100 text-emerald-800'
-                                  : isSelected
-                                    ? 'bg-amber-300 text-amber-950'
-                                    : 'bg-amber-100 text-amber-900'
+                        </td>
+
+                        {/* Ações */}
+                        <td className="py-1.5 px-2 align-middle text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedId(m.id);
+                                setDocsModalId(m.id);
+                              }}
+                              title="Gerenciar documentos da viagem"
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm text-[10px] font-semibold border cursor-pointer ${
+                                isSelected
+                                  ? 'bg-white/15 border-white/40 text-white hover:bg-white/25'
+                                  : 'bg-white border-[#C6D1DC] text-[#1565C0] hover:bg-blue-50'
                               }`}
                             >
-                              {m.motoristaCiente ? 'CIENTE' : 'PEND. CIENTE'}
-                            </span>
-                          )}
-                          {(() => {
-                            const idSet = new Set(m.minutaIds);
-                            const openOccCount = data.ocorrencias.filter(
-                              (o) => idSet.has(o.minutaId) && o.status !== 'resolvida',
-                            ).length;
-                            const occDocCount = data.minutas.filter(
-                              (d) => idSet.has(d.id) && d.status === 'ocorrencia',
-                            ).length;
-                            const pendingOccCount = Math.max(openOccCount, occDocCount);
-                            const entCount = data.minutas.filter((d) => idSet.has(d.id) && d.status === 'entregue').length;
-                            if (pendingOccCount === 0 && entCount === 0) return null;
-                            return (
-                              <span className="ml-1 inline-flex items-center gap-1 align-middle">
-                                {entCount > 0 && (
-                                  <span
-                                    title={`${entCount} baixa(s) de entrega`}
-                                    className={`px-1 py-0.2 rounded text-[9px] font-bold ${isSelected ? 'bg-emerald-300 text-emerald-950' : 'bg-emerald-100 text-emerald-800'}`}
-                                  >
-                                    {entCount} bx
-                                  </span>
-                                )}
-                                {pendingOccCount > 0 && (
-                                  <span
-                                    title={`${pendingOccCount} ocorrência(s) pendente(s)`}
-                                    className={`px-1 py-0.2 rounded text-[9px] font-bold ${isSelected ? 'bg-amber-300 text-amber-950' : 'bg-amber-100 text-amber-900 border border-amber-400'}`}
-                                  >
-                                    Pendente ({pendingOccCount})
-                                  </span>
-                                )}
-                              </span>
-                            );
-                          })()}
-                        </td>
-                        <td className="py-1.5 px-2.5 whitespace-nowrap border-r border-black/5">
-                          {m.origem}
-                        </td>
-                        <td className="py-1.5 px-2.5 whitespace-nowrap border-r border-black/5">
-                          {m.destino}
-                        </td>
-                        <td className="py-1.5 px-2.5 whitespace-nowrap border-r border-black/5">
-                          {shortOperator}
-                        </td>
-                        <td className="py-1.5 px-2.5 font-mono whitespace-nowrap border-r border-black/5">
-                          {meta?.linha || m.ciot || ''}
-                        </td>
-                        <td className="py-1.5 px-2.5 font-mono tabular-nums whitespace-nowrap border-r border-black/5">
-                          {formatTimestampBR(m.createdAt)}
-                        </td>
-                        <td className="py-1.5 px-2.5 font-mono tabular-nums whitespace-nowrap border-r border-black/5">
-                          {meta?.chegadaEfetiva ||
-                            (m.status === 'encerrado'
-                              ? formatDateBR(m.previsaoChegada || m.dataSaida)
-                              : m.previsaoChegada
-                                ? formatDateBR(m.previsaoChegada)
-                                : '')}
-                        </td>
-                        <td className="py-1.5 px-2.5 whitespace-nowrap">
-                          {shortOperator}
+                              <FolderOpen className="w-3 h-3" />
+                              Docs
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedId(m.id);
+                                setActiveTab('viagem');
+                              }}
+                              title="Abrir ficha da viagem"
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded-sm text-[10px] font-semibold cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#F26522] text-white hover:bg-[#D95314]'
+                                  : 'bg-[#232E36] text-white hover:bg-[#334155]'
+                              }`}
+                            >
+                              Abrir
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1771,7 +1889,7 @@ export function ControleViagensScreen({
                         {(() => {
                           const idSetSel = new Set(selectedViagem.minutaIds);
                           const hasOpenOccSel =
-                            data.ocorrencias.some((o) => idSetSel.has(o.minutaId) && o.status !== 'resolvida') ||
+                            data.ocorrencias.some((o) => idSetSel.has(o.minutaId) && isOcorrenciaAtiva(o.status)) ||
                             data.minutas.some((d) => idSetSel.has(d.id) && d.status === 'ocorrencia');
                           return (
                             <input

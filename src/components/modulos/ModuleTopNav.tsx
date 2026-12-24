@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useModuleSubnavPortal } from '../ModuleSubnavContext';
 
 export interface ModuleMenuItem {
   code: string;
@@ -37,10 +38,10 @@ export function ModuleTopNav({
     return () => window.removeEventListener('mousedown', onDown);
   }, []);
 
-  return (
+  const bar = (
     <div
       ref={navRef}
-      className="bg-white border-b border-[#CCCCCC] px-2 sm:px-4 h-[34px] flex items-center justify-between gap-1 text-[11px] sm:text-[12px] text-[#555555] relative z-40 shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.04)] overflow-x-auto sm:overflow-visible"
+      className="bg-white border-b border-[#CCCCCC] px-2 sm:px-4 h-[34px] flex items-center justify-between gap-1 text-[11px] sm:text-[12px] text-[#555555] relative z-50 shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.06)] overflow-x-auto sm:overflow-visible"
     >
       {tabs.map((tab) => {
         const isActive = activeGroup === tab.key;
@@ -111,4 +112,6 @@ export function ModuleTopNav({
       })}
     </div>
   );
+
+  return <>{useModuleSubnavPortal(bar)}</>;
 }

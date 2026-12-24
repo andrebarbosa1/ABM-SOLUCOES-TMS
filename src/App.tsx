@@ -43,7 +43,7 @@ import {
   normalizeBranding,
   sanitizeHexColor,
 } from './lib/branding';
-import { canModifyDeliveredDoc, getEffectiveScreens, ROLE_META } from './lib/permissions';
+import { canAccessGerencia, canModifyDeliveredDoc, getEffectiveScreens, ROLE_META } from './lib/permissions';
 import { getMyAppUserProfile } from './lib/userService';
 import {
   createColetaFromCotacao,
@@ -55,6 +55,7 @@ import {
   APPROVAL_CHANNEL_LABEL,
   addDaysISO,
   formatBRL,
+  isOcorrenciaAtiva,
   SCREEN_MODULES,
   SCREENS,
   todayISO,
@@ -75,6 +76,7 @@ import { CotacaoApprovalModal } from './components/CotacaoApprovalModal';
 import { DriverAppShareModal } from './components/DriverAppShareCard';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { MdiWindow, MdiWindowGeom } from './components/MdiWindow';
+import { ModuleSubnavProvider } from './components/ModuleSubnavContext';
 import { PortalRastreioScreen } from './components/screens/PortalRastreioScreen';
 import { ControleViagensScreen } from './components/screens/ControleViagensScreen';
 import { CriarViagemScreen } from './components/screens/CriarViagemScreen';
@@ -176,12 +178,14 @@ function loadFavoritesLocal(uid: string): ScreenCode[] {
   }
 }
 
+const MDI_MODE_STORAGE_KEY = 'brudam_mdi_mode_v2';
+
 function loadMdiModeLocal(): MdiMode {
   try {
-    const raw = localStorage.getItem('brudam_mdi_mode');
-    return raw === 'windowed' ? 'windowed' : 'tabbed';
+    const raw = localStorage.getItem(MDI_MODE_STORAGE_KEY);
+    return raw === 'tabbed' ? 'tabbed' : 'windowed';
   } catch {
-    return 'tabbed';
+    return 'windowed';
   }
 }
 
@@ -213,14 +217,18 @@ function makeDefaultGeom(
   existingCount: number,
   nextZ: number,
   mode: MdiMode,
+  code?: ScreenCode | '301',
 ): MdiWindowGeom {
-  const cw = workspaceEl?.clientWidth ?? 1200;
-  const ch = workspaceEl?.clientHeight ?? 680;
-  const w = Math.max(540, Math.min(cw - 48, Math.round(cw * 0.84)));
-  const h = Math.max(380, Math.min(ch - 48, Math.round(ch * 0.84)));
-  const offset = (existingCount % 7) * 28;
-  const x = Math.max(12, Math.min(Math.max(12, cw - w - 12), 24 + offset));
-  const y = Math.max(10, Math.min(Math.max(10, ch - h - 10), 16 + offset));
+  const cw = workspaceEl?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1200);
+  const ch =
+    workspaceEl?.clientHeight ||
+    (typeof window !== 'undefined' ? Math.max(460, window.innerHeight - 150) : 620);
+  const targetMaxW = code === '130' ? 1240 : 1320;
+  const w = Math.max(520, Math.min(cw - 24, Math.min(targetMaxW, Math.round(cw * 0.94))));
+  const h = Math.max(440, Math.min(ch - 18, Math.min(860, Math.round(ch * 0.94))));
+  const stagger = existingCount === 0 ? 0 : ((existingCount % 5) * 14) - 14;
+  const x = Math.max(8, Math.min(Math.max(8, cw - w - 8), Math.round((cw - w) / 2) + stagger));
+  const y = Math.max(6, Math.min(Math.max(6, ch - h - 6), Math.round((ch - h) / 2) + stagger));
   return {
     x,
     y,
@@ -249,11 +257,13 @@ function TmsWorkspace() {
   const [mdiMode, setMdiMode] = useState<MdiMode>(loadMdiModeLocal);
   const [openTabs, setOpenTabs] = useState<ScreenCode[]>(['000']);
   const [activeScreen, setActiveScreen] = useState<ScreenCode | null>('000');
-  const [windowGeoms, setWindowGeoms] = useState<Partial<Record<ScreenCode, MdiWindowGeom>>>({
-    '000': { x: 24, y: 18, w: 1020, h: 580, zIndex: 10, minimized: false, maximized: loadMdiModeLocal() === 'tabbed' },
-  });
+  const [windowGeoms, setWindowGeoms] = useState<Partial<Record<ScreenCode, MdiWindowGeom>>>(() => ({
+    '000': makeDefaultGeom(null, 0, 10, loadMdiModeLocal(), '000'),
+  }));
   const zCounterRef = useRef(20);
   const mdiCanvasRef = useRef<HTMLDivElement>(null);
+  const hasCenteredInitialRef = useRef(false);
+  const [subnavSlot, setSubnavSlot] = useState<HTMLDivElement | null>(null);
 
   const [favoriteScreens, setFavoriteScreens] = useState<ScreenCode[]>(DEFAULT_FAVORITES);
   const [prefill, setPrefill] = useState<MinutaPrefill | null>(null);
@@ -271,15 +281,9 @@ function TmsWorkspace() {
   const [commercialOnlyMode, setCommercialOnlyMode] = useState(false);
   const [fiscalOpen, setFiscalOpen] = useState(false);
   const [fiscalFocused, setFiscalFocused] = useState(false);
-  const [fiscalGeom, setFiscalGeom] = useState<MdiWindowGeom>({
-    x: 42,
-    y: 28,
-    w: 1020,
-    h: 580,
-    zIndex: 15,
-    minimized: false,
-    maximized: loadMdiModeLocal() === 'tabbed',
-  });
+  const [fiscalGeom, setFiscalGeom] = useState<MdiWindowGeom>(() =>
+    makeDefaultGeom(null, 1, 15, loadMdiModeLocal(), '301'),
+  );
   const navRef = useRef<HTMLDivElement>(null);
 
   const isDriverStandaloneApp = useMemo(() => {
@@ -301,11 +305,19 @@ function TmsWorkspace() {
   const persistMdiMode = useCallback((next: MdiMode) => {
     setMdiMode(next);
     try {
-      localStorage.setItem('brudam_mdi_mode', next);
+      localStorage.setItem(MDI_MODE_STORAGE_KEY, next);
     } catch {
       // ignore storage failure
     }
   }, []);
+
+  useEffect(() => {
+    if (hasCenteredInitialRef.current || !authReady || !user || !mdiCanvasRef.current) return;
+    if (mdiMode !== 'windowed' || !activeScreen) return;
+    hasCenteredInitialRef.current = true;
+    const nextGeom = makeDefaultGeom(mdiCanvasRef.current, 0, zCounterRef.current, 'windowed', activeScreen);
+    setWindowGeoms((prev) => ({ ...prev, [activeScreen]: nextGeom }));
+  }, [authReady, user, mdiMode, activeScreen]);
 
   useEffect(() => {
     let active = true;
@@ -356,15 +368,7 @@ function TmsWorkspace() {
               setOpenTabs([first]);
               setActiveScreen(first);
               setWindowGeoms({
-                [first]: {
-                  x: 24,
-                  y: 18,
-                  w: 1020,
-                  h: 580,
-                  zIndex: 10,
-                  minimized: false,
-                  maximized: loadMdiModeLocal() === 'tabbed',
-                },
+                [first]: makeDefaultGeom(mdiCanvasRef.current, 0, 10, loadMdiModeLocal(), first),
               });
             }
           } catch {
@@ -386,16 +390,9 @@ function TmsWorkspace() {
         setCommercialOnlyMode(false);
         setOpenTabs(['000']);
         setActiveScreen('000');
+        hasCenteredInitialRef.current = false;
         setWindowGeoms({
-          '000': {
-            x: 24,
-            y: 18,
-            w: 1020,
-            h: 580,
-            zIndex: 10,
-            minimized: false,
-            maximized: loadMdiModeLocal() === 'tabbed',
-          },
+          '000': makeDefaultGeom(null, 0, 10, loadMdiModeLocal(), '000'),
         });
       }
     });
@@ -533,7 +530,7 @@ function TmsWorkspace() {
       target: ScreenCode;
     }> = [];
 
-    const openOccs = data.ocorrencias.filter((o) => o.status !== 'resolvida');
+    const openOccs = data.ocorrencias.filter((o) => isOcorrenciaAtiva(o.status));
     openOccs.slice(0, 5).forEach((o) => {
       list.push({
         id: `occ-${o.id}`,
@@ -639,7 +636,7 @@ function TmsWorkspace() {
         if (!exists) {
           setWindowGeoms((gPrev) => ({
             ...gPrev,
-            [code]: makeDefaultGeom(mdiCanvasRef.current, prev.length, nextZ, mdiMode),
+            [code]: makeDefaultGeom(mdiCanvasRef.current, prev.length, nextZ, mdiMode, code),
           }));
           return [...prev, code];
         }
@@ -649,7 +646,7 @@ function TmsWorkspace() {
             ...gPrev,
             [code]: curr
               ? { ...curr, zIndex: nextZ, minimized: false }
-              : makeDefaultGeom(mdiCanvasRef.current, prev.length, nextZ, mdiMode),
+              : makeDefaultGeom(mdiCanvasRef.current, prev.length, nextZ, mdiMode, code),
           };
         });
         return prev;
@@ -666,21 +663,30 @@ function TmsWorkspace() {
   const openFiscalWindow = useCallback(() => {
     zCounterRef.current += 1;
     const nextZ = zCounterRef.current;
+    const wasClosed = !fiscalOpen;
     setFiscalOpen(true);
     setFiscalFocused(true);
-    setFiscalGeom((prev) => ({
-      ...prev,
-      minimized: false,
-      maximized: mdiMode === 'tabbed' ? true : prev.maximized,
-      zIndex: nextZ,
-    }));
+    setFiscalGeom((prev) =>
+      wasClosed
+        ? makeDefaultGeom(mdiCanvasRef.current, openTabs.length, nextZ, mdiMode, '301')
+        : {
+            ...prev,
+            minimized: false,
+            maximized: mdiMode === 'tabbed' ? true : prev.maximized,
+            zIndex: nextZ,
+          },
+    );
     setOpenMenu(null);
     setAlertsOpen(false);
     setMobileMenuOpen(false);
-  }, [mdiMode]);
+  }, [fiscalOpen, mdiMode, openTabs.length]);
 
   const handleNavigate = useCallback(
     (code: ScreenCode) => {
+      if (code === '000' && !canAccessGerencia(appUserProfile?.cargo, isWorkspaceOwner)) {
+        notify('Área Gerência restrita a Administradores e Gerentes.', 'error');
+        return;
+      }
       if (!allowedByRoleSet.has(code)) {
         notify(`Acesso à rotina #${code} não está liberado para o seu usuário.`, 'error');
         return;
@@ -691,7 +697,7 @@ function TmsWorkspace() {
       }
       openScreenRaw(code);
     },
-    [allowedByRoleSet, commercialOnlyMode, notify, openScreenRaw],
+    [allowedByRoleSet, appUserProfile?.cargo, commercialOnlyMode, isWorkspaceOwner, notify, openScreenRaw],
   );
 
   const handleToggleCommercialMode = useCallback(
@@ -1097,8 +1103,11 @@ function TmsWorkspace() {
     : allowedByRole;
   const allowedScreenSet = new Set<ScreenCode>(effectiveAllowedCodes);
   const visibleScreens = SCREENS.filter((s) => allowedScreenSet.has(s.code));
-  const visibleModules = SCREEN_MODULES.filter((mod) =>
-    visibleScreens.some((s) => s.module === mod),
+  const canViewGerencia = canAccessGerencia(appUserProfile?.cargo, isWorkspaceOwner);
+  const visibleModules = SCREEN_MODULES.filter(
+    (mod) =>
+      (mod !== 'Gerência' || canViewGerencia) &&
+      visibleScreens.some((s) => s.module === mod),
   );
   const DUPLICATE_LEGACY_CODES = new Set<ScreenCode>([
     '001', '126', '127', '129', '131', '220', '230', '410', '438', '439', '450', '620', '630', '700', '910',
@@ -1159,6 +1168,7 @@ function TmsWorkspace() {
             uid={effectiveOwnerId}
             data={data}
             canEditDelivered={canEditDelivered}
+            operatorName={operatorDisplayName}
             onRefresh={refreshData}
             onNotify={notify}
             onNavigate={handleNavigate}
@@ -1349,6 +1359,7 @@ function TmsWorkspace() {
             uid={effectiveOwnerId}
             data={data}
             canEditDelivered={canEditDelivered}
+            operatorName={operatorDisplayName}
             onRefresh={refreshData}
             onNotify={notify}
           />
@@ -1857,6 +1868,9 @@ function TmsWorkspace() {
           </div>
         </div>
 
+        {/* Submenu horizontal do módulo ativo fixado logo abaixo da barra superior */}
+        <div ref={setSubnavSlot} className="w-full relative z-50 empty:hidden" />
+
         {/* 4. Classic Brudam Folder Tab Bar (active tab uses #F5B942 gold top edge!) */}
         {(visibleOpenTabs.length > 0 || fiscalOpen) && (mdiMode === 'tabbed' || anyVisibleMaximized || fiscalGeom.maximized || isMobile) && (
           <div className="bg-[#DCE6F2] border-b border-[#8FA6C2] px-2 pt-1 flex items-end gap-0.5 overflow-x-auto brudam-scroll">
@@ -2078,7 +2092,7 @@ function TmsWorkspace() {
             if (!screen) return null;
             const geom =
               windowGeoms[code] ??
-              makeDefaultGeom(mdiCanvasRef.current, 0, zCounterRef.current, mdiMode);
+              makeDefaultGeom(mdiCanvasRef.current, 0, zCounterRef.current, mdiMode, code);
             const winTitle =
               code === '000'
                 ? 'Gerência'
@@ -2112,7 +2126,12 @@ function TmsWorkspace() {
                 onClose={() => handleCloseTab(code)}
                 onMoveResize={(patch) => handleMoveResize(code, patch)}
               >
-                {renderScreenByCode(code)}
+                <ModuleSubnavProvider
+                  slot={subnavSlot}
+                  active={!fiscalFocused && activeScreen === code && !geom.minimized}
+                >
+                  {renderScreenByCode(code)}
+                </ModuleSubnavProvider>
               </MdiWindow>
             );
           })
@@ -2154,7 +2173,12 @@ function TmsWorkspace() {
             }}
             onMoveResize={(patch) => setFiscalGeom((prev) => ({ ...prev, ...patch }))}
           >
-            <FiscalHub data={data} onNotify={notify} />
+            <ModuleSubnavProvider
+              slot={subnavSlot}
+              active={fiscalFocused && !fiscalGeom.minimized}
+            >
+              <FiscalHub data={data} onNotify={notify} />
+            </ModuleSubnavProvider>
           </MdiWindow>
         )}
       </main>

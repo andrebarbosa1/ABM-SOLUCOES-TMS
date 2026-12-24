@@ -32,6 +32,7 @@ import {
   formatDateBR,
   formatTimestampBR,
   generateDocId,
+  isOcorrenciaAtiva,
   normalizePhoneForWhatsApp,
   todayISO,
 } from '../../lib/tmsUtils';
@@ -67,6 +68,7 @@ import {
 type CrmViewTab = 'kanban' | 'lista' | 'equipe';
 
 function inferEtapaCrm(oc: Ocorrencia): OcorrenciaEtapaCrm {
+  if (oc.status === 'estornada') return 'resolvida';
   if (oc.etapaCrm) return oc.etapaCrm;
   if (oc.status === 'resolvida') return 'resolvida';
   if (oc.status === 'em_tratativa') return 'em_analise';
@@ -295,8 +297,13 @@ export function CrmComercialScreen({
 
   const handleSaveCrmFields = async () => {
     if (!selectedOc || !canHandleOccurrences) return;
-    if (selectedOc.status === 'resolvida') {
-      onNotify('Esta ocorrência já está concluída.', 'error');
+    if (!isOcorrenciaAtiva(selectedOc.status)) {
+      onNotify(
+        selectedOc.status === 'estornada'
+          ? 'Esta ocorrência foi estornada e está bloqueada para edição.'
+          : 'Esta ocorrência já está concluída.',
+        'error',
+      );
       return;
     }
     setSaving(true);
@@ -348,7 +355,7 @@ export function CrmComercialScreen({
     if (!selectedOc || !canHandleOccurrences || !msgTexto.trim()) return;
     setSaving(true);
     try {
-      const shouldPatch = selectedOc.status !== 'resolvida';
+      const shouldPatch = isOcorrenciaAtiva(selectedOc.status);
       const nextEtapa = editEtapa === 'nova' ? 'em_analise' : editEtapa;
       const patch = shouldPatch
         ? {
@@ -392,7 +399,7 @@ export function CrmComercialScreen({
   };
 
   const handleResolveOccurrence = async () => {
-    if (!selectedOc || !canHandleOccurrences || selectedOc.status === 'resolvida') return;
+    if (!selectedOc || !canHandleOccurrences || !isOcorrenciaAtiva(selectedOc.status)) return;
     if (!resolucaoTexto.trim()) {
       onNotify('Descreva o parecer final para concluir a ocorrência.', 'error');
       return;
@@ -437,7 +444,7 @@ export function CrmComercialScreen({
       onNotify('Sem permissão para alterar ocorrências.', 'error');
       return;
     }
-    if (oc.status === 'resolvida') return;
+    if (!isOcorrenciaAtiva(oc.status)) return;
     try {
       const nextStatus = inferStatusFromEtapa(nextEtapa);
       const etapaLabel = OCORRENCIA_ETAPAS_CRM.find((x) => x.id === nextEtapa)?.label ?? nextEtapa;
@@ -768,27 +775,36 @@ export function CrmComercialScreen({
                     items.map(({ oc, cliente, prioridade }) => {
                       const prioMeta = OCORRENCIA_PRIORIDADE_META[prioridade];
                       const nextCol = OCORRENCIA_ETAPAS_CRM[colIdx + 1];
-                      const isOverdue = Boolean(oc.slaLimite && oc.status !== 'resolvida' && oc.slaLimite < todayISO());
+                      const isOverdue = Boolean(oc.slaLimite && isOcorrenciaAtiva(oc.status) && oc.slaLimite < todayISO());
+                      const isEstornada = oc.status === 'estornada';
                       return (
                         <div
                           key={oc.id}
-                          className="bg-white border border-[#8EA4BE] rounded-[2px] p-2.5 shadow-sm space-y-1.5 text-xs"
+                          className={`border rounded-[2px] p-2.5 shadow-sm space-y-1.5 text-xs ${
+                            isEstornada ? 'bg-slate-50 border-slate-300 opacity-80' : 'bg-white border-[#8EA4BE]'
+                          }`}
                         >
                           <div className="flex items-start justify-between gap-1">
                             <span className="font-mono font-bold text-[#D95312]">
                               {oc.minutaNumero}
                             </span>
-                            <span className={`px-1.5 py-0.5 text-[10px] font-bold border rounded-[2px] ${prioMeta.badgeCls}`}>
-                              {prioMeta.label}
-                            </span>
+                            {isEstornada ? (
+                              <span className="px-1.5 py-0.5 text-[10px] font-bold border rounded-[2px] bg-slate-100 text-slate-600 border-slate-300">
+                                Estornada
+                              </span>
+                            ) : (
+                              <span className={`px-1.5 py-0.5 text-[10px] font-bold border rounded-[2px] ${prioMeta.badgeCls}`}>
+                                {prioMeta.label}
+                              </span>
+                            )}
                           </div>
                           <div className="font-bold text-[#0F172A] truncate" title={cliente}>
                             {cliente}
                           </div>
-                          <div className="text-[11px] font-semibold text-[#1E3B59] leading-tight">
+                          <div className={`text-[11px] font-semibold text-[#1E3B59] leading-tight ${isEstornada ? 'line-through text-slate-500' : ''}`}>
                             {oc.codigo} — {oc.motivo}
                           </div>
-                          <div className="text-[11px] text-slate-700 line-clamp-2">
+                          <div className={`text-[11px] text-slate-700 line-clamp-2 ${isEstornada ? 'line-through text-slate-400' : ''}`}>
                             {oc.descricao}
                           </div>
                           <div className="flex flex-wrap items-center justify-between gap-1 pt-1 border-t border-[#D5E1EF] text-[10px]">
@@ -808,9 +824,9 @@ export function CrmComercialScreen({
                               className={`${btnSecondaryCls} py-0.5 px-2 text-[10px] flex-1 justify-center`}
                             >
                               <Headset className="w-3 h-3" />
-                              Tratar CRM
+                              {isEstornada ? 'Ver Auditoria' : 'Tratar CRM'}
                             </button>
-                            {canHandleOccurrences && nextCol && oc.status !== 'resolvida' && (
+                            {canHandleOccurrences && nextCol && isOcorrenciaAtiva(oc.status) && (
                               <button
                                 type="button"
                                 onClick={() => void handleQuickMoveStage(oc, nextCol.id)}
@@ -1192,7 +1208,7 @@ export function CrmComercialScreen({
                 <Field label="Etapa CRM">
                   <select
                     value={editEtapa}
-                    disabled={!canHandleOccurrences || selectedOc.status === 'resolvida'}
+                    disabled={!canHandleOccurrences || !isOcorrenciaAtiva(selectedOc.status)}
                     onChange={(e) => setEditEtapa(e.target.value as OcorrenciaEtapaCrm)}
                     className={inputCls}
                   >
@@ -1207,7 +1223,7 @@ export function CrmComercialScreen({
                   <Field label="Prioridade">
                     <select
                       value={editPrioridade}
-                      disabled={!canHandleOccurrences || selectedOc.status === 'resolvida'}
+                      disabled={!canHandleOccurrences || !isOcorrenciaAtiva(selectedOc.status)}
                       onChange={(e) => setEditPrioridade(e.target.value as OcorrenciaPrioridade)}
                       className={inputCls}
                     >
@@ -1221,7 +1237,7 @@ export function CrmComercialScreen({
                     <input
                       type="date"
                       value={editSla}
-                      disabled={!canHandleOccurrences || selectedOc.status === 'resolvida'}
+                      disabled={!canHandleOccurrences || !isOcorrenciaAtiva(selectedOc.status)}
                       onChange={(e) => setEditSla(e.target.value)}
                       className={`${inputCls} font-mono`}
                     />
@@ -1232,13 +1248,13 @@ export function CrmComercialScreen({
                     type="text"
                     maxLength={100}
                     value={editResp}
-                    disabled={!canHandleOccurrences || selectedOc.status === 'resolvida'}
+                    disabled={!canHandleOccurrences || !isOcorrenciaAtiva(selectedOc.status)}
                     onChange={(e) => setEditResp(e.target.value)}
                     className={inputCls}
                   />
                 </Field>
 
-                {canHandleOccurrences && selectedOc.status !== 'resolvida' && (
+                {canHandleOccurrences && isOcorrenciaAtiva(selectedOc.status) && (
                   <button
                     type="button"
                     disabled={saving}
@@ -1250,7 +1266,7 @@ export function CrmComercialScreen({
                 )}
               </div>
 
-              {selectedOc.status !== 'resolvida' ? (
+              {isOcorrenciaAtiva(selectedOc.status) ? (
                 <div className="p-3 bg-[#ECFDF5] border border-emerald-400 rounded-[2px] space-y-2">
                   <div className="text-[10px] font-bold uppercase text-emerald-900">
                     Concluir / Resolver Ocorrência

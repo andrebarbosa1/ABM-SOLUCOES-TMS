@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Settings, User, Users } from 'lucide-react';
+import { useModuleSubnavPortal } from '../ModuleSubnavContext';
 
 export type SistemaSection =
   | { group: 'config'; key: 'geral' | ConfigSubKey }
@@ -77,10 +78,10 @@ export function SistemaTopNav({
 
   const configItems = getConfigMenuItems(brandName);
 
-  return (
+  const bar = (
     <div
       ref={navRef}
-      className="bg-white border-b border-[#CCCCCC] px-4 h-[34px] flex items-center justify-between text-[12px] text-[#555555] relative z-30 shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
+      className="bg-white border-b border-[#CCCCCC] px-4 h-[34px] flex items-center justify-between text-[12px] text-[#555555] relative z-50 shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
     >
       {/* Left: Configuração */}
       <div className="relative">
@@ -178,4 +179,6 @@ export function SistemaTopNav({
       </div>
     </div>
   );
+
+  return <>{useModuleSubnavPortal(bar)}</>;
 }

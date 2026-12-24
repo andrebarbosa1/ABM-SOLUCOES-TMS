@@ -1,5 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Shield, Upload, X, XCircle } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Edit3,
+  Lock,
+  RotateCcw,
+  Shield,
+  Upload,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { Minuta, Ocorrencia, Workspace } from '../../lib/types';
 import {
   OCORRENCIA_CODIGOS,
@@ -7,8 +17,10 @@ import {
   formatBRL,
   formatDateBR,
   formatTimestampBR,
+  isOcorrenciaAtiva,
   todayISO,
 } from '../../lib/tmsUtils';
+import { isDriverOccurrence } from '../EstornoOcorrenciaModal';
 import {
   xpInputCls,
   xpLabelCls,
@@ -239,12 +251,14 @@ export function CancelarDocModal({
   open,
   minuta,
   busy,
+  lockReason,
   onConfirm,
   onClose,
 }: {
   open: boolean;
   minuta: Minuta | null;
   busy: boolean;
+  lockReason?: string;
   onConfirm: (motivo: string) => Promise<void>;
   onClose: () => void;
 }) {
@@ -256,6 +270,8 @@ export function CancelarDocModal({
 
   if (!minuta) return null;
 
+  const isLocked = Boolean(lockReason);
+
   return (
     <DocDialogFrame
       open={open}
@@ -264,20 +280,28 @@ export function CancelarDocModal({
       maxWidth="max-w-md"
     >
       <div className="space-y-2.5 text-[11px]">
-        <p className="text-[#142840]">
-          Atenção: o cancelamento de <strong>{minuta.numero}</strong> é definitivo. Deseja prosseguir?
-        </p>
-        <div>
-          <label className={xpLabelCls}>Motivo do cancelamento:</label>
-          <textarea
-            rows={3}
-            maxLength={250}
-            value={motivo}
-            onChange={(e) => setMotivo(e.target.value)}
-            placeholder="Descreva o motivo (ex.: erro de emissão, pedido cancelado pelo cliente)..."
-            className={xpTextareaCls}
-          />
-        </div>
+        {isLocked ? (
+          <div className="p-2.5 rounded-[2px] border border-amber-400 bg-amber-50 text-amber-950 font-semibold">
+            {lockReason}
+          </div>
+        ) : (
+          <>
+            <p className="text-[#142840]">
+              Atenção: o cancelamento de <strong>{minuta.numero}</strong> é definitivo. Deseja prosseguir?
+            </p>
+            <div>
+              <label className={xpLabelCls}>Motivo do cancelamento:</label>
+              <textarea
+                rows={3}
+                maxLength={250}
+                value={motivo}
+                onChange={(e) => setMotivo(e.target.value)}
+                placeholder="Descreva o motivo (ex.: erro de emissão, pedido cancelado pelo cliente)..."
+                className={xpTextareaCls}
+              />
+            </div>
+          </>
+        )}
         <div className="flex justify-end gap-2 pt-2 border-t border-[#B0C6DF]">
           <button
             type="button"
@@ -288,8 +312,11 @@ export function CancelarDocModal({
           </button>
           <button
             type="button"
-            disabled={busy}
-            onClick={() => void onConfirm(motivo.trim() || 'Cancelado pelo operador')}
+            disabled={busy || isLocked}
+            onClick={() => {
+              if (isLocked) return;
+              void onConfirm(motivo.trim() || 'Cancelado pelo operador');
+            }}
             className="h-[24px] px-3 border border-[#8C1D18] bg-gradient-to-b from-[#E56258] to-[#B91C1C] text-white font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
           >
             <XCircle className="w-3.5 h-3.5" />
@@ -308,6 +335,9 @@ export function OcorrenciaDocModal({
   busy,
   canEditDelivered = false,
   onCreateOcorrencia,
+  onResolverOcorrencia,
+  onCorrigirOcorrencia,
+  onEstornarOcorrencia,
   onOpenFullScreen,
   onClose,
 }: {
@@ -317,6 +347,9 @@ export function OcorrenciaDocModal({
   busy: boolean;
   canEditDelivered?: boolean;
   onCreateOcorrencia: (codigo: string, motivo: string, descricao: string) => Promise<void>;
+  onResolverOcorrencia?: (oc: Ocorrencia) => void;
+  onCorrigirOcorrencia?: (oc: Ocorrencia) => void;
+  onEstornarOcorrencia?: (oc: Ocorrencia) => void;
   onOpenFullScreen: () => void;
   onClose: () => void;
 }) {
@@ -342,32 +375,114 @@ export function OcorrenciaDocModal({
       open={open}
       title={`Ocorrências — ${minuta.numero}`}
       onClose={onClose}
-      maxWidth="max-w-lg"
+      maxWidth="max-w-2xl"
     >
       <div className="space-y-3 text-[11px]">
-        <div className="border border-[#9BB6D3] bg-white max-h-40 overflow-y-auto divide-y divide-[#E3ECF5]">
+        <div className="border border-[#9BB6D3] bg-white max-h-56 overflow-y-auto divide-y divide-[#E3ECF5]">
           {related.length === 0 ? (
             <div className="p-3 text-center text-slate-600">
               Nenhuma ocorrência registrada para este documento.
             </div>
           ) : (
-            related.map((o) => (
-              <div key={o.id} className="p-2 flex items-start justify-between gap-2">
-                <div>
-                  <div className="font-bold text-[#142840]">
-                    <span className="font-mono text-[#C2410C] mr-1">{o.codigo}</span>
-                    {o.motivo}
-                    <span className="ml-2 text-[10px] font-semibold text-[#1565C0]">
-                      ({OCORRENCIA_STATUS_META[o.status].label})
+            related.map((o) => {
+              const isEstornada = o.status === 'estornada';
+              const isDriver = isDriverOccurrence(o);
+              const stMeta = OCORRENCIA_STATUS_META[o.status];
+              return (
+                <div
+                  key={o.id}
+                  className={`p-2 flex flex-col gap-1.5 ${isEstornada ? 'bg-slate-50/90 text-slate-500' : ''}`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#142840]">
+                        <span className="font-mono text-[#C2410C]">{o.codigo}</span>
+                        <span className={isEstornada ? 'line-through text-slate-500' : ''}>
+                          {o.motivo}
+                        </span>
+                        {isDriver && (
+                          <span className="px-1.5 py-0.5 text-[9px] font-bold bg-orange-50 text-[#C2410C] border border-orange-300">
+                            App Motorista
+                          </span>
+                        )}
+                        <span className={`text-[10px] font-bold ${stMeta.colorClass}`}>
+                          ({stMeta.label})
+                        </span>
+                      </div>
+                      <div className={`text-slate-700 ${isEstornada ? 'line-through text-slate-400' : ''}`}>
+                        {o.descricao}
+                      </div>
+                      {isEstornada ? (
+                        <div className="text-[10px] text-[#9A3412] mt-0.5">
+                          Estornada{o.estornadaPor ? ` por ${o.estornadaPor}` : ''}
+                          {o.estornadaEm ? ` em ${new Date(o.estornadaEm).toLocaleString('pt-BR')}` : ''}
+                          {o.estornadaMotivo ? ` — ${o.estornadaMotivo}` : ''}
+                        </div>
+                      ) : (
+                        o.resolucao && (
+                          <div className="text-[10px] text-emerald-700 mt-0.5">
+                            Solução: {o.resolucao}
+                          </div>
+                        )
+                      )}
+                    </div>
+                    <span className="font-mono text-[10px] text-slate-500 shrink-0">
+                      {formatTimestampBR(o.createdAt)}
                     </span>
                   </div>
-                  <div className="text-slate-700">{o.descricao}</div>
+
+                  {!isEstornada && (onResolverOcorrencia || onCorrigirOcorrencia || onEstornarOcorrencia) && (
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1 border-t border-[#EEF2F6]">
+                      {isOcorrenciaAtiva(o.status) && onResolverOcorrencia && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onResolverOcorrencia(o)}
+                          className="h-[20px] px-2 text-[10px] font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          Resolver
+                        </button>
+                      )}
+                      {canEditDelivered ? (
+                        <>
+                          {onCorrigirOcorrencia && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => onCorrigirOcorrencia(o)}
+                              className="h-[20px] px-2 text-[10px] font-semibold bg-blue-50 hover:bg-blue-100 text-[#1565C0] border border-blue-300 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              Corrigir
+                            </button>
+                          )}
+                          {onEstornarOcorrencia && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => onEstornarOcorrencia(o)}
+                              className="h-[20px] px-2 text-[10px] font-semibold bg-orange-50 hover:bg-orange-100 text-[#C2410C] border border-orange-300 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              Estornar
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <span
+                          title="Estorno e correção permitidos apenas para Admin / Gerência / Proprietário"
+                          className="inline-flex items-center gap-1 text-[10px] text-slate-400"
+                        >
+                          <Lock className="w-3 h-3" />
+                          Estorno restrito
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <span className="font-mono text-[10px] text-slate-500 shrink-0">
-                  {formatTimestampBR(o.createdAt)}
-                </span>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
 

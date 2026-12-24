@@ -1,12 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
+  Bell,
   BellRing,
   Camera,
   CheckCircle2,
+  ChevronRight,
   ClipboardCheck,
   Clock,
   Eraser,
+  FileText,
   Fuel,
   Home,
   LocateFixed,
@@ -14,6 +18,7 @@ import {
   MapPin,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   Navigation,
   Package,
   Phone,
@@ -48,6 +53,7 @@ import {
   generateSeqCode,
   getCanhotoPreviewLocal,
   getSignaturePreviewLocal,
+  isOcorrenciaAtiva,
   MANIFESTO_STATUS_META,
   MINUTA_STATUS_META,
   OCORRENCIA_CODIGOS,
@@ -61,7 +67,7 @@ import { DriverAppShareCard, DriverAppShareModal } from '../DriverAppShareCard';
 import { PWAInstallButton } from '../PWAInstallButton';
 import { btnPrimaryCls, btnSecondaryCls, inputCls, PageHeader, Panel } from '../UiPrimitives';
 
-type DriverTab = 'inicio' | 'coletas' | 'entregas' | 'viagem' | 'despesas';
+type DriverTab = 'inicio' | 'coletas' | 'entregas' | 'mais' | 'viagem' | 'despesas';
 type ExpenseMode = 'abastecimento' | 'despesa';
 
 /**
@@ -282,6 +288,11 @@ export function AppMotoristaScreen({
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [docsManifestoId, setDocsManifestoId] = useState<string | null>(null);
+  const [taskDonePrompt, setTaskDonePrompt] = useState<{
+    title: string;
+    subtitle: string;
+    stayLabel: string;
+  } | null>(null);
   const docsManifesto = docsManifestoId
     ? data.manifestos.find((m) => m.id === docsManifestoId) ?? null
     : null;
@@ -537,15 +548,21 @@ export function AppMotoristaScreen({
   );
   const entregasFeitas = deliveriesBase.filter((m) => m.status === 'entregue');
   const viagemAtiva = isRouteUnlocked ? viagemEmTransito : null;
-
-  const pctEntregas =
-    entregasFeitas.length + entregasPendentes.length > 0
-      ? Math.round((entregasFeitas.length / (entregasFeitas.length + entregasPendentes.length)) * 100)
-      : 0;
-  const pctColetas =
-    coletasFeitas.length + coletasPendentes.length > 0
-      ? Math.round((coletasFeitas.length / (coletasFeitas.length + coletasPendentes.length)) * 100)
-      : 0;
+  const driverFirstName = useMemo(() => {
+    const clean = (selectedDriver || '').trim();
+    if (!clean) return 'Motorista';
+    const first = clean.split(/\s+/)[0] || 'Motorista';
+    return first.charAt(0).toUpperCase() + first.slice(1).toLowerCase();
+  }, [selectedDriver]);
+  const driverInitial = driverFirstName.charAt(0).toUpperCase() || 'M';
+  const greetingText = useMemo(() => {
+    const h = new Date().getHours();
+    if (h < 12) return 'Bom dia! Boa viagem.';
+    if (h < 18) return 'Boa tarde! Boa viagem.';
+    return 'Boa noite! Boa viagem.';
+  }, []);
+  const nextColeta = coletasPendentes[0] ?? null;
+  const nextEntrega = entregasPendentes[0] ?? null;
 
   const handleConfirmCiente = async (trip: Manifesto) => {
     setAckingTripId(trip.id);
@@ -657,9 +674,23 @@ export function AppMotoristaScreen({
       );
       if (podPhotoUrl) saveCanhotoPreviewLocal(podMinuta.id, podPhotoUrl);
       if (podSigUrl) saveSignaturePreviewLocal(podMinuta.id, podSigUrl);
+      const remainingEntregas = entregasPendentes.filter((item) => item.id !== podMinuta.id).length;
       setPodMinuta(null);
       await onRefresh();
       onNotify(`Entrega ${podMinuta.numero} baixada com sucesso!`);
+      if (remainingEntregas === 0 && coletasPendentes.length === 0) {
+        setTaskDonePrompt({
+          title: 'Todas as tarefas concluídas!',
+          subtitle: `Entrega ${podMinuta.numero} baixada. Não há mais coletas ou entregas pendentes.`,
+          stayLabel: 'Ficar aqui',
+        });
+      } else if (remainingEntregas === 0 && tab !== 'inicio') {
+        setTaskDonePrompt({
+          title: 'Entregas concluídas!',
+          subtitle: `Entrega ${podMinuta.numero} baixada. Todas as entregas foram finalizadas.`,
+          stayLabel: 'Ver entregas',
+        });
+      }
     } catch (err) {
       console.error('Erro ao baixar entrega (POD):', err);
       const raw = err instanceof Error ? err.message : String(err);
@@ -734,6 +765,7 @@ export function AppMotoristaScreen({
         responsavel: clampStr(selectedDriver || 'Motorista', 90),
         resolucao: '',
         status: 'aberta',
+        origem: 'motorista',
       });
       await addMinutaEventAndStatus(uid, occMinuta.id, 'ocorrencia', {
         codigo: item.codigo,
@@ -765,8 +797,27 @@ export function AppMotoristaScreen({
         ...(selectedDriver ? { motoristaNome: clampStr(selectedDriver, 120) } : {}),
         ...(selectedPlate ? { veiculoPlaca: clampStr(selectedPlate.toUpperCase(), 12) } : {}),
       });
+      const remainingColetas =
+        status === 'coletada'
+          ? coletasPendentes.filter((item) => item.id !== c.id).length
+          : coletasPendentes.length;
       await onRefresh();
       onNotify(`Coleta ${c.numero} atualizada para "${COLETA_STATUS_META[status].label}".`);
+      if (status === 'coletada') {
+        if (remainingColetas === 0 && entregasPendentes.length === 0) {
+          setTaskDonePrompt({
+            title: 'Todas as tarefas concluídas!',
+            subtitle: `Coleta ${c.numero} finalizada. Não há mais coletas ou entregas pendentes.`,
+            stayLabel: 'Ficar aqui',
+          });
+        } else if (remainingColetas === 0 && tab !== 'inicio') {
+          setTaskDonePrompt({
+            title: 'Coletas concluídas!',
+            subtitle: `Coleta ${c.numero} finalizada. Você já pode voltar para o início.`,
+            stayLabel: 'Ver coletas',
+          });
+        }
+      }
     } catch {
       onNotify('Erro ao atualizar coleta.', 'error');
     } finally {
@@ -870,6 +921,11 @@ export function AppMotoristaScreen({
         setExpPosto('');
         await onRefresh();
         onNotify('Abastecimento enviado para a central (#438)!');
+        setTaskDonePrompt({
+          title: 'Abastecimento enviado!',
+          subtitle: 'Lançamento registrado para a central.',
+          stayLabel: 'Fazer outro lançamento',
+        });
       } else {
         const id = generateDocId('MAN');
         const tipoMapped = expTipo === 'Pedágio' ? 'Pedágio' : expTipo === 'Pneus' ? 'Pneus' : expTipo === 'Corretiva' ? 'Corretiva' : 'Preventiva';
@@ -899,6 +955,11 @@ export function AppMotoristaScreen({
         setExpPosto('');
         await onRefresh();
         onNotify('Despesa enviada para a central (#439)!');
+        setTaskDonePrompt({
+          title: 'Despesa enviada!',
+          subtitle: 'Lançamento registrado para a central.',
+          stayLabel: 'Fazer outro lançamento',
+        });
       }
     } catch {
       onNotify('Erro ao enviar despesa.', 'error');
@@ -1014,72 +1075,77 @@ export function AppMotoristaScreen({
     </div>
   ) : (
     <div
-      className={`flex flex-col bg-[#F1F5F9] overflow-hidden ${
+      className={`flex flex-col bg-[#F4F7FB] overflow-hidden ${
         fullscreen
           ? 'fixed inset-0 z-50 h-screen w-screen'
-          : 'mx-auto w-full max-w-[460px] h-[750px] rounded-[28px] border-[8px] border-[#1E293B] shadow-2xl'
+          : 'mx-auto w-full max-w-[460px] h-[760px] rounded-[28px] border-[8px] border-[#0B2245] shadow-2xl'
       }`}
     >
-      {/* Topo do App do Motorista (estilo Brudam Mobile) */}
-      <div className="bg-[#232E36] text-white px-4 pt-3 pb-3 shrink-0">
-        <div className="h-[2px] bg-[#F26522] -mx-4 -mt-3 mb-2.5" />
+      {/* Topo limpo e de alto contraste (leitura sob sol) */}
+      <header className="bg-white/95 backdrop-blur border-b border-[#E3EAF3] px-4 py-3 shrink-0">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[#F26522] flex items-center justify-center font-extrabold text-sm shrink-0">
-              {(data.workspace?.companyName?.trim()?.[0] || 'T').toUpperCase()}
-            </div>
-            <div className="min-w-0">
-              <div className="text-[13px] font-bold leading-tight truncate">
-                {data.workspace?.companyName ? `${data.workspace.companyName} · Motorista` : 'App do Motorista'}
+          <div className="flex items-center gap-2 min-w-0">
+            {data.workspace?.logoUrl ? (
+              <img
+                src={data.workspace.logoUrl}
+                alt={data.workspace.companyName || 'Logo'}
+                className="h-8 max-w-[140px] object-contain shrink-0"
+              />
+            ) : (
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-[#0B2245] text-white flex items-center justify-center font-black text-base shrink-0 border-b-2 border-[#F26522]">
+                  {(data.workspace?.companyName?.trim()?.[0] || 'A').toUpperCase()}
+                </div>
+                <div className="min-w-0 leading-none">
+                  <div className="text-[15px] font-black tracking-tight text-[#0B2245] truncate uppercase">
+                    {(data.workspace?.companyName || 'ABM TRANSPORTES').split(/\s+/)[0]}
+                  </div>
+                  <div className="text-[9px] font-bold tracking-[0.18em] text-[#4A607A] uppercase truncate mt-0.5">
+                    {(data.workspace?.companyName || 'ABM TRANSPORTES').split(/\s+/).slice(1).join(' ') || 'TRANSPORTES'}
+                  </div>
+                </div>
               </div>
-              <div className="text-[10px] text-slate-300 truncate">
-                {selectedDriver || 'Sem motorista'} · {selectedPlate || 'Sem placa'}
-              </div>
-            </div>
+            )}
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <PWAInstallButton variant="compact" label="Instalar" />
+
+          <div className="flex items-center gap-2 shrink-0">
             {onToggleFullscreen && !standalone && (
               <button
                 type="button"
                 onClick={onToggleFullscreen}
                 title={fullscreen ? 'Sair do modo tela cheia' : 'Abrir em tela cheia'}
-                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer shrink-0"
+                className="w-9 h-9 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0B2245] flex items-center justify-center cursor-pointer"
               >
                 {fullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
               </button>
             )}
+            <div
+              title={selectedDriver || 'Motorista'}
+              className="relative w-9 h-9 rounded-full bg-[#0B2245] text-white flex items-center justify-center font-extrabold text-sm border-2 border-[#DDE6F2]"
+            >
+              {driverInitial}
+              <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-[#F26522] border-2 border-white" />
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (pendingAckTrip) {
+                  setTab('inicio');
+                } else {
+                  setTab('mais');
+                }
+              }}
+              aria-label="Avisos e alertas"
+              className="relative w-9 h-9 rounded-full bg-[#F4F7FB] hover:bg-[#E7EEF7] text-[#0B2245] flex items-center justify-center cursor-pointer"
+            >
+              <Bell className="w-[18px] h-[18px]" />
+              {pendingAckTrip && (
+                <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-[#E53935] border-2 border-white" />
+              )}
+            </button>
           </div>
         </div>
-
-        {/* Identificação TRAVADA do motorista e placa (não editável no App) */}
-        <div className="grid grid-cols-2 gap-2 mt-2.5">
-          <div
-            title="Motorista vinculado ao aplicativo — não é permitido alterar no app"
-            className="bg-[#1B242B] border border-white/15 rounded px-2 py-1.5 flex items-center gap-1.5 min-w-0"
-          >
-            <Lock className="w-3 h-3 text-[#F26522] shrink-0" />
-            <div className="min-w-0 leading-tight">
-              <div className="text-[9px] uppercase tracking-wide text-slate-400">Motorista</div>
-              <div className="text-[11px] font-bold text-white truncate">
-                {selectedDriver || 'Sem vínculo'}
-              </div>
-            </div>
-          </div>
-          <div
-            title="Placa vinculada à viagem — não é permitido alterar no app"
-            className="bg-[#1B242B] border border-white/15 rounded px-2 py-1.5 flex items-center gap-1.5 min-w-0"
-          >
-            <Lock className="w-3 h-3 text-[#F26522] shrink-0" />
-            <div className="min-w-0 leading-tight">
-              <div className="text-[9px] uppercase tracking-wide text-slate-400">Placa vinculada</div>
-              <div className="text-[11px] font-mono font-bold text-orange-300 truncate">
-                {selectedPlate || 'Aguardando viagem'}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      </header>
 
       {/* Área rolável principal */}
       <div className="flex-1 overflow-y-auto brudam-scroll p-3 space-y-3">
@@ -1189,209 +1255,336 @@ export function AppMotoristaScreen({
           </div>
         )}
 
-        {/* ABA 1: INÍCIO (SÓ mostra entregas e coletas APÓS dar CIENTE) */}
-        {tab === 'inicio' && isRouteUnlocked && viagemAtiva && (
-          <>
-            <div className="bg-emerald-50 border border-emerald-300 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-[11px] text-emerald-950">
-              <span className="inline-flex items-center gap-1.5 font-bold truncate">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                CIENTE confirmado · Placa {viagemAtiva.veiculoPlaca}
-              </span>
-              <span className="font-mono text-[10px] text-emerald-800 shrink-0">
-                {formatIsoDateTimeBR(viagemAtiva.motoristaCienteEm)}
-              </span>
-            </div>
-
-            <div className="bg-white border border-[#DCE3EB] rounded-xl p-3.5 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                  Resumo do Dia — {viagemAtiva.veiculoPlaca}
-                </span>
-                <span className="text-[10px] font-mono font-bold text-[#1565C0]">
-                  {viagemAtiva.numero}
-                </span>
+        {/* ABA 1: INÍCIO — ESSENCIAL E LEGÍVEL NO SOL */}
+        {tab === 'inicio' && (
+          <div className="space-y-4">
+            {/* Saudação + Placa */}
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <div className="min-w-0">
+                <h1 className="text-[26px] leading-tight font-black text-[#0B2245] tracking-tight truncate">
+                  Olá, {driverFirstName}
+                </h1>
+                <p className="text-[13px] text-[#52657E] font-medium mt-0.5">
+                  {greetingText}
+                </p>
               </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setTab('entregas')}
-                  className="bg-[#FFF7F3] border border-[#FAD4BE] rounded-lg p-2.5 text-left cursor-pointer"
-                >
-                  <div className="text-[10px] font-semibold text-[#C2410C]">Entregas pendentes</div>
-                  <div className="text-2xl font-extrabold font-mono text-[#232E36] mt-0.5">
-                    {entregasPendentes.length}
+              <div className="bg-[#EAF0F7] border border-[#D4E0EE] rounded-2xl px-3 py-2 flex items-center gap-2 shrink-0">
+                <Truck className="w-5 h-5 text-[#0B2245]" />
+                <div className="leading-tight">
+                  <div className="text-[10px] font-semibold text-[#5B708B]">Placa</div>
+                  <div className="text-[15px] font-mono font-black text-[#0B2245] tracking-wide">
+                    {selectedPlate || '---'}
                   </div>
-                  <div className="w-full h-1.5 bg-orange-100 rounded-full mt-1.5 overflow-hidden">
-                    <div className="h-full bg-[#F26522]" style={{ width: `${pctEntregas}%` }} />
-                  </div>
-                  <div className="text-[10px] text-slate-500 mt-1">{pctEntregas}% concluído</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setTab('coletas')}
-                  className="bg-[#EFF6FF] border border-[#BFDBFE] rounded-lg p-2.5 text-left cursor-pointer"
-                >
-                  <div className="text-[10px] font-semibold text-[#1565C0]">Coletas abertas</div>
-                  <div className="text-2xl font-extrabold font-mono text-[#232E36] mt-0.5">
-                    {coletasPendentes.length}
-                  </div>
-                  <div className="w-full h-1.5 bg-blue-100 rounded-full mt-1.5 overflow-hidden">
-                    <div className="h-full bg-[#1565C0]" style={{ width: `${pctColetas}%` }} />
-                  </div>
-                  <div className="text-[10px] text-slate-500 mt-1">{pctColetas}% coletado</div>
-                </button>
+                </div>
               </div>
             </div>
 
-            {viagemAtiva && (
-              <div
-                onClick={() => setDocsManifestoId(viagemAtiva.id)}
-                title="Toque para ver todos os documentos desta viagem"
-                className="bg-[#232E36] text-white rounded-xl p-3.5 space-y-2.5 cursor-pointer hover:ring-2 hover:ring-[#F26522]/60 transition"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] uppercase tracking-wide text-orange-300 font-bold">
-                    Viagem / Manifesto Ativo
-                  </span>
-                  <span className="font-mono text-xs font-bold text-[#F26522]">
-                    {viagemAtiva.numero}
-                  </span>
-                </div>
-                <div className="text-sm font-bold leading-snug">
-                  {viagemAtiva.origem} → {viagemAtiva.destino}
-                </div>
-                <div className="flex items-center justify-between text-[11px] text-slate-200">
-                  <span>{viagemAtiva.minutaIds.length} entrega(s) · {formatKg(viagemAtiva.pesoTotalKg)}</span>
-                  <span className="font-mono">CIOT {viagemAtiva.ciot || '—'}</span>
-                </div>
-                <div
-                  className="grid grid-cols-3 gap-1.5 pt-1"
-                  onClick={(e) => e.stopPropagation()}
-                >
+            {/* Card Principal: PRÓXIMA TAREFA (1 único botão que avança sozinho conforme a etapa) */}
+            {isRouteUnlocked && viagemAtiva && (
+              <>
+                {nextColeta ? (
+                  <section className="bg-white border border-[#DCE5F0] rounded-3xl p-4 shadow-[0_6px_22px_rgba(11,34,69,0.08)] space-y-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FFF2E8] border border-[#FFCFA8] text-[#D9530A] text-[11px] font-black tracking-wide uppercase">
+                        <Truck className="w-3.5 h-3.5" />
+                        Próxima Tarefa
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F1F5FA] border border-[#D8E2EE] text-[#0B2245] text-[12px] font-mono font-extrabold">
+                        <Clock className="w-3.5 h-3.5 text-[#0B2245]" />
+                        {nextColeta.janela || formatDateBR(nextColeta.dataColeta)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-[32px] leading-none font-black text-[#0B2245] tracking-tight">
+                          COLETA
+                        </h2>
+                        <div className="h-1.5 w-14 rounded-full bg-gradient-to-r from-[#FF6A00] to-[#FFB076] mt-2" />
+                      </div>
+                      <div className="w-16 h-16 rounded-2xl bg-[#FFF3EB] border border-[#FFE0CC] flex items-center justify-center shrink-0">
+                        <Package className="w-9 h-9 text-[#0B2245] stroke-[1.9]" />
+                      </div>
+                    </div>
+
+                    <div className="divide-y divide-[#EDF2F8] border-t border-[#EDF2F8] pt-1">
+                      <div className="py-2.5 flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-full bg-[#EEF3FA] flex items-center justify-center shrink-0">
+                          <ClipboardCheck className="w-5 h-5 text-[#0B2245]" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                            Cliente
+                          </div>
+                          <div className="text-[15px] font-extrabold text-[#0B2245] leading-snug break-words">
+                            {nextColeta.solicitante}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="py-2.5 flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-full bg-[#EEF3FA] flex items-center justify-center shrink-0">
+                          <MapPin className="w-5 h-5 text-[#0B2245]" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                            Endereço
+                          </div>
+                          <div className="text-[15px] font-extrabold text-[#0B2245] leading-snug break-words">
+                            {nextColeta.endereco}
+                          </div>
+                          <div className="text-[12px] font-medium text-[#52657E] truncate">
+                            {nextColeta.cidadeUf}
+                          </div>
+                        </div>
+                        <a
+                          href={mapsUrl(`${nextColeta.endereco}, ${nextColeta.cidadeUf}`)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label="Abrir rota no mapa"
+                          className="w-11 h-11 rounded-full bg-white border-2 border-[#C8D5E5] hover:border-[#0B2245] flex items-center justify-center text-[#0B2245] shrink-0"
+                        >
+                          <Navigation className="w-5 h-5" />
+                        </a>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={busyId === nextColeta.id}
+                      onClick={() => void handleColetaStatus(nextColeta, 'coletada')}
+                      className="w-full h-[60px] rounded-2xl bg-gradient-to-b from-[#FF6E0A] to-[#EC5600] hover:from-[#F26505] hover:to-[#D94D00] active:scale-[0.99] text-white text-[20px] font-black tracking-wide uppercase shadow-[0_8px_18px_rgba(242,101,34,0.35)] inline-flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 transition"
+                    >
+                      <CheckCircle2 className="w-7 h-7 stroke-[2.5]" />
+                      {busyId === nextColeta.id ? 'SALVANDO...' : 'CHEGUEI / COLETADO'}
+                    </button>
+                  </section>
+                ) : nextEntrega ? (
+                  <section className="bg-white border border-[#DCE5F0] rounded-3xl p-4 shadow-[0_6px_22px_rgba(11,34,69,0.08)] space-y-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] text-[11px] font-black tracking-wide uppercase">
+                        <MapPin className="w-3.5 h-3.5" />
+                        Próxima Tarefa
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F1F5FA] border border-[#D8E2EE] text-[#0B2245] text-[12px] font-mono font-extrabold">
+                        <Clock className="w-3.5 h-3.5 text-[#0B2245]" />
+                        {formatDateBR(nextEntrega.previsaoEntrega)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-[32px] leading-none font-black text-[#0B2245] tracking-tight">
+                          ENTREGA
+                        </h2>
+                        <div className="h-1.5 w-14 rounded-full bg-gradient-to-r from-[#059669] to-[#6EE7B7] mt-2" />
+                      </div>
+                      <div className="w-16 h-16 rounded-2xl bg-[#ECFDF5] border border-[#C6F6DF] flex items-center justify-center shrink-0">
+                        <MapPin className="w-9 h-9 text-[#0B2245] stroke-[1.9]" />
+                      </div>
+                    </div>
+
+                    <div className="divide-y divide-[#EDF2F8] border-t border-[#EDF2F8] pt-1">
+                      <div className="py-2.5 flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-full bg-[#EEF3FA] flex items-center justify-center shrink-0">
+                          <ClipboardCheck className="w-5 h-5 text-[#0B2245]" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                            Cliente
+                          </div>
+                          <div className="text-[15px] font-extrabold text-[#0B2245] leading-snug break-words">
+                            {nextEntrega.destinatario}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="py-2.5 flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-full bg-[#EEF3FA] flex items-center justify-center shrink-0">
+                          <MapPin className="w-5 h-5 text-[#0B2245]" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                            Endereço
+                          </div>
+                          <div className="text-[15px] font-extrabold text-[#0B2245] leading-snug break-words">
+                            {nextEntrega.destino}
+                          </div>
+                          <div className="text-[12px] font-mono text-[#52657E] truncate">
+                            {nextEntrega.numero} · {nextEntrega.volumes} vol
+                          </div>
+                        </div>
+                        <a
+                          href={mapsUrl(`${nextEntrega.destinatario}, ${nextEntrega.destino}`)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label="Abrir rota no mapa"
+                          className="w-11 h-11 rounded-full bg-white border-2 border-[#C8D5E5] hover:border-[#0B2245] flex items-center justify-center text-[#0B2245] shrink-0"
+                        >
+                          <Navigation className="w-5 h-5" />
+                        </a>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => openPodModal(nextEntrega)}
+                      className="w-full h-[60px] rounded-2xl bg-gradient-to-b from-[#10B981] to-[#047857] hover:from-[#0EA372] hover:to-[#036649] active:scale-[0.99] text-white text-[20px] font-black tracking-wide uppercase shadow-[0_8px_18px_rgba(4,120,87,0.32)] inline-flex items-center justify-center gap-2.5 cursor-pointer transition"
+                    >
+                      <CheckCircle2 className="w-7 h-7 stroke-[2.5]" />
+                      ENTREGUE
+                    </button>
+                  </section>
+                ) : (
+                  <section className="bg-white border border-[#DCE5F0] rounded-3xl p-6 text-center shadow-sm space-y-3">
+                    <div className="w-14 h-14 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] flex items-center justify-center mx-auto">
+                      <CheckCircle2 className="w-8 h-8 text-[#059669]" />
+                    </div>
+                    <div className="space-y-1">
+                      <h2 className="text-xl font-black text-[#0B2245]">Tudo concluído!</h2>
+                      <p className="text-xs text-[#52657E]">
+                        Nenhuma coleta ou entrega pendente nesta viagem.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={refreshingTrips}
+                      onClick={() => void handleManualRefreshTrips()}
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B2245] hover:bg-[#13325F] text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${refreshingTrips ? 'animate-spin' : ''}`} />
+                      {refreshingTrips ? 'Verificando...' : 'Verificar nova viagem'}
+                    </button>
+                  </section>
+                )}
+
+                {/* 2 números clicáveis: Coletas e Entregas */}
+                <div className="grid grid-cols-2 gap-3">
                   <button
                     type="button"
-                    disabled={busyId !== null}
-                    onClick={() => {
-                      const nextMin = getNextTripMinuta(viagemAtiva);
-                      if (nextMin) void handleStartDelivery(nextMin);
-                      else setDocsManifestoId(viagemAtiva.id);
-                    }}
-                    className="py-2.5 rounded-lg bg-[#1565C0] hover:bg-[#0D47A1] text-white text-[10px] font-extrabold tracking-wide cursor-pointer disabled:opacity-50"
+                    onClick={() => setTab('coletas')}
+                    className="bg-white border border-[#DCE5F0] hover:border-[#F26522] rounded-2xl p-3.5 flex items-center justify-between gap-2 text-left shadow-sm cursor-pointer transition"
                   >
-                    A CAMINHO
+                    <div className="leading-none">
+                      <div className="text-[36px] font-black text-[#0B2245] tabular-nums">
+                        {coletasPendentes.length}
+                      </div>
+                      <div className="text-[14px] font-bold text-[#3E526C] mt-1">Coletas</div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <div className="w-12 h-12 rounded-full bg-[#FFF2E8] flex items-center justify-center">
+                        <Package className="w-6 h-6 text-[#0B2245]" />
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[#0B2245]" />
+                    </div>
                   </button>
+
                   <button
                     type="button"
-                    onClick={() => {
-                      const nextCol = coletasPendentes[0];
-                      if (nextCol) void handleColetaStatus(nextCol, 'coletada');
-                      else setTab('coletas');
-                    }}
-                    className="py-2.5 rounded-lg bg-[#F26522] hover:bg-[#D95314] text-white text-[10px] font-extrabold tracking-wide cursor-pointer"
+                    onClick={() => setTab('entregas')}
+                    className="bg-white border border-[#DCE5F0] hover:border-[#059669] rounded-2xl p-3.5 flex items-center justify-between gap-2 text-left shadow-sm cursor-pointer transition"
                   >
-                    COLETADO
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextMin = getNextTripMinuta(viagemAtiva);
-                      if (nextMin) openPodModal(nextMin);
-                      else setDocsManifestoId(viagemAtiva.id);
-                    }}
-                    className="py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-extrabold tracking-wide cursor-pointer"
-                  >
-                    ENTREGUE
+                    <div className="leading-none">
+                      <div className="text-[36px] font-black text-[#0B2245] tabular-nums">
+                        {entregasPendentes.length}
+                      </div>
+                      <div className="text-[14px] font-bold text-[#3E526C] mt-1">Entregas</div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <div className="w-12 h-12 rounded-full bg-[#E8F7F0] flex items-center justify-center">
+                        <MapPin className="w-6 h-6 text-[#F26522]" />
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[#0B2245]" />
+                    </div>
                   </button>
                 </div>
-                <div
-                  className="grid grid-cols-2 gap-1.5"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setDocsManifestoId(viagemAtiva.id)}
-                    className="w-full py-1.5 rounded-lg bg-[#F26522]/20 hover:bg-[#F26522]/35 text-orange-100 text-[11px] font-semibold cursor-pointer"
-                  >
-                    Ver documentos ({viagemAtiva.minutaIds.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTab('viagem')}
-                    className="w-full py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold cursor-pointer"
-                  >
-                    Todos os manifestos
-                  </button>
+
+                {/* Atalhos rápidos — 4 botões grandes */}
+                <div className="space-y-2.5 pt-0.5">
+                  <div className="text-[12px] font-black uppercase tracking-wider text-[#0B2245] px-0.5">
+                    Atalhos Rápidos
+                  </div>
+                  <div className="grid grid-cols-4 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTab('entregas')}
+                      className="bg-white border border-[#DCE5F0] hover:border-[#1565C0] rounded-2xl py-3 px-1.5 flex flex-col items-center justify-start gap-2 shadow-sm cursor-pointer transition"
+                    >
+                      <div className="w-12 h-12 rounded-full bg-[#E6F0FD] flex items-center justify-center">
+                        <ScanBarcode className="w-6 h-6 text-[#0B2245]" />
+                      </div>
+                      <span className="text-[11px] font-extrabold text-[#0B2245] text-center leading-tight">
+                        Bipar / Baixar
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const first = entregasPendentes[0];
+                        if (first) {
+                          setOccMinuta(first);
+                          setOccGps('');
+                          setOccDescricao('');
+                        } else {
+                          setTab('entregas');
+                          onNotify('Não há entrega pendente para registrar ocorrência.');
+                        }
+                      }}
+                      className="bg-white border border-[#DCE5F0] hover:border-[#F26522] rounded-2xl py-3 px-1.5 flex flex-col items-center justify-start gap-2 shadow-sm cursor-pointer transition"
+                    >
+                      <div className="w-12 h-12 rounded-full bg-[#FFF0E6] flex items-center justify-center">
+                        <AlertTriangle className="w-6 h-6 text-[#F26522]" />
+                      </div>
+                      <span className="text-[11px] font-extrabold text-[#0B2245] text-center leading-tight">
+                        Ocorrência
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExpenseMode('abastecimento');
+                        setTab('despesas');
+                      }}
+                      className="bg-white border border-[#DCE5F0] hover:border-[#059669] rounded-2xl py-3 px-1.5 flex flex-col items-center justify-start gap-2 shadow-sm cursor-pointer transition"
+                    >
+                      <div className="w-12 h-12 rounded-full bg-[#E6F7EE] flex items-center justify-center">
+                        <Fuel className="w-6 h-6 text-[#059669]" />
+                      </div>
+                      <span className="text-[10.5px] font-extrabold text-[#0B2245] text-center leading-tight tracking-tight">
+                        Abastecimento
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (viagemAtiva) {
+                          setDocsManifestoId(viagemAtiva.id);
+                        } else {
+                          setTab('viagem');
+                        }
+                      }}
+                      className="bg-white border border-[#DCE5F0] hover:border-[#6366F1] rounded-2xl py-3 px-1.5 flex flex-col items-center justify-start gap-2 shadow-sm cursor-pointer transition"
+                    >
+                      <div className="w-12 h-12 rounded-full bg-[#EFEAFE] flex items-center justify-center">
+                        <FileText className="w-6 h-6 text-[#0B2245]" />
+                      </div>
+                      <span className="text-[11px] font-extrabold text-[#0B2245] text-center leading-tight">
+                        Documentos
+                      </span>
+                    </button>
+                  </div>
                 </div>
-              </div>
+
+                {/* Linha única e discreta da viagem ativa (1x só) */}
+                <div className="text-center text-[11px] font-mono text-[#64748B] pt-0.5">
+                  {viagemAtiva.numero} · CIOT {viagemAtiva.ciot || '--'}
+                </div>
+              </>
             )}
-
-            {/* Ações rápidas mobile */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setTab('entregas')}
-                className="bg-white border border-[#DCE3EB] rounded-xl p-3 flex flex-col items-start gap-1.5 hover:border-[#F26522] cursor-pointer text-left"
-              >
-                <ScanBarcode className="w-5 h-5 text-[#F26522]" />
-                <span className="text-xs font-bold text-[#232E36]">Bipar / Baixar</span>
-                <span className="text-[10px] text-slate-500">Assinatura + Foto POD</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('coletas')}
-                className="bg-white border border-[#DCE3EB] rounded-xl p-3 flex flex-col items-start gap-1.5 hover:border-[#1565C0] cursor-pointer text-left"
-              >
-                <Truck className="w-5 h-5 text-[#1565C0]" />
-                <span className="text-xs font-bold text-[#232E36]">Minhas Coletas</span>
-                <span className="text-[10px] text-slate-500">Confirmar retirada</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setExpenseMode('abastecimento');
-                  setTab('despesas');
-                }}
-                className="bg-white border border-[#DCE3EB] rounded-xl p-3 flex flex-col items-start gap-1.5 hover:border-emerald-600 cursor-pointer text-left"
-              >
-                <Fuel className="w-5 h-5 text-emerald-700" />
-                <span className="text-xs font-bold text-[#232E36]">Abastecimento</span>
-                <span className="text-[10px] text-slate-500">Lançar diesel / km</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const first = entregasPendentes[0];
-                  if (first) {
-                    setOccMinuta(first);
-                    setOccGps('');
-                    setOccDescricao('');
-                  } else {
-                    setTab('entregas');
-                    onNotify('Não há entrega pendente para registrar ocorrência.');
-                  }
-                }}
-                className="bg-white border border-[#DCE3EB] rounded-xl p-3 flex flex-col items-start gap-1.5 hover:border-amber-600 cursor-pointer text-left"
-              >
-                <AlertTriangle className="w-5 h-5 text-amber-600" />
-                <span className="text-xs font-bold text-[#232E36]">Ocorrência</span>
-                <span className="text-[10px] text-slate-500">Ausente / Avaria / Recusa</span>
-              </button>
-            </div>
-
-            {activeDriverObj?.telefone && (
-              <div className="bg-white border border-[#DCE3EB] rounded-xl px-3.5 py-2.5 flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2 text-slate-700">
-                  <Phone className="w-4 h-4 text-[#1565C0]" />
-                  <span>Contato cadastrado</span>
-                </div>
-                <span className="font-mono font-semibold text-[#232E36]">
-                  {activeDriverObj.telefone}
-                </span>
-              </div>
-            )}
-          </>
+          </div>
         )}
 
         {/* ABA 2: COLETAS (somente liberada após CIENTE) */}
@@ -1404,9 +1597,45 @@ export function AppMotoristaScreen({
               <span className="text-[10px] text-slate-500">Sincronizado com #382</span>
             </div>
 
+            {driverColetas.length > 0 && coletasPendentes.length === 0 && (
+              <div className="bg-[#ECFDF5] border border-[#A7F3D0] rounded-2xl p-4 text-center space-y-2.5">
+                <div className="inline-flex items-center gap-1.5 text-sm font-black text-[#065F46]">
+                  <CheckCircle2 className="w-5 h-5 text-[#059669]" />
+                  Coletas concluídas!
+                </div>
+                <p className="text-xs text-[#047857]">
+                  Todas as coletas desta viagem foram finalizadas.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTab('inicio')}
+                  className="w-full h-11 rounded-xl bg-[#0B2245] hover:bg-[#13325F] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Home className="w-4 h-4" />
+                  Voltar para o Início
+                </button>
+              </div>
+            )}
+
             {driverColetas.length === 0 ? (
-              <div className="bg-white border border-[#DCE3EB] rounded-xl p-6 text-center text-xs text-slate-500">
-                Nenhuma coleta atribuída no momento.
+              <div className="bg-white border border-[#DCE5F0] rounded-2xl p-6 text-center space-y-3">
+                <div className="w-12 h-12 rounded-full bg-[#EEF3FA] flex items-center justify-center mx-auto">
+                  <Package className="w-6 h-6 text-[#52657E]" />
+                </div>
+                <div className="text-sm font-bold text-[#0B2245]">
+                  Nenhuma coleta pendente
+                </div>
+                <p className="text-xs text-[#52657E]">
+                  Nenhuma coleta atribuída no momento.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTab('inicio')}
+                  className="w-full h-11 rounded-xl bg-[#0B2245] hover:bg-[#13325F] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Home className="w-4 h-4" />
+                  Voltar para o Início
+                </button>
               </div>
             ) : (
               driverColetas.map((c) => {
@@ -1492,15 +1721,79 @@ export function AppMotoristaScreen({
               </div>
             </div>
 
-            {visibleDeliveries.length === 0 ? (
-              <div className="bg-white border border-[#DCE3EB] rounded-xl p-6 text-center text-xs text-slate-500">
-                Nenhuma entrega encontrada nesse filtro.
+            {entregasPendentes.length === 0 && deliveriesBase.length > 0 && deliveryFilter !== 'pendentes' && (
+              <div className="bg-[#ECFDF5] border border-[#A7F3D0] rounded-2xl p-3.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <CheckCircle2 className="w-5 h-5 text-[#059669] shrink-0" />
+                  <span className="text-xs font-black text-[#065F46] truncate">
+                    Entregas concluídas!
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('inicio')}
+                  className="px-3 py-2 rounded-xl bg-[#0B2245] hover:bg-[#13325F] text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <Home className="w-3.5 h-3.5" />
+                  Início
+                </button>
               </div>
+            )}
+
+            {visibleDeliveries.length === 0 ? (
+              deliveryFilter === 'pendentes' && entregasPendentes.length === 0 && !scanQuery.trim() ? (
+                <div className="bg-white border border-[#DCE5F0] rounded-2xl p-6 text-center space-y-3 shadow-sm">
+                  <div className="w-12 h-12 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] flex items-center justify-center mx-auto">
+                    <CheckCircle2 className="w-7 h-7 text-[#059669]" />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-base font-black text-[#0B2245]">
+                      Entregas concluídas!
+                    </div>
+                    <p className="text-xs text-[#52657E]">
+                      {deliveriesBase.length > 0
+                        ? 'Todas as entregas desta viagem foram baixadas.'
+                        : 'Nenhuma entrega pendente no momento.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTab('inicio')}
+                    className="w-full h-12 rounded-xl bg-gradient-to-b from-[#FF6E0A] to-[#EC5600] hover:from-[#F26505] hover:to-[#D94D00] text-white text-sm font-black inline-flex items-center justify-center gap-2 shadow cursor-pointer"
+                  >
+                    <Home className="w-4 h-4" />
+                    Voltar para o Início
+                  </button>
+                  {entregasFeitas.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setDeliveryFilter('entregues')}
+                      className="w-full py-2 text-xs font-bold text-[#0B2245] hover:underline cursor-pointer"
+                    >
+                      Ver entregas baixadas ({entregasFeitas.length})
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="bg-white border border-[#DCE5F0] rounded-2xl p-6 text-center space-y-3">
+                  <div className="text-xs font-semibold text-[#52657E]">
+                    Nenhuma entrega encontrada nesse filtro.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTab('inicio')}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B2245] hover:bg-[#13325F] text-white text-xs font-extrabold cursor-pointer"
+                  >
+                    <Home className="w-4 h-4" />
+                    Voltar para o Início
+                  </button>
+                </div>
+              )
             ) : (
               visibleDeliveries.map((m) => {
                 const st = MINUTA_STATUS_META[m.status];
                 const isDone = m.status === 'entregue';
-                const openOcc = data.ocorrencias.find((o) => o.minutaId === m.id && o.status !== 'resolvida');
+                const openOcc = data.ocorrencias.find((o) => o.minutaId === m.id && isOcorrenciaAtiva(o.status));
                 const isPendingOcc = !isDone && (m.status === 'ocorrencia' || Boolean(openOcc));
                 return (
                   <div
@@ -1603,17 +1896,147 @@ export function AppMotoristaScreen({
           </>
         )}
 
+        {/* ABA MAIS (Viagem, Documentos, Despesas, Atualizar e Instalar) */}
+        {tab === 'mais' && (
+          <div className="space-y-3">
+            <h2 className="text-lg font-black text-[#0B2245] px-1">Mais opções</h2>
+
+            <div className="bg-white border border-[#DCE5F0] rounded-2xl divide-y divide-[#EDF2F8] overflow-hidden shadow-sm">
+              <button
+                type="button"
+                onClick={() => setTab('viagem')}
+                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#F8FAFC] cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#E6F0FD] flex items-center justify-center shrink-0">
+                    <Route className="w-5 h-5 text-[#0B2245]" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-extrabold text-[#0B2245]">Viagem & Manifestos</div>
+                    <div className="text-[11px] text-[#52657E] truncate">
+                      {viagemEmTransito
+                        ? `${viagemEmTransito.numero} · CIOT ${viagemEmTransito.ciot || '--'}`
+                        : 'Histórico e detalhes da viagem'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {pendingAckTrip && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#DC2626] text-white text-[10px] font-bold">
+                      CIENTE
+                    </span>
+                  )}
+                  <ChevronRight className="w-4 h-4 text-[#64748B]" />
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (viagemAtiva) {
+                    setDocsManifestoId(viagemAtiva.id);
+                  } else {
+                    setTab('viagem');
+                  }
+                }}
+                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#F8FAFC] cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#EFEAFE] flex items-center justify-center shrink-0">
+                    <FileText className="w-5 h-5 text-[#0B2245]" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-extrabold text-[#0B2245]">Documentos da Viagem</div>
+                    <div className="text-[11px] text-[#52657E] truncate">
+                      CT-e, MDF-e e notas para fiscalização
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-[#64748B] shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setExpenseMode('despesa');
+                  setTab('despesas');
+                }}
+                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#F8FAFC] cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#E6F7EE] flex items-center justify-center shrink-0">
+                    <Wallet className="w-5 h-5 text-[#059669]" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-extrabold text-[#0B2245]">Despesas & Abastecimento</div>
+                    <div className="text-[11px] text-[#52657E] truncate">
+                      Diesel, pedágio, pneus e manutenção
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-[#64748B] shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                disabled={refreshingTrips}
+                onClick={() => void handleManualRefreshTrips()}
+                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#F8FAFC] cursor-pointer disabled:opacity-60"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#FFF2E8] flex items-center justify-center shrink-0">
+                    <RefreshCw className={`w-5 h-5 text-[#F26522] ${refreshingTrips ? 'animate-spin' : ''}`} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-extrabold text-[#0B2245]">
+                      {refreshingTrips ? 'Atualizando viagens...' : 'Atualizar Viagens'}
+                    </div>
+                    <div className="text-[11px] text-[#52657E]">Buscar novos despachos da central</div>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-[#64748B] shrink-0" />
+              </button>
+            </div>
+
+            <div className="bg-white border border-[#DCE5F0] rounded-2xl p-3.5 space-y-2.5 shadow-sm">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#52657E] font-semibold">Motorista vinculado</span>
+                <span className="font-bold text-[#0B2245]">{selectedDriver || '—'}</span>
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#52657E] font-semibold">Placa vinculada</span>
+                <span className="font-mono font-bold text-[#F26522]">{selectedPlate || '—'}</span>
+              </div>
+              {activeDriverObj?.telefone && (
+                <div className="flex items-center justify-between text-xs pt-1 border-t border-[#EDF2F8]">
+                  <span className="text-[#52657E] font-semibold inline-flex items-center gap-1">
+                    <Phone className="w-3.5 h-3.5 text-[#1565C0]" /> Telefone
+                  </span>
+                  <span className="font-mono font-semibold text-[#0B2245]">{activeDriverObj.telefone}</span>
+                </div>
+              )}
+              <div className="pt-1">
+                <PWAInstallButton label="Instalar App no Celular" className="w-full" />
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* ABA 4: VIAGEM / MANIFESTOS */}
         {tab === 'viagem' && (
           <>
-            <div className="flex items-center justify-between px-1">
-              <span className="text-xs font-bold text-[#232E36]">
-                Meus Manifestos ({driverManifestos.length})
+            <div className="flex items-center justify-between px-0.5">
+              <button
+                type="button"
+                onClick={() => setTab('mais')}
+                className="inline-flex items-center gap-1 text-xs font-bold text-[#0B2245] hover:text-[#F26522] cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Voltar
+              </button>
+              <span className="text-xs font-extrabold text-[#0B2245]">
+                Manifestos ({driverManifestos.length})
               </span>
-              <span className="text-[10px] text-slate-600">Sincronizado com #129 / #130</span>
-            </div>
-            <div className="bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-1.5 text-[10px] text-[#1E3A8A] font-medium">
-              Abertura e encerramento da viagem são realizados exclusivamente pela central. Aqui você registra coletas, entregas (baixas) e ocorrências.
             </div>
 
             {driverManifestos.length === 0 ? (
@@ -1701,51 +2124,11 @@ export function AppMotoristaScreen({
                             e.stopPropagation();
                             setDocsManifestoId(m.id);
                           }}
-                          className="w-full py-1.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] hover:bg-blue-50 text-[#1565C0] text-[11px] font-bold cursor-pointer"
+                          className="w-full py-2.5 rounded-xl bg-[#0B2245] hover:bg-[#13325F] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                         >
+                          <FileText className="w-4 h-4" />
                           Ver documentos da viagem ({m.minutaIds.length})
                         </button>
-                        {m.status === 'em_viagem' && (
-                          <div
-                            className="grid grid-cols-3 gap-1.5 pt-1"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <button
-                              type="button"
-                              disabled={busyId !== null}
-                              onClick={() => {
-                                const nextMin = getNextTripMinuta(m);
-                                if (nextMin) void handleStartDelivery(nextMin);
-                                else setDocsManifestoId(m.id);
-                              }}
-                              className="py-2.5 px-1 rounded-lg bg-[#1565C0] hover:bg-[#0D47A1] text-white text-[10px] font-extrabold tracking-wide cursor-pointer disabled:opacity-45"
-                            >
-                              A CAMINHO
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const nextCol = coletasPendentes[0];
-                                if (nextCol) void handleColetaStatus(nextCol, 'coletada');
-                                else setTab('coletas');
-                              }}
-                              className="py-2.5 px-1 rounded-lg bg-[#F26522] hover:bg-[#D95314] text-white text-[10px] font-extrabold tracking-wide cursor-pointer"
-                            >
-                              COLETADO
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const nextMin = getNextTripMinuta(m);
-                                if (nextMin) openPodModal(nextMin);
-                                else setDocsManifestoId(m.id);
-                              }}
-                              className="py-2.5 px-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-extrabold tracking-wide cursor-pointer"
-                            >
-                              ENTREGUE
-                            </button>
-                          </div>
-                        )}
                         {m.status === 'encerrado' && (
                           <button
                             type="button"
@@ -1770,7 +2153,20 @@ export function AppMotoristaScreen({
         {/* ABA 5: DESPESAS NA ROTA */}
         {tab === 'despesas' && (
           <>
-            <form onSubmit={handleSaveExpense} className="bg-white border border-[#DCE3EB] rounded-xl p-3 space-y-2.5">
+            <div className="flex items-center justify-between px-0.5">
+              <button
+                type="button"
+                onClick={() => setTab('mais')}
+                className="inline-flex items-center gap-1 text-xs font-bold text-[#0B2245] hover:text-[#F26522] cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Voltar
+              </button>
+              <span className="text-xs font-extrabold text-[#0B2245]">
+                Despesas & Abastecimento
+              </span>
+            </div>
+            <form onSubmit={handleSaveExpense} className="bg-white border border-[#DCE5F0] rounded-2xl p-3 space-y-2.5 shadow-sm">
               <div className="grid grid-cols-2 gap-1 bg-[#EEF1F4] p-0.5 rounded-lg">
                 <button
                   type="button"
@@ -1913,35 +2309,38 @@ export function AppMotoristaScreen({
         )}
       </div>
 
-      {/* Bottom Navigation Bar (App Nativo) */}
-      <nav className="bg-white border-t border-[#D4DCE4] grid grid-cols-5 shrink-0 pb-1">
+      {/* Rodapé limpo — 4 ícones apenas (Início | Coletas | Entregas | Mais) */}
+      <nav className="bg-white border-t border-[#DCE5F0] grid grid-cols-4 shrink-0 pb-1.5 pt-0.5 shadow-[0_-2px_10px_rgba(11,34,69,0.05)]">
         {(
           [
             { id: 'inicio', label: 'Início', icon: Home, badge: pendingAckTrip ? '!' : 0 },
-            { id: 'coletas', label: 'Coletas', icon: Truck, badge: isRouteUnlocked ? coletasPendentes.length : 0 },
-            { id: 'entregas', label: 'Entregas', icon: Package, badge: isRouteUnlocked ? entregasPendentes.length : 0 },
-            { id: 'viagem', label: 'Viagem', icon: Route, badge: viagemEmTransito ? (pendingAckTrip ? '!' : 1) : 0 },
-            { id: 'despesas', label: 'Despesas', icon: Wallet, badge: 0 },
+            { id: 'coletas', label: 'Coletas', icon: Package, badge: isRouteUnlocked ? coletasPendentes.length : 0 },
+            { id: 'entregas', label: 'Entregas', icon: MapPin, badge: isRouteUnlocked ? entregasPendentes.length : 0 },
+            { id: 'mais', label: 'Mais', icon: MoreHorizontal, badge: pendingAckTrip ? '!' : 0 },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
-          const active = tab === item.id;
+          const active =
+            tab === item.id ||
+            (item.id === 'mais' && (tab === 'viagem' || tab === 'despesas'));
           const showBadge = item.badge === '!' || (typeof item.badge === 'number' && item.badge > 0);
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`relative py-2 flex flex-col items-center gap-0.5 text-[10px] font-semibold cursor-pointer transition-colors ${
-                active ? 'text-[#F26522]' : 'text-slate-500 hover:text-[#232E36]'
+              className={`relative py-2 flex flex-col items-center gap-0.5 text-[11px] font-bold cursor-pointer transition-colors ${
+                active ? 'text-[#F26522]' : 'text-[#52657E] hover:text-[#0B2245]'
               }`}
             >
-              {active && <span className="absolute top-0 left-3 right-3 h-0.5 bg-[#F26522] rounded-b" />}
+              {active && (
+                <span className="absolute top-0 left-6 right-6 h-[3px] bg-[#F26522] rounded-b-full" />
+              )}
               <div className="relative">
-                <Icon className="w-4 h-4" />
+                <Icon className="w-5 h-5" />
                 {showBadge && (
                   <span
-                    className={`absolute -top-1.5 -right-2.5 min-w-[14px] h-3.5 px-1 rounded-full text-white text-[9px] font-bold font-mono flex items-center justify-center leading-none ${
+                    className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-white text-[9px] font-bold font-mono flex items-center justify-center leading-none ${
                       item.badge === '!' ? 'bg-[#DC2626] animate-pulse' : 'bg-[#F26522]'
                     }`}
                   >
@@ -2140,6 +2539,41 @@ export function AppMotoristaScreen({
           </div>
         </div>
       )}
+      {/* Modal de Conclusão de Tarefa: Voltar para o Início */}
+      {taskDonePrompt && (
+        <div className="fixed inset-0 z-[70] bg-[#0B2245]/60 flex items-end sm:items-center justify-center p-4">
+          <div className="bg-white w-full sm:max-w-sm rounded-3xl p-6 text-center space-y-4 shadow-2xl border border-[#DCE5F0]">
+            <div className="w-16 h-16 rounded-full bg-[#ECFDF5] border-2 border-[#A7F3D0] flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-9 h-9 text-[#059669]" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-xl font-black text-[#0B2245]">{taskDonePrompt.title}</h3>
+              <p className="text-sm text-[#52657E] leading-snug">{taskDonePrompt.subtitle}</p>
+            </div>
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setTaskDonePrompt(null);
+                  setTab('inicio');
+                }}
+                className="w-full h-14 rounded-2xl bg-gradient-to-b from-[#FF6E0A] to-[#EC5600] hover:from-[#F26505] hover:to-[#D94D00] text-white text-base font-black uppercase tracking-wide inline-flex items-center justify-center gap-2 shadow-[0_8px_18px_rgba(242,101,34,0.3)] cursor-pointer"
+              >
+                <Home className="w-5 h-5" />
+                Voltar para o Início
+              </button>
+              <button
+                type="button"
+                onClick={() => setTaskDonePrompt(null)}
+                className="w-full h-11 rounded-xl bg-[#F1F5FA] hover:bg-[#E2E8F0] text-[#0B2245] text-sm font-bold cursor-pointer"
+              >
+                {taskDonePrompt.stayLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <TripDocumentsModal
         open={Boolean(docsManifesto)}
         manifesto={docsManifesto}

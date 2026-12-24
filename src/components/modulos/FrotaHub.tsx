@@ -346,14 +346,14 @@ export function FrotaHub({
   };
 
   return (
-    <div className="flex flex-col min-h-full bg-[#E2E2E2] -mx-2 sm:-mx-3 -mt-2 sm:-mt-3">
+    <div className="flex flex-col min-h-full bg-[#E2E2E2]">
       <ModuleTopNav
         tabs={FROTA_TABS}
         activeGroup={active.group}
         activeCode={active.code}
         onSelect={(group, code, label) => setActive({ group, code, label })}
       />
-      <div className="p-2.5 sm:p-3 flex-1">{renderContent()}</div>
+      <div className="p-2 flex-1">{renderContent()}</div>
     </div>
   );
 }

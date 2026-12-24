@@ -1,8 +1,11 @@
 import {
+  Coleta,
   ColetaStatus,
   CotacaoStatus,
   FinanceiroStatus,
+  Manifesto,
   ManifestoStatus,
+  Minuta,
   MinutaStatus,
   ModalType,
   OcorrenciaStatus,
@@ -370,7 +373,12 @@ export const OCORRENCIA_STATUS_META: Record<OcorrenciaStatus, { label: string; c
   aberta: { label: 'Aberta', colorClass: 'text-red-700' },
   em_tratativa: { label: 'Em tratativa', colorClass: 'text-amber-700' },
   resolvida: { label: 'Resolvida', colorClass: 'text-emerald-700' },
+  estornada: { label: 'Estornada', colorClass: 'text-slate-500' },
 };
+
+export function isOcorrenciaAtiva(status?: OcorrenciaStatus): boolean {
+  return status !== 'resolvida' && status !== 'estornada';
+}
 
 export const OCORRENCIA_ETAPAS_CRM: Array<{
   id: 'nova' | 'em_analise' | 'aguardando_cliente' | 'aguardando_operacao' | 'resolvida';
@@ -1111,6 +1119,131 @@ export function matchMinutaByBarcodeWithFilter<
   }
 
   return { doc: resolvedDoc, detectedType };
+}
+
+export interface DocumentCancelLock {
+  locked: boolean;
+  reason: string;
+  linkedManifesto: Manifesto | null;
+  linkedMinuta?: Minuta | null;
+}
+
+/**
+ * Bloqueia o cancelamento de minutas/CT-es que já estão canceladas, entregues,
+ * em trânsito ("na via" / saiu para entrega) ou vinculadas a alguma viagem/manifesto ativo ou encerrado.
+ */
+export function getMinutaCancelLock(
+  minuta: Minuta,
+  manifestos: Manifesto[],
+): DocumentCancelLock {
+  const linkedManifesto =
+    manifestos.find(
+      (m) => m.status !== 'cancelado' && Array.isArray(m.minutaIds) && m.minutaIds.includes(minuta.id),
+    ) ?? null;
+
+  if (minuta.status === 'cancelada') {
+    return { locked: true, reason: 'Este documento já está cancelado.', linkedManifesto };
+  }
+  if (minuta.status === 'entregue') {
+    return {
+      locked: true,
+      reason: 'Documento já entregue não pode ser cancelado.',
+      linkedManifesto,
+    };
+  }
+  if (minuta.status === 'em_transito' || minuta.status === 'saiu_entrega') {
+    return {
+      locked: true,
+      reason: linkedManifesto
+        ? `Documento em trânsito na viagem ${linkedManifesto.numero} e não pode ser cancelado.`
+        : 'Documento já está em trânsito e não pode ser cancelado.',
+      linkedManifesto,
+    };
+  }
+  if (linkedManifesto) {
+    return {
+      locked: true,
+      reason: `Documento vinculado à viagem ${linkedManifesto.numero} e não pode ser cancelado.`,
+      linkedManifesto,
+    };
+  }
+  return { locked: false, reason: '', linkedManifesto: null };
+}
+
+/**
+ * Bloqueia o cancelamento de pedidos de coleta que já estão cancelados, concluídos,
+ * em trânsito (em_rota) ou vinculados a uma minuta/CT-e ou viagem/manifesto não cancelado.
+ */
+export function getColetaCancelLock(
+  coleta: Coleta,
+  minutas: Minuta[],
+  manifestos: Manifesto[],
+): DocumentCancelLock {
+  const linkedMinuta =
+    minutas.find(
+      (m) =>
+        m.status !== 'cancelada' &&
+        (m.coletaId === coleta.id ||
+          (Boolean(m.coletaNumero) &&
+            m.coletaNumero!.trim().toUpperCase() === coleta.numero.trim().toUpperCase())),
+    ) ?? null;
+
+  const colPlate = (coleta.veiculoPlaca || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+  const colDriver = (coleta.motoristaNome || '').trim().toLowerCase();
+
+  const linkedManifesto =
+    manifestos.find((m) => {
+      if (m.status === 'cancelado') return false;
+      if (linkedMinuta && Array.isArray(m.minutaIds) && m.minutaIds.includes(linkedMinuta.id)) {
+        return true;
+      }
+      if (colPlate) {
+        const manPlate = (m.veiculoPlaca || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+        if (manPlate === colPlate && (!colDriver || m.motoristaNome.trim().toLowerCase() === colDriver)) {
+          return true;
+        }
+      }
+      return false;
+    }) ?? null;
+
+  if (coleta.status === 'cancelada') {
+    return { locked: true, reason: 'Esta coleta já está cancelada.', linkedManifesto, linkedMinuta };
+  }
+  if (coleta.status === 'coletada') {
+    return {
+      locked: true,
+      reason: 'Coleta já concluída não pode ser cancelada.',
+      linkedManifesto,
+      linkedMinuta,
+    };
+  }
+  if (coleta.status === 'em_rota') {
+    return {
+      locked: true,
+      reason: linkedManifesto
+        ? `Coleta em trânsito na viagem ${linkedManifesto.numero} e não pode ser cancelada.`
+        : 'Coleta já está em trânsito e não pode ser cancelada.',
+      linkedManifesto,
+      linkedMinuta,
+    };
+  }
+  if (linkedMinuta) {
+    return {
+      locked: true,
+      reason: `Coleta vinculada ao documento ${linkedMinuta.numero} e não pode ser cancelada.`,
+      linkedManifesto,
+      linkedMinuta,
+    };
+  }
+  if (linkedManifesto) {
+    return {
+      locked: true,
+      reason: `Coleta vinculada à viagem ${linkedManifesto.numero} e não pode ser cancelada.`,
+      linkedManifesto,
+      linkedMinuta,
+    };
+  }
+  return { locked: false, reason: '', linkedManifesto: null, linkedMinuta: null };
 }
 
 

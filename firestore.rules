@@ -501,7 +501,7 @@ service cloud.firestore {
 
     function isValidOcorrencia(data) {
       return data.keys().hasAll(['ownerId', 'minutaId', 'minutaNumero', 'codigo', 'motivo', 'descricao', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'minutaId', 'minutaNumero', 'codigo', 'motivo', 'descricao', 'responsavel', 'resolucao', 'status', 'etapaCrm', 'prioridade', 'slaLimite', 'canalContato', 'clienteNome', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'minutaId', 'minutaNumero', 'codigo', 'motivo', 'descricao', 'responsavel', 'resolucao', 'status', 'etapaCrm', 'prioridade', 'slaLimite', 'canalContato', 'clienteNome', 'origem', 'estornadaMotivo', 'estornadaPor', 'estornadaEm', 'createdAt', 'updatedAt'])
         && ownerMatchesAuth(data)
         && isValidId(data.minutaId)
         && isStr(data.minutaNumero, 3, 24)
@@ -510,12 +510,16 @@ service cloud.firestore {
         && isStr(data.descricao, 2, 500)
         && isOptStr(data, 'responsavel', 100)
         && isOptStr(data, 'resolucao', 500)
-        && data.status in ['aberta', 'em_tratativa', 'resolvida']
+        && data.status in ['aberta', 'em_tratativa', 'resolvida', 'estornada']
         && (!('etapaCrm' in data) || data.etapaCrm in ['nova', 'em_analise', 'aguardando_cliente', 'aguardando_operacao', 'resolvida'])
         && (!('prioridade' in data) || data.prioridade in ['baixa', 'media', 'alta', 'urgente'])
         && isOptStr(data, 'slaLimite', 20)
         && (!('canalContato' in data) || data.canalContato in ['whatsapp', 'email', 'telefone', 'interno', ''])
         && isOptStr(data, 'clienteNome', 140)
+        && (!('origem' in data) || data.origem in ['motorista', 'interno', ''])
+        && isOptStr(data, 'estornadaMotivo', 300)
+        && isOptStr(data, 'estornadaPor', 100)
+        && isOptStr(data, 'estornadaEm', 40)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -834,6 +838,7 @@ service cloud.firestore {
         )
         && incoming().updatedAt == request.time
         && incoming().status in ['pendente', 'agendada', 'em_rota', 'coletada', 'cancelada']
+        && (incoming().status != 'cancelada' || !(existing().status in ['em_rota', 'coletada']))
         && isOptStr(incoming(), 'observacoes', 400)
         && isOptStr(incoming(), 'motoristaNome', 120)
         && isOptStr(incoming(), 'veiculoPlaca', 12)
@@ -863,7 +868,7 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(coletaId) && isWorkspaceMember(existing().ownerId);
+      allow delete: if isValidId(coletaId) && isWorkspaceMember(existing().ownerId) && !(existing().status in ['em_rota', 'coletada']);
     }
 
     match /minutas/{minutaId} {
@@ -880,6 +885,7 @@ service cloud.firestore {
         && (existing().status != 'entregue' || isAuthorizedToEditDelivered(existing().ownerId))
         && incoming().updatedAt == request.time
         && incoming().status in ['emitida', 'em_transito', 'saiu_entrega', 'entregue', 'ocorrencia', 'cancelada']
+        && (incoming().status != 'cancelada' || !(existing().status in ['em_transito', 'saiu_entrega', 'entregue']))
         && isOptStr(incoming(), 'recebedorNome', 120)
         && isOptStr(incoming(), 'recebedorDoc', 30)
         && isOptStr(incoming(), 'dataEntrega', 30)
@@ -957,10 +963,20 @@ service cloud.firestore {
         && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
         && incoming().minutaId == existing().minutaId
-        && existing().status != 'resolvida'
+        && existing().status != 'estornada'
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'responsavel', 'resolucao', 'etapaCrm', 'prioridade', 'slaLimite', 'canalContato', 'clienteNome', 'updatedAt']);
-      allow delete: if isValidId(ocorrenciaId) && isWorkspaceMember(existing().ownerId) && existing().status == 'aberta';
+        && (
+          (
+            existing().status != 'resolvida'
+            && incoming().status != 'estornada'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'responsavel', 'resolucao', 'etapaCrm', 'prioridade', 'slaLimite', 'canalContato', 'clienteNome', 'updatedAt'])
+          )
+          || (
+            isAuthorizedToEditDelivered(existing().ownerId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'responsavel', 'resolucao', 'etapaCrm', 'prioridade', 'slaLimite', 'canalContato', 'clienteNome', 'codigo', 'motivo', 'descricao', 'origem', 'estornadaMotivo', 'estornadaPor', 'estornadaEm', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(ocorrenciaId) && isWorkspaceMember(existing().ownerId) && (existing().status == 'aberta' || isAuthorizedToEditDelivered(existing().ownerId));
 
       // Subcollection: CRM handling timeline (Master Gate pattern)
       match /tratativas/{tratativaId} {

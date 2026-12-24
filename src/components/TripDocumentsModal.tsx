@@ -25,6 +25,7 @@ import {
   formatDateBR,
   formatKg,
   formatTimestampBR,
+  isOcorrenciaAtiva,
   MANIFESTO_STATUS_META,
   matchMinutaByBarcodeWithFilter,
   MINUTA_STATUS_META,
@@ -655,7 +656,7 @@ export function TripDocumentsModal({
                         </td>
                         <td className="py-2 px-3 whitespace-nowrap">
                           {(() => {
-                            const hasOpenOcc = docOccs.some((o) => o.status !== 'resolvida');
+                            const hasOpenOcc = docOccs.some((o) => isOcorrenciaAtiva(o.status));
                             const isPendingOcc = doc.status === 'ocorrencia' || (hasOpenOcc && doc.status !== 'entregue');
                             return (
                               <span
@@ -691,18 +692,18 @@ export function TripDocumentsModal({
                             {latestOcc && (
                               <div
                                 className={`text-[11px] rounded px-2 py-1 border ${
-                                  latestOcc.status !== 'resolvida'
+                                  latestOcc.status !== 'resolvida' && latestOcc.status !== 'estornada'
                                     ? 'text-amber-950 bg-amber-50 border-amber-300'
                                     : 'text-slate-800 bg-slate-50 border-slate-300'
                                 }`}
                               >
                                 <div className="font-bold flex items-center justify-between gap-1">
                                   <span className="inline-flex items-center gap-1 truncate">
-                                    <AlertTriangle className={`w-3 h-3 shrink-0 ${latestOcc.status !== 'resolvida' ? 'text-amber-600' : 'text-slate-500'}`} />
+                                    <AlertTriangle className={`w-3 h-3 shrink-0 ${isOcorrenciaAtiva(latestOcc.status) ? 'text-amber-600' : 'text-slate-500'}`} />
                                     {latestOcc.codigo} — {latestOcc.motivo}
                                   </span>
-                                  <span className={`text-[9px] uppercase font-bold shrink-0 ${latestOcc.status !== 'resolvida' ? 'text-amber-800' : OCORRENCIA_STATUS_META[latestOcc.status].colorClass}`}>
-                                    {latestOcc.status !== 'resolvida' ? 'Pendente' : OCORRENCIA_STATUS_META[latestOcc.status].label}
+                                  <span className={`text-[9px] uppercase font-bold shrink-0 ${isOcorrenciaAtiva(latestOcc.status) ? 'text-amber-800' : OCORRENCIA_STATUS_META[latestOcc.status].colorClass}`}>
+                                    {isOcorrenciaAtiva(latestOcc.status) ? 'Pendente' : OCORRENCIA_STATUS_META[latestOcc.status].label}
                                   </span>
                                 </div>
                                 <div className="text-[10px] truncate" title={latestOcc.descricao}>
@@ -817,7 +818,7 @@ export function TripDocumentsModal({
                         </div>
                       </div>
                       {(() => {
-                        const hasOpenOcc = docOccs.some((o) => o.status !== 'resolvida');
+                        const hasOpenOcc = docOccs.some((o) => isOcorrenciaAtiva(o.status));
                         const isPendingOcc = doc.status === 'ocorrencia' || (hasOpenOcc && doc.status !== 'entregue');
                         return (
                           <span
@@ -857,18 +858,18 @@ export function TripDocumentsModal({
                     {latestOcc && (
                       <div
                         className={`text-[11px] rounded px-2.5 py-1.5 border ${
-                          latestOcc.status !== 'resolvida'
+                          isOcorrenciaAtiva(latestOcc.status)
                             ? 'text-amber-950 bg-amber-50 border-amber-300'
                             : 'text-slate-800 bg-slate-50 border-slate-300'
                         }`}
                       >
                         <div className="font-bold flex items-center justify-between gap-1">
                           <span className="inline-flex items-center gap-1">
-                            <AlertTriangle className={`w-3.5 h-3.5 shrink-0 ${latestOcc.status !== 'resolvida' ? 'text-amber-600' : 'text-slate-500'}`} />
+                            <AlertTriangle className={`w-3.5 h-3.5 shrink-0 ${isOcorrenciaAtiva(latestOcc.status) ? 'text-amber-600' : 'text-slate-500'}`} />
                             {latestOcc.codigo} — {latestOcc.motivo}
                           </span>
                           <span className="text-[9px] uppercase font-bold">
-                            {latestOcc.status !== 'resolvida' ? 'Pendente' : OCORRENCIA_STATUS_META[latestOcc.status].label}
+                            {isOcorrenciaAtiva(latestOcc.status) ? 'Pendente' : OCORRENCIA_STATUS_META[latestOcc.status].label}
                           </span>
                         </div>
                         <div className="text-[10px]">{latestOcc.descricao}</div>

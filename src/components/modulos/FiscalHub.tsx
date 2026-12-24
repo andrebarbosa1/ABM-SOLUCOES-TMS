@@ -705,14 +705,14 @@ export function FiscalHub({
   };
 
   return (
-    <div className="flex flex-col min-h-full bg-[#E2E2E2] -mx-2 sm:-mx-3 -mt-2 sm:-mt-3">
+    <div className="flex flex-col min-h-full bg-[#E2E2E2]">
       <ModuleTopNav
         tabs={FISCAL_TABS}
         activeGroup={active.group}
         activeCode={active.code}
         onSelect={(group, code, label) => setActive({ group, code, label })}
       />
-      <div className="p-3 sm:p-4 flex-1">{renderContent()}</div>
+      <div className="p-2.5 flex-1">{renderContent()}</div>
     </div>
   );
 }

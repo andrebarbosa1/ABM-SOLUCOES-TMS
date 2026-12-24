@@ -1,11 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Barcode,
+  CheckCircle2,
   Copy,
+  Edit3,
   FileCheck2,
   Lock,
   MoreHorizontal,
+  Plus,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Trash2,
   Upload,
@@ -20,15 +25,18 @@ import {
 } from '../../lib/types';
 import {
   MINUTA_STATUS_META,
+  OCORRENCIA_STATUS_META,
   formatBRL,
   formatDateBR,
   formatKg,
   formatTimestampBR,
   getCanhotoPreviewLocal,
   getSignaturePreviewLocal,
+  isOcorrenciaAtiva,
   parseNfeBarcode,
   saveCanhotoPreviewLocal,
 } from '../../lib/tmsUtils';
+import { isDriverOccurrence } from '../EstornoOcorrenciaModal';
 import {
   copyTextToClipboard,
   xpGroupBoxCls,
@@ -50,6 +58,7 @@ type SubTabId =
   | 'recebedor'
   | 'anexos'
   | 'historico'
+  | 'ocorrencias'
   | 'impostos'
   | 'prazo'
   | 'anterior'
@@ -66,6 +75,7 @@ const SUB_TABS: Array<{ id: SubTabId; label: string }> = [
   { id: 'recebedor', label: 'Recebedor' },
   { id: 'anexos', label: 'Anexos' },
   { id: 'historico', label: 'Histórico' },
+  { id: 'ocorrencias', label: 'Ocorrências' },
   { id: 'impostos', label: 'Impostos' },
   { id: 'prazo', label: 'Prazo de Entrega' },
   { id: 'anterior', label: 'Documento Anterior' },
@@ -99,6 +109,9 @@ export function DocumentoDetailTab({
   onOpenLabels,
   onOpenRecebido,
   onOpenOcorrencia,
+  onResolverOcorrencia,
+  onCorrigirOcorrencia,
+  onEstornarOcorrencia,
   onDeleteMinuta,
   onNotify,
   canEditDelivered = false,
@@ -118,6 +131,9 @@ export function DocumentoDetailTab({
   onOpenLabels: () => void;
   onOpenRecebido: () => void;
   onOpenOcorrencia: () => void;
+  onResolverOcorrencia?: (oc: Ocorrencia) => void;
+  onCorrigirOcorrencia?: (oc: Ocorrencia) => void;
+  onEstornarOcorrencia?: (oc: Ocorrencia) => void;
   onDeleteMinuta: () => void;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
   canEditDelivered?: boolean;
@@ -364,6 +380,17 @@ export function DocumentoDetailTab({
             >
               {t.label}
               {t.id === 'historico' && eventos.length > 0 ? ` (${eventos.length})` : ''}
+              {t.id === 'ocorrencias' && linkedOccs.length > 0 ? (
+                <span
+                  className={`ml-1 font-bold ${
+                    linkedOccs.some((o) => isOcorrenciaAtiva(o.status))
+                      ? 'text-[#C2410C]'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  ({linkedOccs.filter((o) => isOcorrenciaAtiva(o.status)).length}/{linkedOccs.length})
+                </span>
+              ) : null}
             </button>
           );
         })}
@@ -965,19 +992,184 @@ export function DocumentoDetailTab({
           </fieldset>
         )}
 
+        {subTab === 'ocorrencias' && (
+          <fieldset className={xpGroupBoxCls}>
+            <legend className={xpLegendCls}>
+              Ocorrências do Documento ({linkedOccs.length})
+            </legend>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] text-[#142840]">
+                  Ativas:{' '}
+                  <strong className="text-[#C2410C]">
+                    {linkedOccs.filter((o) => isOcorrenciaAtiva(o.status)).length}
+                  </strong>
+                  {' · '}Resolvidas:{' '}
+                  <strong className="text-emerald-700">
+                    {linkedOccs.filter((o) => o.status === 'resolvida').length}
+                  </strong>
+                  {' · '}Estornadas:{' '}
+                  <strong className="text-slate-600">
+                    {linkedOccs.filter((o) => o.status === 'estornada').length}
+                  </strong>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {!canEditDelivered && (
+                    <span className="inline-flex items-center gap-1 text-[10px] text-amber-900 bg-amber-50 border border-amber-300 px-2 py-0.5">
+                      <Lock className="w-3 h-3" />
+                      Correção/estorno restrito a Admin / Gerência
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isCanceled || (isDelivered && !canEditDelivered)}
+                    onClick={onOpenOcorrencia}
+                    className="h-[24px] px-2.5 border border-[#8C5B00] bg-gradient-to-b from-[#F5C343] to-[#D9940E] text-[#1E1400] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                  >
+                    <Plus className="w-3 h-3" />
+                    Nova Ocorrência
+                  </button>
+                </div>
+              </div>
+
+              {linkedOccs.length === 0 ? (
+                <div className="p-4 bg-white border border-[#9BB6D3] text-center text-slate-600">
+                  <AlertTriangle className="w-4 h-4 mx-auto mb-1 text-slate-400" />
+                  Nenhuma ocorrência registrada para este documento.
+                </div>
+              ) : (
+                <div className="border border-[#7F9DB9] bg-white overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-[11px]">
+                    <thead className="bg-gradient-to-b from-[#F2F6FB] to-[#D5E3F2] border-b border-[#9BB6D3] text-[#142840]">
+                      <tr>
+                        <th className="py-1 px-2 border-r border-[#C4D4E5] font-semibold">Código / Motivo</th>
+                        <th className="py-1 px-2 border-r border-[#C4D4E5] font-semibold">Descrição / Auditoria</th>
+                        <th className="py-1 px-2 border-r border-[#C4D4E5] font-semibold">Responsável</th>
+                        <th className="py-1 px-2 border-r border-[#C4D4E5] font-semibold whitespace-nowrap">Data</th>
+                        <th className="py-1 px-2 border-r border-[#C4D4E5] font-semibold">Status</th>
+                        <th className="py-1 px-2 font-semibold text-right">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E3ECF5]">
+                      {linkedOccs.map((o) => {
+                        const isEstornada = o.status === 'estornada';
+                        const isDriver = isDriverOccurrence(o);
+                        const stMeta = OCORRENCIA_STATUS_META[o.status];
+                        return (
+                          <tr key={o.id} className={isEstornada ? 'bg-slate-50 text-slate-500' : 'hover:bg-[#F3F8FD]'}>
+                            <td className="py-1.5 px-2 border-r border-[#DCE6F1] whitespace-nowrap align-top">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="font-mono font-bold text-[#C2410C]">{o.codigo}</span>
+                                <span className={isEstornada ? 'line-through text-slate-500 font-medium' : 'font-semibold text-[#142840]'}>
+                                  {o.motivo}
+                                </span>
+                                {isDriver && (
+                                  <span className="px-1 py-0.5 text-[9px] font-bold bg-orange-50 text-[#C2410C] border border-orange-300">
+                                    App Motorista
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-1.5 px-2 border-r border-[#DCE6F1] max-w-[320px] align-top">
+                              <div className={isEstornada ? 'line-through text-slate-400' : 'text-slate-700'}>
+                                {o.descricao}
+                              </div>
+                              {isEstornada ? (
+                                <div className="text-[10px] text-[#9A3412] mt-0.5">
+                                  Estornada{o.estornadaPor ? ` por ${o.estornadaPor}` : ''}
+                                  {o.estornadaEm ? ` em ${new Date(o.estornadaEm).toLocaleString('pt-BR')}` : ''}
+                                  {o.estornadaMotivo ? ` — ${o.estornadaMotivo}` : ''}
+                                </div>
+                              ) : (
+                                o.resolucao && (
+                                  <div className="text-[10px] text-emerald-700 mt-0.5">
+                                    Solução: {o.resolucao}
+                                  </div>
+                                )
+                              )}
+                            </td>
+                            <td className="py-1.5 px-2 border-r border-[#DCE6F1] whitespace-nowrap align-top">
+                              {o.responsavel || '—'}
+                            </td>
+                            <td className="py-1.5 px-2 border-r border-[#DCE6F1] font-mono text-[10px] whitespace-nowrap align-top">
+                              {formatTimestampBR(o.createdAt)}
+                            </td>
+                            <td className="py-1.5 px-2 border-r border-[#DCE6F1] whitespace-nowrap align-top">
+                              <span className={`font-bold ${stMeta.colorClass}`}>{stMeta.label}</span>
+                            </td>
+                            <td className="py-1.5 px-2 text-right whitespace-nowrap align-top">
+                              {!isEstornada ? (
+                                <div className="inline-flex items-center gap-1">
+                                  {isOcorrenciaAtiva(o.status) && onResolverOcorrencia && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onResolverOcorrencia(o)}
+                                      className="h-[20px] px-1.5 text-[10px] font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 inline-flex items-center gap-0.5 cursor-pointer"
+                                    >
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      Resolver
+                                    </button>
+                                  )}
+                                  {canEditDelivered ? (
+                                    <>
+                                      {onCorrigirOcorrencia && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onCorrigirOcorrencia(o)}
+                                          className="h-[20px] px-1.5 text-[10px] font-semibold bg-blue-50 hover:bg-blue-100 text-[#1565C0] border border-blue-300 inline-flex items-center gap-0.5 cursor-pointer"
+                                        >
+                                          <Edit3 className="w-3 h-3" />
+                                          Corrigir
+                                        </button>
+                                      )}
+                                      {onEstornarOcorrencia && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onEstornarOcorrencia(o)}
+                                          className="h-[20px] px-1.5 text-[10px] font-semibold bg-orange-50 hover:bg-orange-100 text-[#C2410C] border border-orange-300 inline-flex items-center gap-0.5 cursor-pointer"
+                                        >
+                                          <RotateCcw className="w-3 h-3" />
+                                          Estornar
+                                        </button>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <span
+                                      title="Somente Admin / Gerência / Proprietário pode corrigir ou estornar"
+                                      className="inline-flex items-center text-slate-400 px-1"
+                                    >
+                                      <Lock className="w-3 h-3" />
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-[10px] text-slate-400 italic">Auditada</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </fieldset>
+        )}
+
         {subTab === 'adicionais' && (
           <fieldset className={xpGroupBoxCls}>
             <legend className={xpLegendCls}>Dados Adicionais &amp; Ações do Registro</legend>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5 text-[#142840]">
                 <div>Status: <strong>{MINUTA_STATUS_META[minuta.status].label}</strong></div>
-                <div>Ocorrências abertas: <strong>{linkedOccs.filter((o) => o.status !== 'resolvida').length}</strong></div>
+                <div>Ocorrências abertas: <strong>{linkedOccs.filter((o) => isOcorrenciaAtiva(o.status)).length}</strong></div>
                 <div>ID interno: <span className="font-mono">{minuta.id}</span></div>
               </div>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={onOpenOcorrencia}
+                  onClick={() => setSubTab('ocorrencias')}
                   className="h-[24px] px-3 border border-[#8C5B00] bg-gradient-to-b from-[#F5C343] to-[#D9940E] text-[#1E1400] font-semibold cursor-pointer"
                 >
                   Ocorrências ({linkedOccs.length})

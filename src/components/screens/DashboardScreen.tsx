@@ -26,6 +26,7 @@ import {
   MINUTA_STATUS_META,
   formatBRL,
   formatDateBR,
+  isOcorrenciaAtiva,
 } from '../../lib/tmsUtils';
 import { MinutaStatus, ModalType, ScreenCode, TmsDataState } from '../../lib/types';
 import { GaugeMeter } from '../GaugeMeter';
@@ -126,7 +127,7 @@ export function DashboardScreen({
     ).length;
     const entregues = filteredMinutas.filter((m) => m.status === 'entregue').length;
     const comOcorrencia = filteredMinutas.filter((m) => m.status === 'ocorrencia').length;
-    const ocorrenciasAbertas = data.ocorrencias.filter((o) => o.status !== 'resolvida').length;
+    const ocorrenciasAbertas = data.ocorrencias.filter((o) => isOcorrenciaAtiva(o.status)).length;
 
     const totalColetas = filteredColetas.length;
     const coletasConcluidas = filteredColetas.filter((c) => c.status === 'coletada').length;

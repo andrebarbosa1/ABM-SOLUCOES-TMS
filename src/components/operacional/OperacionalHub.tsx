@@ -37,6 +37,7 @@ export function OperacionalHub({
   onNotify,
   onNavigate,
   canEditDelivered = false,
+  operatorName,
 }: {
   initialGroup?: OperacionalGroupKey;
   initialCode?: string;
@@ -49,6 +50,7 @@ export function OperacionalHub({
   onNotify: (msg: string, tone?: 'success' | 'error' | 'ok' | 'err') => void;
   onNavigate: (code: ScreenCode) => void;
   canEditDelivered?: boolean;
+  operatorName?: string;
 }) {
   const [active, setActive] = useState<ActiveSubView>({
     group: initialGroup,
@@ -232,6 +234,7 @@ export function OperacionalHub({
           uid={uid}
           data={data}
           canEditDelivered={canEditDelivered}
+          operatorName={operatorName}
           onRefresh={onRefresh}
           onNotify={(msg, tone) => onNotify(msg, tone)}
           onNavigate={(targetCode) => {
@@ -273,13 +276,13 @@ export function OperacionalHub({
   };
 
   return (
-    <div className="flex flex-col min-h-full bg-[#E2E2E2] -mx-2 sm:-mx-3 -mt-2 sm:-mt-3">
+    <div className="flex flex-col min-h-full bg-[#E2E2E2]">
       <OperacionalTopNav
         activeGroup={active.group}
         activeCode={active.code}
         onSelect={handleSelect}
       />
-      <div className="p-2.5 sm:p-3 flex-1">{renderContent()}</div>
+      <div className="p-2 flex-1">{renderContent()}</div>
     </div>
   );
 }

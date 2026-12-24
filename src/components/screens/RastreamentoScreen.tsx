@@ -32,29 +32,40 @@ import {
 } from 'lucide-react';
 import {
   MINUTA_STATUS_META,
+  clampStr,
   exportToCsv,
   formatBRL,
   formatDateBR,
   formatKg,
   generateDocId,
+  getMinutaCancelLock,
+  isOcorrenciaAtiva,
   parseNfeBarcode,
   saveCanhotoPreviewLocal,
   todayISO,
 } from '../../lib/tmsUtils';
 import {
   addMinutaEventAndStatus,
+  corrigirOcorrencia,
   createRecord,
   deleteRecord,
+  estornarOcorrencia,
   listMinutaEventos,
   updateRecord,
 } from '../../lib/tmsService';
+import { formatFirestoreErrorMessage } from '../../lib/firebase';
 import {
   Minuta,
   MinutaEvento,
   MinutaStatus,
+  Ocorrencia,
   ScreenCode,
   TmsDataState,
 } from '../../lib/types';
+import {
+  EstornoModalMode,
+  EstornoOcorrenciaModal,
+} from '../EstornoOcorrenciaModal';
 import { VolumeLabelsModal } from '../BarcodeLabelsModal';
 import { DactePreviewModal } from '../DactePreviewModal';
 import {
@@ -87,6 +98,7 @@ type DetailSubTab =
   | 'recebedor'
   | 'anexos'
   | 'historico'
+  | 'ocorrencias'
   | 'impostos'
   | 'prazo'
   | 'anterior'
@@ -122,6 +134,7 @@ export function RastreamentoScreen({
   isFavorite,
   onToggleFavorite,
   canEditDelivered = false,
+  operatorName,
 }: {
   uid: string;
   data: TmsDataState;
@@ -131,6 +144,7 @@ export function RastreamentoScreen({
   isFavorite?: boolean;
   onToggleFavorite?: () => void;
   canEditDelivered?: boolean;
+  operatorName?: string;
 }) {
   const defaultFilial = useMemo(() => {
     const city = data.workspace?.city?.trim() || 'Matriz';
@@ -197,9 +211,17 @@ export function RastreamentoScreen({
   const [recebidoDoc, setRecebidoDoc] = useState<Minuta | null>(null);
   const [cancelarDoc, setCancelarDoc] = useState<Minuta | null>(null);
   const [ocorrenciaDoc, setOcorrenciaDoc] = useState<Minuta | null>(null);
+  const [estornoTarget, setEstornoTarget] = useState<{
+    oc: Ocorrencia;
+    mode: EstornoModalMode;
+  } | null>(null);
+  const [resolvingOc, setResolvingOc] = useState<Ocorrencia | null>(null);
+  const [resolucaoDraft, setResolucaoDraft] = useState('');
   const [segurosOpen, setSegurosOpen] = useState(false);
   const [dacteMinuta, setDacteMinuta] = useState<Minuta | null>(null);
   const [labelsMinuta, setLabelsMinuta] = useState<Minuta | null>(null);
+
+  const autorNome = operatorName || data.crmUsuarios[0]?.nome || 'Equipe Autorizada';
 
   const docInputRef = useRef<HTMLInputElement | null>(null);
   const menuHostRef = useRef<HTMLDivElement | null>(null);
@@ -215,7 +237,7 @@ export function RastreamentoScreen({
   }, []);
 
   const occurrenceMinutaIds = useMemo(
-    () => new Set(data.ocorrencias.filter((o) => o.status !== 'resolvida').map((o) => o.minutaId)),
+    () => new Set(data.ocorrencias.filter((o) => isOcorrenciaAtiva(o.status)).map((o) => o.minutaId)),
     [data.ocorrencias],
   );
 
@@ -620,6 +642,12 @@ export function RastreamentoScreen({
 
   const handleConfirmCancelar = async (motivo: string) => {
     if (!cancelarDoc) return;
+    const lock = getMinutaCancelLock(cancelarDoc, data.manifestos);
+    if (lock.locked) {
+      onNotify(lock.reason, 'error');
+      setCancelarDoc(null);
+      return;
+    }
     setBusyAction(true);
     try {
       await addMinutaEventAndStatus(uid, cancelarDoc.id, 'cancelada', {
@@ -660,6 +688,7 @@ export function RastreamentoScreen({
         etapaCrm: 'nova',
         prioridade: 'media',
         clienteNome: ocorrenciaDoc.destinatario.slice(0, 140),
+        origem: 'interno',
       });
       if (ocorrenciaDoc.status !== 'entregue' && ocorrenciaDoc.status !== 'cancelada') {
         await addMinutaEventAndStatus(uid, ocorrenciaDoc.id, 'ocorrencia', {
@@ -675,8 +704,111 @@ export function RastreamentoScreen({
       await onRefresh();
       if (docDetailId === targetId) await loadEvents(targetId);
       onNotify(`Ocorrência registrada para ${targetNum}.`);
-    } catch {
-      onNotify('Não foi possível gravar a ocorrência.', 'error');
+    } catch (err) {
+      onNotify(formatFirestoreErrorMessage(err, 'Não foi possível gravar a ocorrência.'), 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleConfirmResolveOcc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resolvingOc) return;
+    setBusyAction(true);
+    try {
+      await updateRecord('ocorrencias', resolvingOc.id, {
+        status: 'resolvida',
+        resolucao: clampStr(resolucaoDraft || 'Resolvida via Consultar Documentos.', 500),
+      });
+      const targetId = resolvingOc.minutaId;
+      const targetNum = resolvingOc.minutaNumero;
+      setResolvingOc(null);
+      setResolucaoDraft('');
+      await onRefresh();
+      if (docDetailId === targetId) await loadEvents(targetId);
+      onNotify(`Ocorrência da minuta ${targetNum} resolvida.`);
+    } catch (err) {
+      onNotify(formatFirestoreErrorMessage(err, 'Falha ao resolver ocorrência.'), 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleConfirmEstornoOcc = async (params: {
+    motivoEstorno: string;
+    novoStatusMinuta: Minuta['status'] | null;
+    reabrirComCorrecao: { codigo: string; motivo: string; descricao: string } | null;
+  }) => {
+    if (!estornoTarget) return;
+    if (!canEditDelivered) {
+      onNotify('Somente equipe autorizada (Admin / Gerência / Proprietário) pode estornar ocorrências.', 'error');
+      return;
+    }
+    const oc = estornoTarget.oc;
+    const min = data.minutas.find((m) => m.id === oc.minutaId) ?? null;
+    const hasOthers = data.ocorrencias.some(
+      (o) => o.minutaId === oc.minutaId && o.id !== oc.id && isOcorrenciaAtiva(o.status),
+    );
+    setBusyAction(true);
+    try {
+      await estornarOcorrencia({
+        uid,
+        ocorrencia: oc,
+        minuta: min,
+        motivoEstorno: params.motivoEstorno,
+        autorNome,
+        novoStatusMinuta: params.novoStatusMinuta,
+        hasOtherActiveOcorrencias: hasOthers,
+        reabrirComCorrecao: params.reabrirComCorrecao,
+      });
+      const targetId = oc.minutaId;
+      setEstornoTarget(null);
+      await onRefresh();
+      if (docDetailId === targetId) await loadEvents(targetId);
+      onNotify(
+        params.reabrirComCorrecao
+          ? `Ocorrência ${oc.codigo} estornada e nova ocorrência ${params.reabrirComCorrecao.codigo} lançada em ${oc.minutaNumero}.`
+          : `Ocorrência ${oc.codigo} de ${oc.minutaNumero} estornada.`,
+      );
+    } catch (err) {
+      onNotify(formatFirestoreErrorMessage(err, 'Falha ao estornar ocorrência.'), 'error');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleConfirmCorrecaoOcc = async (params: {
+    codigo: string;
+    motivo: string;
+    descricao: string;
+    responsavel: string;
+  }) => {
+    if (!estornoTarget) return;
+    if (!canEditDelivered) {
+      onNotify('Somente equipe autorizada (Admin / Gerência / Proprietário) pode corrigir ocorrências.', 'error');
+      return;
+    }
+    const oc = estornoTarget.oc;
+    const min = data.minutas.find((m) => m.id === oc.minutaId) ?? null;
+    setBusyAction(true);
+    try {
+      await corrigirOcorrencia({
+        uid,
+        ocorrencia: oc,
+        minuta: min,
+        codigo: params.codigo,
+        motivo: params.motivo,
+        descricao: params.descricao,
+        responsavel: params.responsavel,
+        autorNome,
+      });
+      const targetId = oc.minutaId;
+      setEstornoTarget(null);
+      await onRefresh();
+      if (docDetailId === targetId) await loadEvents(targetId);
+      onNotify(`Ocorrência de ${oc.minutaNumero} corrigida.`);
+    } catch (err) {
+      onNotify(formatFirestoreErrorMessage(err, 'Falha ao corrigir ocorrência.'), 'error');
     } finally {
       setBusyAction(false);
     }
@@ -710,6 +842,11 @@ export function RastreamentoScreen({
       onNotify('Somente documentos em status Pendente/Emitida podem ser excluídos.', 'error');
       return;
     }
+    const lock = getMinutaCancelLock(m, data.manifestos);
+    if (lock.locked) {
+      onNotify(lock.reason, 'error');
+      return;
+    }
     try {
       await deleteRecord('minutas', m.id);
       setSelectedIds((prev) => prev.filter((id) => id !== m.id));
@@ -725,16 +862,29 @@ export function RastreamentoScreen({
     }
   };
 
+  const detailCancelLock = useMemo(
+    () => (detailMinuta ? getMinutaCancelLock(detailMinuta, data.manifestos) : null),
+    [detailMinuta, data.manifestos],
+  );
+  const activeContextCancelLock = useMemo(
+    () => (activeContextDoc ? getMinutaCancelLock(activeContextDoc, data.manifestos) : null),
+    [activeContextDoc, data.manifestos],
+  );
+
   const handleRightCloseBtn = () => {
     if (activeTab === 'documento') {
       setActiveTab('pesquisar');
       return;
     }
-    if (activeContextDoc && activeContextDoc.status !== 'entregue' && activeContextDoc.status !== 'cancelada') {
-      setCancelarDoc(activeContextDoc);
-    } else {
+    if (!activeContextDoc) {
       onNotify('Selecione um documento ativo para cancelar.');
+      return;
     }
+    if (activeContextCancelLock?.locked) {
+      onNotify(activeContextCancelLock.reason, 'error');
+      return;
+    }
+    setCancelarDoc(activeContextDoc);
   };
 
   const canActOnActive = Boolean(
@@ -1052,8 +1202,15 @@ export function RastreamentoScreen({
 
                   <button
                     type="button"
-                    disabled={detailMinuta.status === 'entregue' || detailMinuta.status === 'cancelada'}
-                    onClick={() => setCancelarDoc(detailMinuta)}
+                    disabled={Boolean(detailCancelLock?.locked)}
+                    title={detailCancelLock?.locked ? detailCancelLock.reason : 'Cancelar documento'}
+                    onClick={() => {
+                      if (detailCancelLock?.locked) {
+                        onNotify(detailCancelLock.reason, 'error');
+                        return;
+                      }
+                      setCancelarDoc(detailMinuta);
+                    }}
                     className={`${TOOLBAR_TEXT_BTN_CLS} text-[#7F1D1D] font-bold`}
                   >
                     <XCircle className="w-3.5 h-3.5 text-[#DC2626]" />
@@ -1118,7 +1275,14 @@ export function RastreamentoScreen({
               </button>
               <button
                 type="button"
-                title={activeTab === 'documento' ? 'Voltar para Pesquisar' : 'Cancelar documento'}
+                title={
+                  activeTab === 'documento'
+                    ? 'Voltar para Pesquisar'
+                    : activeContextCancelLock?.locked
+                      ? activeContextCancelLock.reason
+                      : 'Cancelar documento'
+                }
+                disabled={activeTab !== 'documento' && Boolean(activeContextCancelLock?.locked)}
                 onClick={handleRightCloseBtn}
                 className={TOOLBAR_BTN_CLS}
               >
@@ -1936,6 +2100,12 @@ export function RastreamentoScreen({
                 onOpenLabels={() => setLabelsMinuta(detailMinuta)}
                 onOpenRecebido={() => setRecebidoDoc(detailMinuta)}
                 onOpenOcorrencia={() => setOcorrenciaDoc(detailMinuta)}
+                onResolverOcorrencia={(oc) => {
+                  setResolvingOc(oc);
+                  setResolucaoDraft('');
+                }}
+                onCorrigirOcorrencia={(oc) => setEstornoTarget({ oc, mode: 'corrigir' })}
+                onEstornarOcorrencia={(oc) => setEstornoTarget({ oc, mode: 'estornar' })}
                 onDeleteMinuta={() => void handleDeleteMinuta(detailMinuta)}
                 onNotify={onNotify}
                 canEditDelivered={canEditDelivered}
@@ -1961,6 +2131,9 @@ export function RastreamentoScreen({
         open={Boolean(cancelarDoc)}
         minuta={cancelarDoc}
         busy={busyAction}
+        lockReason={
+          cancelarDoc ? getMinutaCancelLock(cancelarDoc, data.manifestos).reason || undefined : undefined
+        }
         onConfirm={handleConfirmCancelar}
         onClose={() => setCancelarDoc(null)}
       />
@@ -1971,12 +2144,94 @@ export function RastreamentoScreen({
         busy={busyAction}
         canEditDelivered={canEditDelivered}
         onCreateOcorrencia={handleCreateOcorrencia}
+        onResolverOcorrencia={(oc) => {
+          setResolvingOc(oc);
+          setResolucaoDraft('');
+        }}
+        onCorrigirOcorrencia={(oc) => setEstornoTarget({ oc, mode: 'corrigir' })}
+        onEstornarOcorrencia={(oc) => setEstornoTarget({ oc, mode: 'estornar' })}
         onOpenFullScreen={() => {
           setOcorrenciaDoc(null);
           onNavigate('510');
         }}
         onClose={() => setOcorrenciaDoc(null)}
       />
+      <EstornoOcorrenciaModal
+        open={Boolean(estornoTarget)}
+        mode={estornoTarget?.mode ?? 'estornar'}
+        ocorrencia={estornoTarget?.oc ?? null}
+        minuta={
+          estornoTarget
+            ? data.minutas.find((m) => m.id === estornoTarget.oc.minutaId) ?? null
+            : null
+        }
+        hasOtherActiveOcorrencias={
+          estornoTarget
+            ? data.ocorrencias.some(
+                (o) =>
+                  o.minutaId === estornoTarget.oc.minutaId &&
+                  o.id !== estornoTarget.oc.id &&
+                  isOcorrenciaAtiva(o.status),
+              )
+            : false
+        }
+        busy={busyAction}
+        onConfirmEstorno={handleConfirmEstornoOcc}
+        onConfirmCorrecao={handleConfirmCorrecaoOcc}
+        onClose={() => setEstornoTarget(null)}
+      />
+      {resolvingOc && (
+        <div className="fixed inset-0 z-[140] bg-slate-900/50 flex items-center justify-center p-3">
+          <form
+            onSubmit={(e) => void handleConfirmResolveOcc(e)}
+            className="w-full max-w-md bg-[#DCE8F5] border-2 border-[#4B75A3] shadow-2xl rounded-[3px] overflow-hidden text-[11px]"
+          >
+            <div className="h-7 px-2.5 bg-gradient-to-b from-[#98C0E6] to-[#6B9CD0] border-b border-[#4B75A3] flex items-center justify-between text-[#0F2440] text-xs font-bold">
+              <span>Resolver Ocorrência — {resolvingOc.minutaNumero}</span>
+              <button
+                type="button"
+                onClick={() => setResolvingOc(null)}
+                className="w-5 h-4 bg-gradient-to-b from-[#E89186] to-[#C84B3D] text-white rounded-[2px] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+            <div className="p-3 space-y-2">
+              <div className="p-2 bg-white border border-[#9BB6D3]">
+                <strong>{resolvingOc.codigo}</strong> — {resolvingOc.motivo}
+              </div>
+              <div>
+                <label className={xpLabelCls}>Parecer / Solução aplicada:</label>
+                <textarea
+                  rows={3}
+                  maxLength={500}
+                  required
+                  value={resolucaoDraft}
+                  onChange={(e) => setResolucaoDraft(e.target.value)}
+                  placeholder="Descreva a solução aplicada..."
+                  className="w-full px-2 py-1 border border-[#7F9DB9] bg-white text-[11px] outline-none"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#B0C6DF]">
+                <button
+                  type="button"
+                  onClick={() => setResolvingOc(null)}
+                  className="h-[24px] px-3 border border-[#7F9DB9] bg-gradient-to-b from-[#F4F8FC] to-[#CFE0F2] text-[#142840] font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={busyAction}
+                  className="h-[24px] px-3 border border-[#2D4D1E] bg-gradient-to-b from-[#6FA94D] to-[#427627] text-white font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {busyAction ? 'Salvando...' : 'Concluir Tratativa'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
       <SegurosDocModal
         open={segurosOpen}
         workspace={data.workspace}

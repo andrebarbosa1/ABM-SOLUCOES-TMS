@@ -385,6 +385,166 @@ export async function addOcorrenciaTratativa(
   }
 }
 
+export async function estornarOcorrencia(params: {
+  uid: string;
+  ocorrencia: Ocorrencia;
+  minuta?: Minuta | null;
+  motivoEstorno: string;
+  autorNome: string;
+  novoStatusMinuta: Minuta['status'] | null;
+  hasOtherActiveOcorrencias: boolean;
+  reabrirComCorrecao?: {
+    codigo: string;
+    motivo: string;
+    descricao: string;
+  } | null;
+}): Promise<{ newOccId?: string }> {
+  const {
+    uid,
+    ocorrencia,
+    minuta,
+    motivoEstorno,
+    autorNome,
+    novoStatusMinuta,
+    hasOtherActiveOcorrencias,
+    reabrirComCorrecao,
+  } = params;
+
+  const safeAutor = clampStr(autorNome || 'Equipe Autorizada', 100) || 'Equipe Autorizada';
+  const safeMotivo = clampStr(motivoEstorno || 'Ocorrência lançada incorretamente.', 300) || 'Ocorrência lançada incorretamente.';
+  const nowIso = new Date().toISOString();
+  const resolucaoMsg = clampStr(`ESTORNO: ${safeMotivo} (por ${safeAutor})`, 500);
+
+  await updateRecord('ocorrencias', ocorrencia.id, {
+    status: 'estornada',
+    etapaCrm: 'resolvida',
+    resolucao: resolucaoMsg,
+    estornadaMotivo: safeMotivo,
+    estornadaPor: safeAutor,
+    estornadaEm: nowIso,
+  });
+
+  // Registro best-effort na timeline do CRM
+  try {
+    const trId = generateDocId('TR');
+    await setDoc(doc(db, 'ocorrencias', ocorrencia.id, 'tratativas', trId), {
+      ownerId: uid,
+      autorNome: safeAutor,
+      canal: 'sistema',
+      mensagem: clampStr(
+        `Ocorrência ${ocorrencia.codigo} (${ocorrencia.motivo}) ESTORNADA por ${safeAutor}. Motivo: ${safeMotivo}`,
+        600,
+      ),
+      etapaDestino: 'resolvida',
+      createdAt: serverTimestamp(),
+    });
+  } catch (trErr) {
+    console.warn('Não foi possível gravar tratativa de estorno:', trErr);
+  }
+
+  let newOccId: string | undefined;
+
+  if (reabrirComCorrecao && minuta) {
+    newOccId = generateDocId('OC');
+    const safeDesc = clampStr(reabrirComCorrecao.descricao || reabrirComCorrecao.motivo, 500);
+    await createRecord('ocorrencias', newOccId, uid, {
+      minutaId: minuta.id,
+      minutaNumero: minuta.numero,
+      codigo: clampStr(reabrirComCorrecao.codigo, 10),
+      motivo: clampStr(reabrirComCorrecao.motivo, 120),
+      descricao: safeDesc.length >= 2 ? safeDesc : reabrirComCorrecao.motivo,
+      responsavel: safeAutor,
+      resolucao: '',
+      status: 'aberta',
+      etapaCrm: 'nova',
+      prioridade: ocorrencia.prioridade || 'media',
+      clienteNome: clampStr(minuta.destinatario || ocorrencia.clienteNome || '', 140),
+      origem: 'interno',
+    });
+
+    const targetStatus: Minuta['status'] | null =
+      minuta.status === 'cancelada'
+        ? null
+        : reabrirComCorrecao.codigo === '01'
+          ? 'entregue'
+          : 'ocorrencia';
+
+    await addMinutaEventAndStatus(uid, minuta.id, targetStatus, {
+      codigo: 'EST',
+      titulo: `Estorno (${ocorrencia.codigo}) e nova ocorrência (${reabrirComCorrecao.codigo})`,
+      local: minuta.destino || '',
+      detalhe: clampStr(`Estorno por ${safeAutor}: ${safeMotivo} | Nova: ${reabrirComCorrecao.motivo}`, 300),
+    });
+    return { newOccId };
+  }
+
+  if (minuta && minuta.status !== 'cancelada') {
+    const nextStatus = hasOtherActiveOcorrencias ? null : novoStatusMinuta;
+    await addMinutaEventAndStatus(uid, minuta.id, nextStatus, {
+      codigo: 'EST',
+      titulo: `Estorno de ocorrência (${ocorrencia.codigo})`,
+      local: minuta.destino || '',
+      detalhe: clampStr(
+        `Por ${safeAutor}: ${safeMotivo}${nextStatus ? ` · Status do documento retornado para ${nextStatus}` : ''}`,
+        300,
+      ),
+    });
+  }
+
+  return {};
+}
+
+export async function corrigirOcorrencia(params: {
+  uid: string;
+  ocorrencia: Ocorrencia;
+  minuta?: Minuta | null;
+  codigo: string;
+  motivo: string;
+  descricao: string;
+  responsavel?: string;
+  autorNome: string;
+}): Promise<void> {
+  const { uid, ocorrencia, minuta, codigo, motivo, descricao, responsavel, autorNome } = params;
+  const safeAutor = clampStr(autorNome || 'Equipe Autorizada', 100) || 'Equipe Autorizada';
+  const safeDesc = clampStr(descricao || motivo, 500);
+  const patch: Record<string, unknown> = {
+    codigo: clampStr(codigo, 10),
+    motivo: clampStr(motivo, 120),
+    descricao: safeDesc.length >= 2 ? safeDesc : clampStr(motivo, 120),
+  };
+  if (responsavel !== undefined) {
+    patch.responsavel = clampStr(responsavel, 100);
+  }
+  await updateRecord('ocorrencias', ocorrencia.id, patch);
+
+  try {
+    const trId = generateDocId('TR');
+    await setDoc(doc(db, 'ocorrencias', ocorrencia.id, 'tratativas', trId), {
+      ownerId: uid,
+      autorNome: safeAutor,
+      canal: 'sistema',
+      mensagem: clampStr(
+        `Ocorrência corrigida por ${safeAutor}: de ${ocorrencia.codigo} (${ocorrencia.motivo}) para ${codigo} (${motivo}).`,
+        600,
+      ),
+      createdAt: serverTimestamp(),
+    });
+  } catch (trErr) {
+    console.warn('Não foi possível gravar tratativa de correção:', trErr);
+  }
+
+  if (minuta && minuta.status !== 'cancelada') {
+    const nextStatus: Minuta['status'] | null =
+      codigo === '01' && minuta.status === 'ocorrencia' ? 'entregue' : null;
+    await addMinutaEventAndStatus(uid, minuta.id, nextStatus, {
+      codigo: 'COR',
+      titulo: `Correção de ocorrência (${ocorrencia.codigo} → ${codigo})`,
+      local: minuta.destino || '',
+      detalhe: clampStr(`Por ${safeAutor}: ${motivo} — ${safeDesc}`, 300),
+    });
+  }
+}
+
 export async function addMinutaEventAndStatus(
   uid: string,
   minutaId: string,
