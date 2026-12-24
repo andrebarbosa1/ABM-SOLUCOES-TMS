@@ -8,10 +8,12 @@ export type ScreenCode =
   | '129'
   | '130'
   | '131'
+  | '140'
   | '210'
   | '220'
   | '230'
   | '382'
+  | '400'
   | '410'
   | '437'
   | '438'
@@ -22,6 +24,7 @@ export type ScreenCode =
   | '620'
   | '630'
   | '700'
+  | '800'
   | '900'
   | '910';
 
@@ -550,6 +553,109 @@ export interface MinutaPrefill {
   observacoes?: string;
 }
 
+export type CadastroGeralCategoria =
+  | 'fornecedor'
+  | 'funcionario'
+  | 'carreta'
+  | 'filial'
+  | 'unidade'
+  | 'tipo_mercadoria';
+
+export interface CadastroGeral {
+  id: string;
+  ownerId: string;
+  categoria: CadastroGeralCategoria;
+  codigo?: string;
+  nome: string;
+  nomeFantasia?: string;
+  documento?: string;
+  ie?: string;
+  subtipo?: string;
+  setor?: string;
+  contato?: string;
+  telefone?: string;
+  email?: string;
+  cep?: string;
+  endereco?: string;
+  bairro?: string;
+  cidade?: string;
+  uf?: string;
+  referencia?: string;
+  dataRef?: string;
+  statusLabel?: string;
+  valorNum?: number;
+  capacidadeKg?: number;
+  capacidadeM3?: number;
+  eixos?: number;
+  flag1?: boolean;
+  flag2?: boolean;
+  ativo: boolean;
+  observacoes?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type IntegracaoAmbiente = 'SANDBOX' | 'HOMOLOGATION' | 'PRODUCTION';
+export type IntegracaoConectorStatus =
+  | 'nao_configurada'
+  | 'configurada'
+  | 'ativa'
+  | 'pausada'
+  | 'erro';
+export type IntegracaoLogTipo = 'conector' | 'webhook' | 'edi';
+export type IntegracaoLogStatus = 'sucesso' | 'erro' | 'pendente';
+
+export interface IntegracaoConector {
+  id: string;
+  ownerId: string;
+  chave: string;
+  titulo: string;
+  categoria: string;
+  provedor: string;
+  ambiente: IntegracaoAmbiente;
+  endpoint?: string;
+  secretRef?: string;
+  status: IntegracaoConectorStatus;
+  errosCount: number;
+  timeoutMs?: number;
+  maxRetries?: number;
+  ultimoTesteEm?: string;
+  observacoes?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface IntegracaoWebhook {
+  id: string;
+  ownerId: string;
+  nome: string;
+  url: string;
+  eventos: string[];
+  secretHeaderRef?: string;
+  ativo: boolean;
+  errosCount: number;
+  ultimoStatusHttp?: number;
+  ultimoDisparoEm?: string;
+  observacoes?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface IntegracaoLog {
+  id: string;
+  ownerId: string;
+  tipo: IntegracaoLogTipo;
+  origem: string;
+  evento: string;
+  referencia?: string;
+  status: IntegracaoLogStatus;
+  httpStatus?: number;
+  tentativas: number;
+  mensagem: string;
+  executadoPor?: string;
+  createdAt?: Timestamp;
+}
+
 export interface TmsDataState {
   workspace: Workspace | null;
   clients: Client[];
@@ -565,4 +671,8 @@ export interface TmsDataState {
   ocorrencias: Ocorrencia[];
   financeiro: FinanceiroEntry[];
   crmUsuarios: CrmUsuario[];
+  cadastrosGerais: CadastroGeral[];
+  integracoesConectores: IntegracaoConector[];
+  integracoesWebhooks: IntegracaoWebhook[];
+  integracoesLogs: IntegracaoLog[];
 }

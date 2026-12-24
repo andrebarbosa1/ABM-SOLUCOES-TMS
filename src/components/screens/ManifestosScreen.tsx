@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Plus, Printer, Trash2 } from 'lucide-react';
+import { Download, Lock, Plus, Printer, RotateCcw, Trash2 } from 'lucide-react';
 import {
   MANIFESTO_STATUS_META,
   UFS,
@@ -13,11 +13,20 @@ import {
   formatKg,
   generateDocId,
   generateSeqCode,
+  getManifestoStartLock,
   todayISO,
 } from '../../lib/tmsUtils';
-import { addMinutaEventAndStatus, bumpWorkspaceCounter, createRecord, deleteRecord, updateRecord } from '../../lib/tmsService';
+import {
+  addMinutaEventAndStatus,
+  bumpWorkspaceCounter,
+  createRecord,
+  deleteRecord,
+  estornarViagem,
+  updateRecord,
+} from '../../lib/tmsService';
 import { Coleta, Manifesto, ManifestoStatus, Minuta, TmsDataState } from '../../lib/types';
 import { ManifestoPrintModal, VolumeLabelsModal } from '../BarcodeLabelsModal';
+import { EstornarViagemModal } from '../EstornarViagemModal';
 import { TripDocumentsModal } from '../TripDocumentsModal';
 import { TripKmModal } from '../TripKmModal';
 import {
@@ -40,6 +49,7 @@ export function ManifestosScreen({
   onNotify,
   isFavorite,
   onToggleFavorite,
+  canEditDelivered = false,
 }: {
   uid: string;
   data: TmsDataState;
@@ -47,6 +57,7 @@ export function ManifestosScreen({
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
   isFavorite?: boolean;
   onToggleFavorite?: () => void;
+  canEditDelivered?: boolean;
 }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [printManifesto, setPrintManifesto] = useState<Manifesto | null>(null);
@@ -72,6 +83,7 @@ export function ManifestosScreen({
     manifesto: Manifesto;
     mode: 'iniciar' | 'finalizar';
   } | null>(null);
+  const [estornoTripTarget, setEstornoTripTarget] = useState<Manifesto | null>(null);
   const [kmBusy, setKmBusy] = useState(false);
 
   const toggleSort = (col: typeof sortBy) => {
@@ -161,6 +173,14 @@ export function ManifestosScreen({
   const handleConfirmKm = async (km: number) => {
     if (!kmModal) return;
     const { manifesto: m, mode } = kmModal;
+    if (mode === 'iniciar') {
+      const lock = getManifestoStartLock(m, data.minutas);
+      if (lock.locked) {
+        onNotify(lock.reason, 'error');
+        setKmModal(null);
+        return;
+      }
+    }
     const next: ManifestoStatus = mode === 'iniciar' ? 'em_viagem' : 'encerrado';
     setKmBusy(true);
     try {
@@ -189,6 +209,35 @@ export function ManifestosScreen({
       );
     } catch {
       onNotify('Falha ao atualizar status/KM do manifesto.', 'error');
+    } finally {
+      setKmBusy(false);
+    }
+  };
+
+  const handleConfirmEstornoViagem = async (params: {
+    destinoStatus: 'aberto' | 'em_viagem';
+    motivo: string;
+  }) => {
+    if (!estornoTripTarget) return;
+    if (!canEditDelivered) {
+      onNotify('Somente equipe autorizada (Admin / Gerência / Proprietário) pode estornar viagem finalizada.', 'error');
+      return;
+    }
+    setKmBusy(true);
+    try {
+      await estornarViagem({
+        manifesto: estornoTripTarget,
+        destinoStatus: params.destinoStatus,
+        vehicles: data.vehicles,
+      });
+      const num = estornoTripTarget.numero;
+      setEstornoTripTarget(null);
+      await onRefresh();
+      onNotify(
+        `Viagem ${num} estornada para "${params.destinoStatus === 'aberto' ? 'Em Aberto' : 'Em Trânsito'}" (${params.motivo}).`,
+      );
+    } catch {
+      onNotify('Não foi possível estornar a viagem finalizada.', 'error');
     } finally {
       setKmBusy(false);
     }
@@ -429,25 +478,38 @@ export function ManifestosScreen({
                         >
                           <Printer className="w-3.5 h-3.5" />
                         </button>
-                        {m.status === 'aberto' && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => setKmModal({ manifesto: m, mode: 'iniciar' })}
-                              className="text-[#F26522] hover:underline font-medium cursor-pointer"
-                            >
-                              Despachar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleDelete(m)}
-                              aria-label={`Excluir ${m.numero}`}
-                              className="text-red-600 hover:text-red-800 inline-flex align-middle cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </>
-                        )}
+                        {m.status === 'aberto' && (() => {
+                          const startLock = getManifestoStartLock(m, data.minutas);
+                          return (
+                            <>
+                              {!startLock.locked ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setKmModal({ manifesto: m, mode: 'iniciar' })}
+                                  className="text-[#F26522] hover:underline font-medium cursor-pointer"
+                                >
+                                  Despachar
+                                </button>
+                              ) : (
+                                <span
+                                  title={startLock.reason}
+                                  className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700"
+                                >
+                                  <Lock className="w-3 h-3" />
+                                  Docs ok
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void handleDelete(m)}
+                                aria-label={`Excluir ${m.numero}`}
+                                className="text-red-600 hover:text-red-800 inline-flex align-middle cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          );
+                        })()}
                         {m.status === 'em_viagem' && (
                           <button
                             type="button"
@@ -457,6 +519,24 @@ export function ManifestosScreen({
                             Encerrar
                           </button>
                         )}
+                        {m.status === 'encerrado' &&
+                          (canEditDelivered ? (
+                            <button
+                              type="button"
+                              onClick={() => setEstornoTripTarget(m)}
+                              className="inline-flex items-center gap-1 text-[#C2410C] hover:underline font-medium cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              Estornar
+                            </button>
+                          ) : (
+                            <span
+                              title="Viagem finalizada — estorno restrito a Admin / Gerência"
+                              className="inline-flex items-center text-slate-400"
+                            >
+                              <Lock className="w-3 h-3" />
+                            </span>
+                          ))}
                       </td>
                     </tr>
                   );
@@ -680,7 +760,13 @@ export function ManifestosScreen({
         onRemoveDocument={handleRemoveDocFromTrip}
         onAddColeta={handleAddColetaToTrip}
         onRemoveColeta={handleRemoveColetaFromTrip}
+        canEditDelivered={canEditDelivered}
         onStartTrip={(m) => {
+          const lock = getManifestoStartLock(m, data.minutas);
+          if (lock.locked) {
+            onNotify(lock.reason, 'error');
+            return;
+          }
           setDocsManifestoId(null);
           setKmModal({ manifesto: m, mode: 'iniciar' });
         }}
@@ -688,6 +774,18 @@ export function ManifestosScreen({
           setDocsManifestoId(null);
           setKmModal({ manifesto: m, mode: 'finalizar' });
         }}
+        onEstornarTrip={(m) => {
+          setDocsManifestoId(null);
+          setEstornoTripTarget(m);
+        }}
+      />
+
+      <EstornarViagemModal
+        open={Boolean(estornoTripTarget)}
+        manifesto={estornoTripTarget}
+        busy={kmBusy}
+        onClose={() => setEstornoTripTarget(null)}
+        onConfirm={handleConfirmEstornoViagem}
       />
 
       <VolumeLabelsModal

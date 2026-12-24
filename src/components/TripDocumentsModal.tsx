@@ -9,6 +9,7 @@ import {
   Lock,
   Package,
   Printer,
+  RotateCcw,
   ScanBarcode,
   Search,
   Tag,
@@ -25,6 +26,7 @@ import {
   formatDateBR,
   formatKg,
   formatTimestampBR,
+  getManifestoStartLock,
   isOcorrenciaAtiva,
   MANIFESTO_STATUS_META,
   matchMinutaByBarcodeWithFilter,
@@ -46,6 +48,7 @@ export interface TripDocumentsModalProps {
   onPrintLabels?: (minuta: Minuta) => void;
   onStartTrip?: (manifesto: Manifesto) => void;
   onFinishTrip?: (manifesto: Manifesto) => void;
+  onEstornarTrip?: (manifesto: Manifesto) => void;
   onOpenDetails?: (manifesto: Manifesto) => void;
   onAddDocument?: (manifesto: Manifesto, doc: Minuta) => Promise<void>;
   onRemoveDocument?: (manifesto: Manifesto, doc: Minuta) => Promise<void>;
@@ -90,6 +93,7 @@ export function TripDocumentsModal({
   onPrintLabels,
   onStartTrip,
   onFinishTrip,
+  onEstornarTrip,
   onOpenDetails,
   onAddDocument,
   onRemoveDocument,
@@ -200,6 +204,7 @@ export function TripDocumentsModal({
 
   const canModifyDocs =
     manifesto.status === 'aberto' || manifesto.status === 'em_viagem';
+  const startLock = getManifestoStartLock(manifesto, minutas);
 
   const handleScanAdd = async (raw?: string) => {
     if (!onAddDocument || !canModifyDocs) return;
@@ -1005,7 +1010,7 @@ export function TripDocumentsModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {manifesto.status === 'aberto' && onStartTrip && (
+            {manifesto.status === 'aberto' && !startLock.locked && onStartTrip && (
               <button
                 type="button"
                 onClick={() => onStartTrip(manifesto)}
@@ -1014,6 +1019,15 @@ export function TripDocumentsModal({
                 <Truck className="w-3.5 h-3.5" />
                 Iniciar viagem
               </button>
+            )}
+            {manifesto.status === 'aberto' && startLock.allDocsFinished && (
+              <span
+                title={startLock.reason}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-300 rounded"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                Docs concluídos — início bloqueado
+              </span>
             )}
             {manifesto.status === 'em_viagem' && onFinishTrip && (
               <button
@@ -1025,6 +1039,25 @@ export function TripDocumentsModal({
                 Finalizar viagem
               </button>
             )}
+            {manifesto.status === 'encerrado' &&
+              (canEditDelivered && onEstornarTrip ? (
+                <button
+                  type="button"
+                  onClick={() => onEstornarTrip(manifesto)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#C2410C] hover:bg-[#9A3412] rounded cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Estornar viagem (ajustes)
+                </button>
+              ) : (
+                <span
+                  title="Somente Admin / Gerência / Proprietário pode estornar uma viagem finalizada"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-300 rounded"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  Finalizada — estorno restrito
+                </span>
+              ))}
             <button type="button" onClick={onClose} className={btnSecondaryCls}>
               Fechar
             </button>

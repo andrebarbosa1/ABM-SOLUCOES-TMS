@@ -531,6 +531,69 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "nomeCompleto", "email", "clienteNome", "login", "ativo", "visRemetente", "visDestinatario", "visTomador", "visControlador", "permAnaliseFaturamento", "permGraficoNegocio", "permPerformanceEntrega", "permVisualizaTabela", "permEstoque", "permEmitirCotacao", "permVisualizaCotacoes", "permEmiteColeta", "permVisualizaColetasEmitidas", "permVisualizaObsMinuta", "permVisualizaAnexos", "permDownloadXmlCte", "permImprimirDacte", "createdAt", "updatedAt"]
+    },
+    "IntegracaoConector": {
+      "title": "IntegracaoConector",
+      "description": "Configuração de conectores externos (sem segredos brutos; apenas referência ao secret no servidor).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chave": { "type": "string", "enum": ["google_maps", "atm_averbacao", "efrete_ciot", "asaas_boleto", "procedda_edi", "sascar_rastreador", "focus_cte", "focus_mdfe", "meta_whatsapp"] },
+        "titulo": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "categoria": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "provedor": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "ambiente": { "type": "string", "enum": ["SANDBOX", "HOMOLOGATION", "PRODUCTION"] },
+        "endpoint": { "type": "string", "maxLength": 240 },
+        "secretRef": { "type": "string", "maxLength": 80, "pattern": "^[A-Za-z0-9_\\-\\.]*$" },
+        "status": { "type": "string", "enum": ["nao_configurada", "configurada", "ativa", "pausada", "erro"] },
+        "errosCount": { "type": "number" },
+        "timeoutMs": { "type": "number" },
+        "maxRetries": { "type": "number" },
+        "ultimoTesteEm": { "type": "string", "maxLength": 40 },
+        "observacoes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "chave", "titulo", "categoria", "provedor", "ambiente", "status", "errosCount", "createdAt", "updatedAt"]
+    },
+    "IntegracaoWebhook": {
+      "title": "IntegracaoWebhook",
+      "description": "Webhooks de saída configurados para eventos operacionais do TMS.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nome": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "url": { "type": "string", "minLength": 8, "maxLength": 240, "pattern": "^https://.*" },
+        "eventos": { "type": "array" },
+        "secretHeaderRef": { "type": "string", "maxLength": 80, "pattern": "^[A-Za-z0-9_\\-\\.]*$" },
+        "ativo": { "type": "boolean" },
+        "errosCount": { "type": "number" },
+        "ultimoStatusHttp": { "type": "number" },
+        "ultimoDisparoEm": { "type": "string", "maxLength": 40 },
+        "observacoes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "nome", "url", "eventos", "ativo", "errosCount", "createdAt", "updatedAt"]
+    },
+    "IntegracaoLog": {
+      "title": "IntegracaoLog",
+      "description": "Histórico imutável de tentativas, testes de conectores, webhooks e exportações EDI.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tipo": { "type": "string", "enum": ["conector", "webhook", "edi"] },
+        "origem": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "evento": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "referencia": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["sucesso", "erro", "pendente"] },
+        "httpStatus": { "type": "number" },
+        "tentativas": { "type": "number" },
+        "mensagem": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "executadoPor": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "tipo", "origem", "evento", "status", "tentativas", "mensagem", "createdAt"]
     }
   },
   "firestore": {
@@ -613,6 +676,18 @@
     "/client_portal_users/{portalUserId}": {
       "schema": { "$ref": "#/entities/ClientPortalUser" },
       "description": "Usuários externos vinculados a clientes e suas permissões SIM/NÃO."
+    },
+    "/integracoes_conectores/{conectorId}": {
+      "schema": { "$ref": "#/entities/IntegracaoConector" },
+      "description": "Conectores externos configurados por workspace (tela 800)."
+    },
+    "/integracoes_webhooks/{webhookId}": {
+      "schema": { "$ref": "#/entities/IntegracaoWebhook" },
+      "description": "Webhooks de saída configurados por workspace (tela 800)."
+    },
+    "/integracoes_logs/{logId}": {
+      "schema": { "$ref": "#/entities/IntegracaoLog" },
+      "description": "Logs e tentativas de integração e exportação EDI (tela 800)."
     }
   }
 }

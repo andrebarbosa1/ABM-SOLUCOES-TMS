@@ -26,8 +26,6 @@ const FROTA_TABS: ModuleMenuTab[] = [
     icon: <Folder className="w-3.5 h-3.5 text-[#666]" />,
     items: [
       { code: '437', label: '437 - Veiculos' },
-      { code: '450', label: '450 - Motoristas' },
-      { code: '410', label: '410 - Clientes & Parceiros' },
       { code: '458', label: '458 - Notas Importadas' },
       { code: '459', label: '459 - Tipos de Estoque' },
       { code: '710', label: '710 - Categorias da Frota' },

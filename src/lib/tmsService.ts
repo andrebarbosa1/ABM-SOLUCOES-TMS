@@ -25,6 +25,7 @@ import {
 } from './tmsUtils';
 import {
   Abastecimento,
+  CadastroGeral,
   Client,
   Coleta,
   Cotacao,
@@ -33,6 +34,11 @@ import {
   CrmUsuario,
   Driver,
   FinanceiroEntry,
+  IntegracaoConector,
+  IntegracaoLog,
+  IntegracaoLogStatus,
+  IntegracaoLogTipo,
+  IntegracaoWebhook,
   Manifesto,
   Manutencao,
   Minuta,
@@ -146,6 +152,10 @@ export async function loadAllTmsData(uid: string, displayName?: string | null): 
     ocorrencias,
     financeiro,
     crmUsuarios,
+    cadastrosGerais,
+    integracoesConectores,
+    integracoesWebhooks,
+    integracoesLogs,
   ] = await Promise.all([
     ensureWorkspace(uid, displayName),
     listOwned<Client>('clients', uid),
@@ -161,6 +171,10 @@ export async function loadAllTmsData(uid: string, displayName?: string | null): 
     listOwned<Ocorrencia>('ocorrencias', uid),
     listOwned<FinanceiroEntry>('financeiro', uid),
     listOwned<CrmUsuario>('crm_usuarios', uid),
+    listOwned<CadastroGeral>('cadastros_gerais', uid, 250).catch(() => [] as CadastroGeral[]),
+    listOwned<IntegracaoConector>('integracoes_conectores', uid, 50).catch(() => [] as IntegracaoConector[]),
+    listOwned<IntegracaoWebhook>('integracoes_webhooks', uid, 100).catch(() => [] as IntegracaoWebhook[]),
+    listOwned<IntegracaoLog>('integracoes_logs', uid, 120).catch(() => [] as IntegracaoLog[]),
   ]);
 
   return {
@@ -178,6 +192,10 @@ export async function loadAllTmsData(uid: string, displayName?: string | null): 
     ocorrencias,
     financeiro,
     crmUsuarios,
+    cadastrosGerais,
+    integracoesConectores,
+    integracoesWebhooks,
+    integracoesLogs,
   };
 }
 
@@ -920,3 +938,68 @@ export async function seedDemoWorkspace(uid: string): Promise<void> {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
+
+export async function estornarViagem(params: {
+  manifesto: Manifesto;
+  destinoStatus: 'aberto' | 'em_viagem';
+  vehicles: Vehicle[];
+}): Promise<void> {
+  const { manifesto, destinoStatus, vehicles } = params;
+  if (manifesto.status !== 'encerrado') {
+    throw new Error('Somente viagens finalizadas podem ser estornadas para ajustes.');
+  }
+  const payload =
+    destinoStatus === 'aberto'
+      ? { status: 'aberto' as const, kmChegada: 0 }
+      : { status: 'em_viagem' as const };
+  await updateRecord('manifestos', manifesto.id, payload);
+
+  const normPlate = manifesto.veiculoPlaca.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+  const vehicle = vehicles.find(
+    (v) => v.placa.replace(/[^A-Z0-9]/gi, '').toUpperCase() === normPlate,
+  );
+  if (vehicle) {
+    await updateRecord('vehicles', vehicle.id, {
+      status: destinoStatus === 'em_viagem' ? 'em_viagem' : 'disponivel',
+    }).catch(() => {});
+  }
+}
+
+export async function registerIntegracaoLog(params: {
+  uid: string;
+  tipo: IntegracaoLogTipo;
+  origem: string;
+  evento: string;
+  referencia?: string;
+  status: IntegracaoLogStatus;
+  httpStatus?: number;
+  tentativas?: number;
+  mensagem: string;
+  executadoPor?: string;
+}): Promise<string> {
+  const logId = generateDocId('ILOG');
+  const path = `integracoes_logs/${logId}`;
+  try {
+    const safeMsg = clampStr(params.mensagem, 400) || 'Evento registrado.';
+    const payload: Record<string, unknown> = {
+      ownerId: params.uid,
+      tipo: params.tipo,
+      origem: clampStr(params.origem, 80) || 'sistema',
+      evento: clampStr(params.evento, 100) || 'evento',
+      referencia: clampStr(params.referencia, 120),
+      status: params.status,
+      tentativas: Math.max(0, Math.min(100, Math.round(params.tentativas ?? 1))),
+      mensagem: safeMsg,
+      executadoPor: clampStr(params.executadoPor, 120),
+      createdAt: serverTimestamp(),
+    };
+    if (typeof params.httpStatus === 'number' && params.httpStatus >= 0 && params.httpStatus <= 599) {
+      payload.httpStatus = Math.round(params.httpStatus);
+    }
+    await setDoc(doc(db, 'integracoes_logs', logId), payload);
+    return logId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+

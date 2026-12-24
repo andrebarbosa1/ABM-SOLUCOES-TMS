@@ -21,6 +21,7 @@ import {
   formatKg,
   generateDocId,
   generateSeqCode,
+  getManifestoStartLock,
   todayISO,
 } from '../../lib/tmsUtils';
 import { bumpWorkspaceCounter, createRecord, updateRecord } from '../../lib/tmsService';
@@ -389,11 +390,26 @@ export function ManifestosAgentesView({
       onNotify('Selecione ao menos um manifesto para registrar saída efetiva.', 'error');
       return;
     }
+    const targets = data.manifestos.filter((m) => selectedIds.includes(m.id));
+    const eligible = targets.filter((m) => !getManifestoStartLock(m, data.minutas).locked);
+    const skipped = targets.length - eligible.length;
+    if (eligible.length === 0) {
+      const firstReason = getManifestoStartLock(targets[0], data.minutas).reason;
+      onNotify(
+        firstReason || 'Nenhum manifesto selecionado pode iniciar viagem (já finalizado ou com documentos concluídos).',
+        'error',
+      );
+      return;
+    }
     try {
-      await Promise.all(selectedIds.map((id) => updateRecord('manifestos', id, { status: 'em_viagem' })));
+      await Promise.all(eligible.map((m) => updateRecord('manifestos', m.id, { status: 'em_viagem' })));
       await onRefresh();
       setSelectedIds([]);
-      onNotify(`${selectedIds.length} manifesto(s) colocado(s) em viagem (Saída Efetiva).`);
+      onNotify(
+        skipped > 0
+          ? `${eligible.length} manifesto(s) colocado(s) em viagem. ${skipped} bloqueado(s) por já estarem finalizados, em trânsito ou com documentos concluídos.`
+          : `${eligible.length} manifesto(s) colocado(s) em viagem (Saída Efetiva).`,
+      );
     } catch {
       onNotify('Erro ao atualizar saída efetiva.', 'error');
     }

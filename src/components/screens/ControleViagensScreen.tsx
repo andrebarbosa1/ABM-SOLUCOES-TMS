@@ -26,6 +26,7 @@ import {
   Printer,
   Puzzle,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
   SlidersHorizontal,
@@ -54,6 +55,7 @@ import {
   formatTimestampBR,
   generateDocId,
   generateSeqCode,
+  getManifestoStartLock,
   isOcorrenciaAtiva,
   MANIFESTO_STATUS_META,
   MINUTA_STATUS_META,
@@ -64,9 +66,11 @@ import {
   bumpWorkspaceCounter,
   createRecord,
   deleteRecord,
+  estornarViagem,
   updateRecord,
 } from '../../lib/tmsService';
 import { ManifestoPrintModal, VolumeLabelsModal } from '../BarcodeLabelsModal';
+import { EstornarViagemModal } from '../EstornarViagemModal';
 import { TripDocumentsModal } from '../TripDocumentsModal';
 import { TripKmModal } from '../TripKmModal';
 import {
@@ -281,6 +285,7 @@ export function ControleViagensScreen({
     manifesto: Manifesto;
     mode: 'iniciar' | 'finalizar';
   } | null>(null);
+  const [estornoTripTarget, setEstornoTripTarget] = useState<Manifesto | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Nova Viagem form state
@@ -501,6 +506,10 @@ export function ControleViagensScreen({
     filteredViagens[0] ??
     null;
 
+  const selectedStartLock = selectedViagem
+    ? getManifestoStartLock(selectedViagem, data.minutas)
+    : null;
+
   const selectedDocs = useMemo(
     () =>
       selectedViagem
@@ -716,6 +725,14 @@ export function ControleViagensScreen({
   const handleConfirmKm = async (km: number) => {
     if (!kmModal) return;
     const { manifesto: m, mode } = kmModal;
+    if (mode === 'iniciar') {
+      const lock = getManifestoStartLock(m, data.minutas);
+      if (lock.locked) {
+        onNotify(lock.reason, 'error');
+        setKmModal(null);
+        return;
+      }
+    }
     const next: ManifestoStatus = mode === 'iniciar' ? 'em_viagem' : 'encerrado';
     setBusy(true);
     try {
@@ -746,6 +763,35 @@ export function ControleViagensScreen({
       );
     } catch {
       onNotify('Erro ao atualizar status/KM da viagem.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmEstornoViagem = async (params: {
+    destinoStatus: 'aberto' | 'em_viagem';
+    motivo: string;
+  }) => {
+    if (!estornoTripTarget) return;
+    if (!canEditDelivered) {
+      onNotify('Somente equipe autorizada (Admin / Gerência / Proprietário) pode estornar viagem finalizada.', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      await estornarViagem({
+        manifesto: estornoTripTarget,
+        destinoStatus: params.destinoStatus,
+        vehicles: data.vehicles,
+      });
+      const num = estornoTripTarget.numero;
+      setEstornoTripTarget(null);
+      await onRefresh();
+      onNotify(
+        `Viagem ${num} estornada para "${params.destinoStatus === 'aberto' ? 'Em Aberto' : 'Em Trânsito'}" (${params.motivo}).`,
+      );
+    } catch {
+      onNotify('Não foi possível estornar a viagem finalizada. Verifique suas permissões.', 'error');
     } finally {
       setBusy(false);
     }
@@ -1044,9 +1090,20 @@ export function ControleViagensScreen({
           </button>
           <button
             type="button"
-            disabled={!selectedViagem || selectedViagem.status !== 'aberto' || busy}
-            onClick={() => selectedViagem && setKmModal({ manifesto: selectedViagem, mode: 'iniciar' })}
-            title="Despachar viagem (exige KM atual)"
+            disabled={!selectedViagem || Boolean(selectedStartLock?.locked) || busy}
+            onClick={() => {
+              if (!selectedViagem) return;
+              if (selectedStartLock?.locked) {
+                onNotify(selectedStartLock.reason, 'error');
+                return;
+              }
+              setKmModal({ manifesto: selectedViagem, mode: 'iniciar' });
+            }}
+            title={
+              selectedStartLock?.locked
+                ? selectedStartLock.reason
+                : 'Despachar viagem (exige KM atual)'
+            }
             className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#1565C0] bg-white border border-[#C6D1DC] rounded-sm hover:bg-blue-50 disabled:opacity-45 cursor-pointer"
           >
             <Truck className="w-3.5 h-3.5" />
@@ -1062,6 +1119,22 @@ export function ControleViagensScreen({
             <CheckCircle2 className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">Finalizar</span>
           </button>
+          {selectedViagem?.status === 'encerrado' && (
+            <button
+              type="button"
+              disabled={!canEditDelivered || busy}
+              onClick={() => setEstornoTripTarget(selectedViagem)}
+              title={
+                canEditDelivered
+                  ? 'Estornar viagem finalizada para ajustes'
+                  : 'Somente Admin / Gerência / Proprietário pode estornar viagem finalizada'
+              }
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#C2410C] bg-orange-50 border border-orange-300 rounded-sm hover:bg-orange-100 disabled:opacity-45 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Estornar</span>
+            </button>
+          )}
         </div>
 
         {/* Direita: ícones + (Criar Viagem #131) / - (Excluir Pré-Viagem) */}
@@ -1864,16 +1937,41 @@ export function ControleViagensScreen({
                       <button type="button" onClick={() => setDocsModalId(selectedViagem.id)} className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#1565C0] bg-white border border-[#B8C5D3] rounded-sm hover:border-[#1565C0] cursor-pointer">
                         <Layers className="w-3 h-3" /> Incluir / Gerenciar Docs
                       </button>
-                      {selectedViagem.status === 'aberto' && (
+                      {selectedViagem.status === 'aberto' && !selectedStartLock?.locked && (
                         <button type="button" onClick={() => setKmModal({ manifesto: selectedViagem, mode: 'iniciar' })} className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-[#F26522] hover:bg-[#D95314] rounded-sm cursor-pointer">
                           <Truck className="w-3 h-3" /> Despachar Viagem
                         </button>
+                      )}
+                      {selectedViagem.status === 'aberto' && selectedStartLock?.allDocsFinished && (
+                        <span
+                          title={selectedStartLock.reason}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-sm"
+                        >
+                          <Lock className="w-3 h-3" /> Docs concluídos — início bloqueado
+                        </span>
                       )}
                       {selectedViagem.status === 'em_viagem' && (
                         <button type="button" onClick={() => setKmModal({ manifesto: selectedViagem, mode: 'finalizar' })} className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-sm cursor-pointer">
                           <CheckCircle2 className="w-3 h-3" /> Finalizar Viagem
                         </button>
                       )}
+                      {selectedViagem.status === 'encerrado' &&
+                        (canEditDelivered ? (
+                          <button
+                            type="button"
+                            onClick={() => setEstornoTripTarget(selectedViagem)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-[#C2410C] hover:bg-[#9A3412] rounded-sm cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" /> Estornar Viagem (Ajustes)
+                          </button>
+                        ) : (
+                          <span
+                            title="Somente Admin / Gerência / Proprietário pode estornar viagem finalizada"
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-300 rounded-sm"
+                          >
+                            <Lock className="w-3 h-3" /> Finalizada — estorno restrito
+                          </span>
+                        ))}
                     </div>
                   </div>
 
@@ -2775,6 +2873,11 @@ export function ControleViagensScreen({
         onRemoveColeta={handleRemoveColetaFromTrip}
         canEditDelivered={canEditDelivered}
         onStartTrip={(m) => {
+          const lock = getManifestoStartLock(m, data.minutas);
+          if (lock.locked) {
+            onNotify(lock.reason, 'error');
+            return;
+          }
           setDocsModalId(null);
           setKmModal({ manifesto: m, mode: 'iniciar' });
         }}
@@ -2782,11 +2885,23 @@ export function ControleViagensScreen({
           setDocsModalId(null);
           setKmModal({ manifesto: m, mode: 'finalizar' });
         }}
+        onEstornarTrip={(m) => {
+          setDocsModalId(null);
+          setEstornoTripTarget(m);
+        }}
         onOpenDetails={(m) => {
           setSelectedId(m.id);
           setDocsModalId(null);
           setActiveTab('viagem');
         }}
+      />
+
+      <EstornarViagemModal
+        open={Boolean(estornoTripTarget)}
+        manifesto={estornoTripTarget}
+        busy={busy}
+        onClose={() => setEstornoTripTarget(null)}
+        onConfirm={handleConfirmEstornoViagem}
       />
 
       <TripKmModal

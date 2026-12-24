@@ -1631,10 +1631,14 @@ export function ComercialHub({
     );
   };
 
+  const visibleComercialTabs = commercialOnlyMode
+    ? COMERCIAL_TABS
+    : COMERCIAL_TABS.filter((t) => t.key !== 'clientes' && t.key !== 'tabelas');
+
   return (
     <div className="flex flex-col min-h-full bg-[#E2E2E2]">
       <ModuleTopNav
-        tabs={COMERCIAL_TABS}
+        tabs={visibleComercialTabs}
         activeGroup={active.group}
         activeCode={active.code}
         onSelect={(group, code) => setActive({ group, code: code || group })}

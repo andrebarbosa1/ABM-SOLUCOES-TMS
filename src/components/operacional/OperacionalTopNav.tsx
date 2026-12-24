@@ -38,9 +38,7 @@ export const OPERACIONAL_MENUS: Array<{
     key: 'emissao',
     label: 'Emissão',
     items: [
-      { code: '137', label: '137 - Emitir Coleta', group: 'emissao' },
       { code: '001', label: '001 - Emitir Minuta', group: 'emissao' },
-      { code: '128', label: '128 - Gerar Ocorrencia', group: 'emissao' },
       { code: '130', label: '130 - Despachar AWB', group: 'emissao' },
       { code: '223', label: '223 - Pré-emissões Minuta', group: 'emissao' },
       { code: '785', label: '785 - Relatório de Pré-Notas', group: 'emissao' },
@@ -132,7 +130,6 @@ export const OPERACIONAL_MENUS: Array<{
       { code: '129', label: '129 - Despachos', group: 'despachos' },
       { code: '139', label: '139 - Emissão E-Minuta em Lote', group: 'despachos' },
       { code: '352', label: '352 - Consolidar carga', group: 'despachos' },
-      { code: '625', label: '625 - Pré-emissões AWB', group: 'despachos' },
       { code: '688', label: '688 - Verificar Custo da Operação', group: 'despachos' },
       { code: '699', label: '699 - Etiqueta Volume', group: 'despachos' },
       { code: '776', label: '776 - Relatorio de Embarque', group: 'despachos' },
@@ -187,7 +184,6 @@ export const OPERACIONAL_MENUS: Array<{
       { code: '700', label: '700 - App do Motorista (Mobile)', group: 'ferramentas' },
     ],
   },
-  { key: 'dashboard', label: 'Dashboard' },
   { key: 'relatorios', label: 'Relatórios' },
 ];
 

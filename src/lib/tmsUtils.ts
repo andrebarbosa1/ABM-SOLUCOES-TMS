@@ -80,6 +80,14 @@ export const SCREENS: ScreenMeta[] = [
     keywords: 'criar viagem nova viagem bipar ler documento nfe minuta placa motorista mdfe',
   },
   {
+    code: '140',
+    module: 'Operacional',
+    label: 'Torre de Controle Operacional',
+    shortLabel: 'Torre ao Vivo',
+    description: 'Monitoramento em tempo real de cargas em trânsito, atrasos, ocorrências, coletas e manifestos ativos.',
+    keywords: 'torre controle ao vivo realtime tempo real transito atrasadas monitor painel',
+  },
+  {
     code: '382',
     module: 'Operacional',
     label: 'Operacional',
@@ -110,6 +118,14 @@ export const SCREENS: ScreenMeta[] = [
     shortLabel: 'CRM Comercial',
     description: 'Área exclusiva comercial para tratativa de ocorrências, SLA, histórico CRM e permissões.',
     keywords: 'crm comercial ocorrencia sac atendimento cliente pipeline kanban permissao',
+  },
+  {
+    code: '400',
+    module: 'Cadastro',
+    label: 'Cadastro',
+    shortLabel: 'Cadastro',
+    description: 'Central de cadastros: Clientes, Fornecedores, Motoristas, Funcionários, Veículos, Carretas, Parceiras, Filiais, Unidades, Mercadorias e Tabelas.',
+    keywords: 'cadastro cadastros clientes fornecedores motoristas funcionarios veiculos carretas reboques parceiras agentes filiais unidades mercadorias tabelas',
   },
   {
     code: '410',
@@ -192,6 +208,14 @@ export const SCREENS: ScreenMeta[] = [
     keywords: 'app motorista mobile celular entrega coleta assinatura gps canhoto pod rota',
   },
   {
+    code: '800',
+    module: 'Integrações',
+    label: 'Central de Integrações',
+    shortLabel: 'Integrações',
+    description: 'Conectores SEFAZ, Mapas, Averbação, CIOT, Bancos, EDI, Rastreamento, WhatsApp, Webhooks e logs.',
+    keywords: 'integracoes api conector webhook edi ocoren notfis sefaz cte mdfe whatsapp mapas ciot rastreador',
+  },
+  {
     code: '900',
     module: 'Sistema',
     label: 'Sistema',
@@ -214,9 +238,11 @@ export const SCREEN_MODULES = [
   'Operacional',
   'Viagens',
   'Comercial',
+  'Cadastro',
   'Frota & Cadastros',
   'SAC',
   'Financeiro',
+  'Integrações',
   'Sistema',
 ] as const;
 
@@ -1245,5 +1271,70 @@ export function getColetaCancelLock(
   }
   return { locked: false, reason: '', linkedManifesto: null, linkedMinuta: null };
 }
+
+export interface TripStartLock {
+  locked: boolean;
+  reason: string;
+  isFinalized: boolean;
+  allDocsFinished: boolean;
+}
+
+/**
+ * Impede iniciar/despachar viagens que já estão finalizadas/canceladas, em trânsito,
+ * ou cujos documentos vinculados já estão todos concluídos (entregues/cancelados).
+ */
+export function getManifestoStartLock(
+  manifesto: Manifesto,
+  minutas: Minuta[],
+): TripStartLock {
+  if (manifesto.status === 'encerrado') {
+    return {
+      locked: true,
+      isFinalized: true,
+      allDocsFinished: false,
+      reason: 'Viagem já finalizada. Para ajustes, utilize o estorno da viagem.',
+    };
+  }
+  if (manifesto.status === 'cancelado') {
+    return {
+      locked: true,
+      isFinalized: true,
+      allDocsFinished: false,
+      reason: 'Viagem cancelada não pode ser iniciada.',
+    };
+  }
+  if (manifesto.status === 'em_viagem') {
+    return {
+      locked: true,
+      isFinalized: false,
+      allDocsFinished: false,
+      reason: 'Esta viagem já está em trânsito.',
+    };
+  }
+  const ids = Array.isArray(manifesto.minutaIds) ? manifesto.minutaIds : [];
+  if (ids.length > 0) {
+    const idSet = new Set(ids);
+    const linked = minutas.filter((m) => idSet.has(m.id));
+    if (
+      linked.length > 0 &&
+      linked.every((m) => m.status === 'entregue' || m.status === 'cancelada')
+    ) {
+      return {
+        locked: true,
+        isFinalized: false,
+        allDocsFinished: true,
+        reason:
+          'Todos os documentos desta viagem já estão concluídos/finalizados. Não é permitido iniciar a viagem.',
+      };
+    }
+  }
+  return {
+    locked: false,
+    isFinalized: false,
+    allDocsFinished: false,
+    reason: '',
+  };
+}
+
 
 

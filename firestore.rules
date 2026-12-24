@@ -597,6 +597,123 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCadastroGeral(data) {
+      return data.keys().hasAll(['ownerId', 'categoria', 'nome', 'ativo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'categoria', 'codigo', 'nome', 'nomeFantasia', 'documento', 'ie',
+          'subtipo', 'setor', 'contato', 'telefone', 'email', 'cep', 'endereco', 'bairro',
+          'cidade', 'uf', 'referencia', 'dataRef', 'statusLabel',
+          'valorNum', 'capacidadeKg', 'capacidadeM3', 'eixos', 'flag1', 'flag2',
+          'ativo', 'observacoes', 'createdAt', 'updatedAt'
+        ])
+        && ownerMatchesAuth(data)
+        && data.categoria in ['fornecedor', 'funcionario', 'carreta', 'filial', 'unidade', 'tipo_mercadoria']
+        && isOptStr(data, 'codigo', 30)
+        && isStr(data.nome, 2, 140)
+        && isOptStr(data, 'nomeFantasia', 140)
+        && isOptStr(data, 'documento', 30)
+        && isOptStr(data, 'ie', 30)
+        && isOptStr(data, 'subtipo', 60)
+        && isOptStr(data, 'setor', 80)
+        && isOptStr(data, 'contato', 120)
+        && isOptStr(data, 'telefone', 30)
+        && isOptStr(data, 'email', 120)
+        && isOptStr(data, 'cep', 15)
+        && isOptStr(data, 'endereco', 180)
+        && isOptStr(data, 'bairro', 80)
+        && isOptStr(data, 'cidade', 80)
+        && (!('uf' in data) || (data.uf is string && (data.uf.size() == 0 || isUf(data.uf))))
+        && isOptStr(data, 'referencia', 120)
+        && isOptStr(data, 'dataRef', 20)
+        && isOptStr(data, 'statusLabel', 30)
+        && isOptNum(data, 'valorNum', 10000000)
+        && isOptNum(data, 'capacidadeKg', 1000000)
+        && isOptNum(data, 'capacidadeM3', 10000)
+        && isOptNum(data, 'eixos', 30)
+        && isOptBool(data, 'flag1')
+        && isOptBool(data, 'flag2')
+        && data.ativo is bool
+        && isOptStr(data, 'observacoes', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isOptHttpsUrl(data, key, maxLen) {
+      return !(key in data)
+        || (data[key] is string && (data[key] == '' || (data[key].size() <= maxLen && data[key].matches('^https://.*'))));
+    }
+
+    function isValidIntegracaoConector(data) {
+      return data.keys().hasAll(['ownerId', 'chave', 'titulo', 'categoria', 'provedor', 'ambiente', 'status', 'errosCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'chave', 'titulo', 'categoria', 'provedor', 'ambiente',
+          'endpoint', 'secretRef', 'status', 'errosCount', 'timeoutMs', 'maxRetries',
+          'ultimoTesteEm', 'observacoes', 'createdAt', 'updatedAt'
+        ])
+        && ownerMatchesAuth(data)
+        && data.chave in [
+          'google_maps', 'atm_averbacao', 'efrete_ciot', 'asaas_boleto',
+          'procedda_edi', 'sascar_rastreador', 'focus_cte', 'focus_mdfe', 'meta_whatsapp'
+        ]
+        && isStr(data.titulo, 2, 120)
+        && isStr(data.categoria, 2, 40)
+        && isStr(data.provedor, 2, 60)
+        && data.ambiente in ['SANDBOX', 'HOMOLOGATION', 'PRODUCTION']
+        && isOptHttpsUrl(data, 'endpoint', 240)
+        && (!('secretRef' in data) || (data.secretRef is string && data.secretRef.size() <= 80 && data.secretRef.matches('^[A-Za-z0-9_\\-\\.]*$')))
+        && data.status in ['nao_configurada', 'configurada', 'ativa', 'pausada', 'erro']
+        && isNonNegNum(data.errosCount, 999999)
+        && isOptNum(data, 'timeoutMs', 120000)
+        && isOptNum(data, 'maxRetries', 10)
+        && isOptStr(data, 'ultimoTesteEm', 40)
+        && isOptStr(data, 'observacoes', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIntegracaoWebhook(data) {
+      return data.keys().hasAll(['ownerId', 'nome', 'url', 'eventos', 'ativo', 'errosCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'nome', 'url', 'eventos', 'secretHeaderRef', 'ativo',
+          'errosCount', 'ultimoStatusHttp', 'ultimoDisparoEm', 'observacoes',
+          'createdAt', 'updatedAt'
+        ])
+        && ownerMatchesAuth(data)
+        && isStr(data.nome, 2, 100)
+        && isStr(data.url, 8, 240)
+        && data.url.matches('^https://.*')
+        && data.eventos is list
+        && data.eventos.size() <= 15
+        && (data.eventos.size() == 0 || (data.eventos[0] is string && data.eventos[0].size() <= 60))
+        && (!('secretHeaderRef' in data) || (data.secretHeaderRef is string && data.secretHeaderRef.size() <= 80 && data.secretHeaderRef.matches('^[A-Za-z0-9_\\-\\.]*$')))
+        && data.ativo is bool
+        && isNonNegNum(data.errosCount, 999999)
+        && isOptNum(data, 'ultimoStatusHttp', 599)
+        && isOptStr(data, 'ultimoDisparoEm', 40)
+        && isOptStr(data, 'observacoes', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIntegracaoLog(data) {
+      return data.keys().hasAll(['ownerId', 'tipo', 'origem', 'evento', 'status', 'tentativas', 'mensagem', 'createdAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'tipo', 'origem', 'evento', 'referencia', 'status',
+          'httpStatus', 'tentativas', 'mensagem', 'executadoPor', 'createdAt'
+        ])
+        && ownerMatchesAuth(data)
+        && data.tipo in ['conector', 'webhook', 'edi']
+        && isStr(data.origem, 2, 80)
+        && isStr(data.evento, 2, 100)
+        && isOptStr(data, 'referencia', 120)
+        && data.status in ['sucesso', 'erro', 'pendente']
+        && isOptNum(data, 'httpStatus', 599)
+        && isNonNegNum(data.tentativas, 100)
+        && isStr(data.mensagem, 1, 400)
+        && isOptStr(data, 'executadoPor', 120)
+        && data.createdAt is timestamp;
+    }
+
     // ---- Collection Rules ----
     match /app_users/{userId} {
       allow get: if isSignedIn() && isValidId(userId)
@@ -931,18 +1048,31 @@ service cloud.firestore {
         && isValidManifesto(incoming())
         && isWorkspaceMember(existing().ownerId)
         && ownerAndCreatedImmutable()
-        && !(existing().status in ['encerrado', 'cancelado'])
         && incoming().updatedAt == request.time
         && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['motoristaCiente', 'motoristaCienteEm', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'motoristaCiente', 'motoristaCienteEm', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kmSaida', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kmSaida', 'motoristaCiente', 'motoristaCienteEm', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kmChegada', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kmSaida', 'kmChegada', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['minutaIds', 'pesoTotalKg', 'volumesTotal', 'valorCargaTotal', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['veiculoPlaca', 'motoristaNome', 'ciot', 'dataSaida', 'previsaoChegada', 'ufDescarga', 'kmSaida', 'kmChegada', 'freteTerceiro', 'minutaIds', 'pesoTotalKg', 'volumesTotal', 'valorCargaTotal', 'status', 'motoristaCiente', 'motoristaCienteEm', 'updatedAt'])
+          (
+            !(existing().status in ['encerrado', 'cancelado'])
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['motoristaCiente', 'motoristaCienteEm', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'motoristaCiente', 'motoristaCienteEm', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kmSaida', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kmSaida', 'motoristaCiente', 'motoristaCienteEm', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kmChegada', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kmSaida', 'kmChegada', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['minutaIds', 'pesoTotalKg', 'volumesTotal', 'valorCargaTotal', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['veiculoPlaca', 'motoristaNome', 'ciot', 'dataSaida', 'previsaoChegada', 'ufDescarga', 'kmSaida', 'kmChegada', 'freteTerceiro', 'minutaIds', 'pesoTotalKg', 'volumesTotal', 'valorCargaTotal', 'status', 'motoristaCiente', 'motoristaCienteEm', 'updatedAt'])
+            )
+          )
+          || (
+            existing().status == 'encerrado'
+            && isAuthorizedToEditDelivered(existing().ownerId)
+            && incoming().status in ['aberto', 'em_viagem']
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kmChegada', 'updatedAt'])
+            )
+          )
         );
       allow delete: if isValidId(manifestoId) && isWorkspaceMember(existing().ownerId) && existing().status == 'aberto';
     }
@@ -1062,6 +1192,81 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['veiculoPlaca', 'data', 'tipo', 'fornecedor', 'descricao', 'kmOdometro', 'valorTotal', 'updatedAt']);
       allow delete: if isValidId(manutencaoId) && isWorkspaceMember(existing().ownerId);
+    }
+
+    match /cadastros_gerais/{cadastroId} {
+      allow get: if isValidId(cadastroId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(cadastroId)
+        && isValidCadastroGeral(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(cadastroId)
+        && isValidCadastroGeral(incoming())
+        && isWorkspaceMember(existing().ownerId)
+        && ownerAndCreatedImmutable()
+        && incoming().categoria == existing().categoria
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'codigo', 'nome', 'nomeFantasia', 'documento', 'ie',
+          'subtipo', 'setor', 'contato', 'telefone', 'email', 'cep', 'endereco', 'bairro',
+          'cidade', 'uf', 'referencia', 'dataRef', 'statusLabel',
+          'valorNum', 'capacidadeKg', 'capacidadeM3', 'eixos', 'flag1', 'flag2',
+          'ativo', 'observacoes', 'updatedAt'
+        ]);
+      allow delete: if isValidId(cadastroId) && isWorkspaceMember(existing().ownerId);
+    }
+
+    match /integracoes_conectores/{conectorId} {
+      allow get: if isValidId(conectorId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(conectorId)
+        && isValidIntegracaoConector(incoming())
+        && isAuthorizedToEditDelivered(incoming().ownerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(conectorId)
+        && isValidIntegracaoConector(incoming())
+        && isAuthorizedToEditDelivered(existing().ownerId)
+        && ownerAndCreatedImmutable()
+        && incoming().chave == existing().chave
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'titulo', 'categoria', 'provedor', 'ambiente', 'endpoint', 'secretRef',
+          'status', 'errosCount', 'timeoutMs', 'maxRetries', 'ultimoTesteEm',
+          'observacoes', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(conectorId) && isWorkspaceAdmin(existing().ownerId);
+    }
+
+    match /integracoes_webhooks/{webhookId} {
+      allow get: if isValidId(webhookId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(webhookId)
+        && isValidIntegracaoWebhook(incoming())
+        && isAuthorizedToEditDelivered(incoming().ownerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(webhookId)
+        && isValidIntegracaoWebhook(incoming())
+        && isAuthorizedToEditDelivered(existing().ownerId)
+        && ownerAndCreatedImmutable()
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nome', 'url', 'eventos', 'secretHeaderRef', 'ativo',
+          'errosCount', 'ultimoStatusHttp', 'ultimoDisparoEm', 'observacoes', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(webhookId) && isAuthorizedToEditDelivered(existing().ownerId);
+    }
+
+    match /integracoes_logs/{logId} {
+      allow get: if isValidId(logId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(logId)
+        && isValidIntegracaoLog(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(logId) && isWorkspaceAdmin(existing().ownerId);
     }
   }
 }
