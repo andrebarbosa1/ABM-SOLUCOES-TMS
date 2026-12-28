@@ -31,8 +31,8 @@ import {
   formatKg,
   generateApprovalToken,
   generateDocId,
-  generateSeqCode,
   mapJanelaColetaToHorario,
+  nextCotacaoNumero,
   todayISO,
 } from '../../lib/tmsUtils';
 import { formatFirestoreErrorMessage } from '../../lib/firebase';
@@ -176,7 +176,7 @@ export function CotacoesScreen({
     setSaving(true);
     try {
       const id = generateDocId('COT');
-      const numero = generateSeqCode('COT');
+      const numero = nextCotacaoNumero(data.cotacoes);
       const tokenAprovacao = generateApprovalToken();
       const payloadData = {
         numero,
@@ -462,7 +462,7 @@ export function CotacoesScreen({
           code="210"
           moduleName="Comercial"
           title="Cotações de Frete"
-          description="Envio automático por E-mail/WhatsApp, aprovação do cliente e criação imediata da Ordem de Coleta (#382)."
+          description="Envio automático por E-mail/WhatsApp, aprovação do cliente e criação imediata da Ordem de Coleta."
           actions={
             <button
               type="button"
@@ -477,6 +477,33 @@ export function CotacoesScreen({
             </button>
           }
         />
+
+        {(() => {
+          const pendentes = data.cotacoes.filter(
+            (q) => q.status === 'aprovada' && !q.coletaId,
+          );
+          if (pendentes.length === 0) return null;
+          return (
+            <div className="mb-2.5 bg-amber-50 border border-amber-400 rounded-[2px] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+              <span>
+                <strong>{pendentes.length} cotação(ões) aprovada(s)</strong> aguardando geração da Ordem de Coleta.
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {pendentes.slice(0, 3).map((q) => (
+                  <button
+                    key={q.id}
+                    type="button"
+                    onClick={() => handleOpenManualColeta(q)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#F26522] hover:bg-[#D95316] text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    <PackagePlus className="w-3 h-3" />
+                    Gerar Coleta ({q.numero})
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
 
         <Panel>
           {data.cotacoes.length === 0 ? (
@@ -606,7 +633,7 @@ export function CotacoesScreen({
                                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#F26522] hover:bg-[#D95316] text-[11px] font-bold text-white cursor-pointer"
                                   >
                                     <PackagePlus className="w-3 h-3" />
-                                    Gerar Pedido de Coleta
+                                    {c.status === 'aprovada' ? 'Gerar Ordem de Coleta' : 'Gerar Coleta'}
                                   </button>
                                 </>
                               )

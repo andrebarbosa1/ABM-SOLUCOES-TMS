@@ -538,7 +538,7 @@ export function CadastroGeralView({
         <select
           value={subtipoFilter}
           onChange={(e) => setSubtipoFilter(e.target.value)}
-          className={`${inputCls} w-auto min-w-[160px]`}
+          className="px-2 py-1 text-[12px] text-[#0F172A] bg-white border border-[#8EA4BE] rounded-[2px] focus:outline-none focus:ring-1 focus:ring-[#F26522] focus:border-[#F26522] min-w-[160px] shrink-0"
         >
           <option value="todos">Todos ({cfg.subtipoLabel})</option>
           {cfg.subtipoOptions.map((opt) => (

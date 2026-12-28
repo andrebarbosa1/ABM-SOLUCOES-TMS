@@ -55,6 +55,7 @@ import {
   formatTimestampBR,
   generateDocId,
   generateSeqCode,
+  getManifestoCancelLock,
   getManifestoStartLock,
   isOcorrenciaAtiva,
   MANIFESTO_STATUS_META,
@@ -286,6 +287,7 @@ export function ControleViagensScreen({
     mode: 'iniciar' | 'finalizar';
   } | null>(null);
   const [estornoTripTarget, setEstornoTripTarget] = useState<Manifesto | null>(null);
+  const [cancelViagemTarget, setCancelViagemTarget] = useState<Manifesto | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Nova Viagem form state
@@ -508,6 +510,10 @@ export function ControleViagensScreen({
 
   const selectedStartLock = selectedViagem
     ? getManifestoStartLock(selectedViagem, data.minutas)
+    : null;
+
+  const selectedCancelLock = selectedViagem
+    ? getManifestoCancelLock(selectedViagem, data.minutas, data.ocorrencias)
     : null;
 
   const selectedDocs = useMemo(
@@ -907,6 +913,27 @@ export function ControleViagensScreen({
     }
   };
 
+  const handleConfirmCancelViagem = async () => {
+    if (!cancelViagemTarget) return;
+    const lock = getManifestoCancelLock(cancelViagemTarget, data.minutas, data.ocorrencias);
+    if (lock.locked) {
+      onNotify(lock.reason, 'error');
+      setCancelViagemTarget(null);
+      return;
+    }
+    setBusy(true);
+    try {
+      await updateRecord('manifestos', cancelViagemTarget.id, { status: 'cancelado' });
+      await onRefresh();
+      onNotify(`Viagem ${cancelViagemTarget.numero} cancelada com sucesso.`);
+      setCancelViagemTarget(null);
+    } catch {
+      onNotify('Falha ao cancelar viagem.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCreateViagem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nPlaca.trim() || !nMotorista.trim()) {
@@ -1135,6 +1162,32 @@ export function ControleViagensScreen({
               <span className="hidden lg:inline">Estornar</span>
             </button>
           )}
+          {selectedViagem && selectedViagem.status !== 'encerrado' && selectedViagem.status !== 'cancelado' && (
+            <button
+              type="button"
+              disabled={Boolean(selectedCancelLock?.locked) || busy}
+              onClick={() => {
+                if (selectedCancelLock?.locked) {
+                  onNotify(selectedCancelLock.reason, 'error');
+                  return;
+                }
+                setCancelViagemTarget(selectedViagem);
+              }}
+              title={
+                selectedCancelLock?.locked
+                  ? selectedCancelLock.reason
+                  : 'Cancelar viagem sem vínculo ou ocorrência'
+              }
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-red-700 bg-white border border-red-300 rounded-sm hover:bg-red-50 disabled:opacity-45 cursor-pointer"
+            >
+              {selectedCancelLock?.locked ? (
+                <Lock className="w-3.5 h-3.5" />
+              ) : (
+                <Ban className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden lg:inline">Cancelar</span>
+            </button>
+          )}
         </div>
 
         {/* Direita: ícones + (Criar Viagem #131) / - (Excluir Pré-Viagem) */}
@@ -1149,9 +1202,20 @@ export function ControleViagensScreen({
           </button>
           <button
             type="button"
-            disabled={!selectedViagem || selectedViagem.status !== 'aberto' || busy}
-            onClick={() => selectedViagem && void handleDelete(selectedViagem)}
-            title="Excluir Pré-Viagem selecionada"
+            disabled={!selectedViagem || selectedViagem.status !== 'aberto' || Boolean(selectedCancelLock?.locked) || busy}
+            onClick={() => {
+              if (!selectedViagem) return;
+              if (selectedCancelLock?.locked) {
+                onNotify(selectedCancelLock.reason, 'error');
+                return;
+              }
+              void handleDelete(selectedViagem);
+            }}
+            title={
+              selectedCancelLock?.locked
+                ? selectedCancelLock.reason
+                : 'Excluir Pré-Viagem selecionada'
+            }
             className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold text-red-700 bg-white border border-[#C6D1DC] rounded-sm hover:bg-red-50 disabled:opacity-40 cursor-pointer"
           >
             <Ban className="w-3.5 h-3.5" />
@@ -2903,6 +2967,42 @@ export function ControleViagensScreen({
         onClose={() => setEstornoTripTarget(null)}
         onConfirm={handleConfirmEstornoViagem}
       />
+
+      <ModalShell
+        open={Boolean(cancelViagemTarget)}
+        title={cancelViagemTarget ? `Cancelar Viagem ${cancelViagemTarget.numero}` : 'Cancelar Viagem'}
+        onClose={() => setCancelViagemTarget(null)}
+        maxWidth="max-w-sm"
+      >
+        {cancelViagemTarget && (
+          <div className="space-y-3 text-xs text-slate-700">
+            <p>
+              Confirma o cancelamento da viagem{' '}
+              <strong className="font-mono">{cancelViagemTarget.numero}</strong> ({cancelViagemTarget.veiculoPlaca} — {cancelViagemTarget.motoristaNome})?
+            </p>
+            <p className="text-[11px] text-slate-500">
+              Somente viagens sem documentos vinculados, sem ocorrências em viagem e que ainda não saíram em trânsito podem ser canceladas.
+            </p>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
+              <button
+                type="button"
+                onClick={() => setCancelViagemTarget(null)}
+                className={btnSecondaryCls}
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleConfirmCancelViagem()}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-sm disabled:opacity-50 cursor-pointer"
+              >
+                {busy ? 'Cancelando...' : 'Confirmar Cancelamento'}
+              </button>
+            </div>
+          </div>
+        )}
+      </ModalShell>
 
       <TripKmModal
         open={Boolean(kmModal)}

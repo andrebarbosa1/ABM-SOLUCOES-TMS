@@ -718,7 +718,7 @@ export function EmitirMinutaScreen({
             <select
               value={manualColetaSelectId}
               onChange={(e) => setManualColetaSelectId(e.target.value)}
-              className={`${inputCls} w-auto min-w-[220px] max-w-[340px] text-[11px]`}
+              className="px-2 py-1 text-[11px] text-[#0F172A] bg-white border border-[#8EA4BE] rounded-[2px] focus:outline-none focus:ring-1 focus:ring-[#F26522] focus:border-[#F26522] min-w-[220px] max-w-[340px] shrink-0"
               aria-label="Selecionar coleta para vincular manualmente"
             >
               <option value="">Selecionar coleta manualmente...</option>

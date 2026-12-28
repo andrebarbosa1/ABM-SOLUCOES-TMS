@@ -611,7 +611,7 @@ export function ClientesScreen({
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value as 'ativo' | 'inativo')}
-                className={`${inputCls} w-auto py-1 text-[11px] font-bold`}
+                className="px-2 py-1 text-[11px] font-bold text-[#0F172A] bg-white border border-[#8EA4BE] rounded-[2px] focus:outline-none focus:ring-1 focus:ring-[#F26522] focus:border-[#F26522] shrink-0"
               >
                 <option value="ativo">Ativo</option>
                 <option value="inativo">Inativo</option>

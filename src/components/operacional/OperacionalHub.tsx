@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { MinutaPrefill, ScreenCode, TmsDataState } from '../../lib/types';
+import { Coleta, MinutaPrefill, ScreenCode, TmsDataState } from '../../lib/types';
 import { EmitirMinutaScreen } from '../screens/EmitirMinutaScreen';
 import { RastreamentoScreen } from '../screens/RastreamentoScreen';
 import {
@@ -10,6 +10,7 @@ import {
 import {
   ArquivoComprovantesView,
   GerarCteView,
+  GerarEtiquetasView,
   RelatoriosOperacionalView,
 } from './OperacionalFiscalFerramentasViews';
 import {
@@ -17,6 +18,12 @@ import {
   ManifestosAgentesView,
   RastreamentoRemessasView,
 } from './OperacionalLogisticaViews';
+import {
+  ExpedicaoDocasView,
+  FilaFiscalView,
+  PainelOperacionalView,
+  RoteirizacaoGpsView,
+} from './OperacionalAvancadoViews';
 import { OperacionalGroupKey, OperacionalTopNav } from './OperacionalTopNav';
 
 interface ActiveSubView {
@@ -57,6 +64,7 @@ export function OperacionalHub({
     code: initialCode,
     label: initialLabel,
   });
+  const [copyColeta, setCopyColeta] = useState<Coleta | null>(null);
 
   const handleSelect = (group: OperacionalGroupKey, code: string, label: string) => {
     if (group === 'dashboard') {
@@ -75,11 +83,24 @@ export function OperacionalHub({
       onNavigate('700');
       return;
     }
+    if (!(group === 'coletas' && code === '137')) {
+      setCopyColeta(null);
+    }
     setActive({ group, code, label });
   };
 
   const renderContent = () => {
     const { group, code, label } = active;
+
+    if (group === 'painel') {
+      return (
+        <PainelOperacionalView
+          data={data}
+          onRefresh={onRefresh}
+          onNotify={onNotify}
+        />
+      );
+    }
 
     if (group === 'emissao' && code === '001') {
       return (
@@ -120,11 +141,17 @@ export function OperacionalHub({
           <ListaColetasView
             data={data}
             title={label}
+            auditMode={code === '663'}
+            copyMode={code === '473'}
             onRefresh={onRefresh}
             onNotify={onNotify}
             onOpenEmitir={() =>
               setActive({ group: 'coletas', code: '137', label: '137 - Emitir Coleta' })
             }
+            onCopyColeta={(c) => {
+              setCopyColeta(c);
+              setActive({ group: 'coletas', code: '137', label: '137 - Emitir Coleta' });
+            }}
           />
         );
       }
@@ -132,6 +159,8 @@ export function OperacionalHub({
         <EmitirColetaView
           uid={uid}
           data={data}
+          initialColeta={copyColeta}
+          onClearCopy={() => setCopyColeta(null)}
           onRefresh={onRefresh}
           onNotify={onNotify}
           onOpenList={() =>
@@ -145,6 +174,17 @@ export function OperacionalHub({
       group === 'despachos' ||
       (group === 'emissao' && (code === '130' || code === '625' || code === '225'))
     ) {
+      if (code === '641') {
+        return (
+          <ExpedicaoDocasView
+            uid={uid}
+            data={data}
+            onRefresh={onRefresh}
+            onNotify={onNotify}
+            operatorName={operatorName}
+          />
+        );
+      }
       if (code === '129' || code === '776' || code === '069') {
         return (
           <ManifestosAgentesView
@@ -172,10 +212,21 @@ export function OperacionalHub({
     }
 
     if (group === 'manifestos') {
+      if (code === '502') {
+        return (
+          <RoteirizacaoGpsView
+            data={data}
+            onRefresh={onRefresh}
+            onNotify={onNotify}
+            onNavigate={onNavigate}
+          />
+        );
+      }
       return (
         <ManifestosAgentesView
           data={data}
-          title={code === '186' ? '186 - Manifestos > Agentes representantes' : label}
+          title={code === '186' ? '186 - Lista de Manifestos' : label}
+          auditMode={code === '455'}
           onRefresh={onRefresh}
           onNotify={onNotify}
           onOpenFullManifestos={() =>
@@ -190,6 +241,16 @@ export function OperacionalHub({
       (group === 'emissao' &&
         (code === '650' || code === '223' || code === '785' || code === '786' || code === '784'))
     ) {
+      if (code === '095') {
+        return (
+          <FilaFiscalView
+            data={data}
+            onRefresh={onRefresh}
+            onNotify={onNotify}
+            onNavigate={onNavigate}
+          />
+        );
+      }
       return (
         <GerarCteView
           data={data}
@@ -200,10 +261,7 @@ export function OperacionalHub({
       );
     }
 
-    if (
-      group === 'rastreamento' ||
-      (group === 'ferramentas' && ['95', '104', '403', '580', '610', '731'].includes(code))
-    ) {
+    if (group === 'rastreamento') {
       if (code === '154' || code === '353' || code === '399') {
         const preset =
           code === '154'
@@ -253,6 +311,9 @@ export function OperacionalHub({
     }
 
     if (group === 'ferramentas') {
+      if (code === '104') {
+        return <GerarEtiquetasView data={data} onNotify={onNotify} />;
+      }
       return (
         <ArquivoComprovantesView
           data={data}

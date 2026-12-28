@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Ban,
   CheckCircle2,
   Copy,
   FileSpreadsheet,
@@ -9,6 +10,7 @@ import {
   Printer,
   Search,
   Send,
+  ShieldCheck,
   Unlock,
   X,
 } from 'lucide-react';
@@ -131,15 +133,20 @@ export function EmitirColetaView({
   onRefresh,
   onNotify,
   onOpenList,
+  initialColeta = null,
+  onClearCopy,
 }: {
   uid: string;
   data: TmsDataState;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error' | 'ok' | 'err') => void;
   onOpenList: () => void;
+  initialColeta?: Coleta | null;
+  onClearCopy?: () => void;
 }) {
   const [cotacaoRef, setCotacaoRef] = useState('');
   const [cotacaoModal, setCotacaoModal] = useState(false);
+  const [copiedFrom, setCopiedFrom] = useState<string | null>(null);
   const [dataEmissao, setDataEmissao] = useState(todayISO());
   const [tipoColeta, setTipoColeta] = useState('COLETA');
   const [solicitante, setSolicitante] = useState('');
@@ -202,6 +209,51 @@ export function EmitirColetaView({
 
   const [pickerTarget, setPickerTarget] = useState<'coleta' | 'dest' | 'exp' | 'ent' | null>(null);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!initialColeta) return;
+    setCopiedFrom(initialColeta.numero);
+    setDataEmissao(todayISO());
+    setDataColeta(todayISO());
+    setDataLimite('');
+    setTipoColeta(initialColeta.servico || 'COLETA');
+    setSolicitante(initialColeta.solicitante || '');
+    setTelefone(initialColeta.contatoCliente || '');
+    const janelaParts = (initialColeta.janela || '08:00 - 18:00').split('-').map((s) => s.trim());
+    setHorarioDe(janelaParts[0] || '08:00');
+    setHorarioAte(janelaParts[1] || '18:00');
+
+    setColetaDoc(initialColeta.solicitanteDoc || '');
+    setColetaContato(initialColeta.contatoNome || '');
+    setColetaNome(initialColeta.solicitante || '');
+    setColetaEndereco(initialColeta.endereco || '');
+    setColetaCompl('');
+    setColetaNum('');
+    const origParts = (initialColeta.cidadeUf || '').split('/');
+    setColetaCidade((origParts[0] || '').trim());
+    setColetaUf((origParts[1] || 'SP').trim().slice(0, 2).toUpperCase());
+
+    setDestDoc(initialColeta.destinatarioDoc || '');
+    setDestNome(initialColeta.destinatario || '');
+    setDestEndereco(initialColeta.destinatarioEndereco || '');
+    setDestCompl('');
+    setDestNum('');
+    const destParts = (initialColeta.destino || '').split('/');
+    setDestCidade((destParts[0] || '').trim());
+    setDestUf((destParts[1] || '').trim().slice(0, 2).toUpperCase());
+
+    setVolumes(String(initialColeta.volumes ?? 1));
+    setPesoKg(String(initialColeta.pesoKg ?? 0));
+    setChaveNfe('');
+    setObservacoes(
+      initialColeta.observacoes
+        ? `Cópia de ${initialColeta.numero} — ${initialColeta.observacoes}`
+        : `Cópia de ${initialColeta.numero}`,
+    );
+    onNotify(`Dados da coleta ${initialColeta.numero} carregados para nova emissão.`);
+    onClearCopy?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialColeta]);
 
   const applyClient = (target: 'coleta' | 'dest' | 'exp' | 'ent', c: Client) => {
     const nome = c.nomeFantasia || c.razaoSocial;
@@ -312,6 +364,7 @@ export function EmitirColetaView({
       setColetaDoc('');
       setChaveNfe('');
       setObservacoes('');
+      setCopiedFrom(null);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao emitir coleta.', 'error');
     } finally {
@@ -323,10 +376,17 @@ export function EmitirColetaView({
     <div className="flex justify-center">
       <form
         onSubmit={handleSave}
-        className="w-full max-w-[920px] bg-white border border-[#C8C8C8] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.05)] text-[#222]"
+        className="w-full max-w-[780px] bg-white border border-[#C8C8C8] p-3 shadow-[0_1px_2px_rgba(0,0,0,0.05)] text-[#222]"
       >
-        <div className="flex items-center justify-between border-b border-[#666] pb-1.5 mb-2.5">
-          <h2 className="text-[14px] font-bold text-[#111]">137 - EMISSÃO DE COLETA</h2>
+        <div className="flex items-center justify-between border-b border-[#666] pb-1.5 mb-2">
+          <div className="flex items-center gap-2">
+            <h2 className="text-[13px] font-bold text-[#111]">137 - EMISSÃO DE COLETA</h2>
+            {copiedFrom && (
+              <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#EFF6FF] border border-[#93C5FD] text-[#1D4ED8] rounded-[2px]">
+                Cópia de {copiedFrom}
+              </span>
+            )}
+          </div>
           <button
             type="button"
             onClick={onOpenList}
@@ -773,27 +833,34 @@ export function EmitirColetaView({
 export function ListaColetasView({
   data,
   title = '138 - Lista de Coletas',
+  auditMode = false,
+  copyMode = false,
   onRefresh,
   onNotify,
   onOpenEmitir,
+  onCopyColeta,
 }: {
   data: TmsDataState;
   title?: string;
+  auditMode?: boolean;
+  copyMode?: boolean;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error' | 'ok' | 'err') => void;
   onOpenEmitir: () => void;
+  onCopyColeta?: (c: Coleta) => void;
 }) {
+  const today = todayISO();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('TODAS');
   const [dataInicial, setDataInicial] = useState('');
-  const [dataFinal, setDataFinal] = useState('');
+  const [dataFinal, setDataFinal] = useState(today);
   const [veiculoFilter, setVeiculoFilter] = useState('TODOS');
   const [ufFilter, setUfFilter] = useState('TODAS');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [printColeta, setPrintColeta] = useState<Coleta | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
-
-  const today = todayISO();
+  const [cancelTarget, setCancelTarget] = useState<Coleta | null>(null);
+  const [canceling, setCanceling] = useState(false);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -877,11 +944,99 @@ export function ListaColetasView({
     setPrintColeta(target);
   };
 
+  const handleRequestCancelSelected = () => {
+    if (selectedIds.length !== 1) {
+      onNotify('Selecione exatamente uma coleta para cancelar.', 'error');
+      return;
+    }
+    const target = data.coletas.find((c) => c.id === selectedIds[0]);
+    if (!target) return;
+    const lock = getColetaCancelLock(target, data.minutas, data.manifestos);
+    if (lock.locked) {
+      onNotify(lock.reason, 'error');
+      return;
+    }
+    setCancelTarget(target);
+  };
+
+  const handleConfirmCancel = async () => {
+    if (!cancelTarget) return;
+    const lock = getColetaCancelLock(cancelTarget, data.minutas, data.manifestos);
+    if (lock.locked) {
+      onNotify(lock.reason, 'error');
+      setCancelTarget(null);
+      return;
+    }
+    setCanceling(true);
+    try {
+      await updateRecord('coletas', cancelTarget.id, { status: 'cancelada' });
+      await onRefresh();
+      setSelectedIds((prev) => prev.filter((id) => id !== cancelTarget.id));
+      onNotify(`Coleta ${cancelTarget.numero} cancelada com sucesso.`);
+      setCancelTarget(null);
+    } catch {
+      onNotify('Erro ao cancelar coleta.', 'error');
+    } finally {
+      setCanceling(false);
+    }
+  };
+
+  const singleSelected =
+    selectedIds.length === 1 ? data.coletas.find((c) => c.id === selectedIds[0]) ?? null : null;
+  const singleSelectedLock = singleSelected
+    ? getColetaCancelLock(singleSelected, data.minutas, data.manifestos)
+    : null;
+
+  const handleCopyAction = (c: Coleta) => {
+    if (onCopyColeta) {
+      onCopyColeta(c);
+      return;
+    }
+    void copyTextToClipboard(`${c.numero} | ${c.solicitante} | ${c.endereco} - ${c.cidadeUf}`);
+    onNotify(`Pedido ${c.numero} copiado.`);
+  };
+
+  const auditSummary = useMemo(() => {
+    let atrasadas = 0;
+    let semNfe = 0;
+    let semPlaca = 0;
+    let bloqueadas = 0;
+    filtered.forEach((c) => {
+      if (c.status !== 'coletada' && c.status !== 'cancelada' && c.dataColeta < today) atrasadas += 1;
+      if (!c.chaveNfe?.trim()) semNfe += 1;
+      if (!c.veiculoPlaca?.trim()) semPlaca += 1;
+      if (getColetaCancelLock(c, data.minutas, data.manifestos).locked) bloqueadas += 1;
+    });
+    return { atrasadas, semNfe, semPlaca, bloqueadas };
+  }, [filtered, today, data.minutas, data.manifestos]);
+
   return (
     <div className="space-y-2 text-[#222]">
-      <div className="flex flex-col xl:flex-row gap-2 items-stretch">
-        {/* Left filter card */}
-        <div className="flex-1 bg-white border border-[#C8C8C8] p-3">
+      {auditMode && (
+        <div className="bg-[#FFFBEB] border border-[#F59E0B] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#78350F]">
+          <span className="inline-flex items-center gap-1.5 font-bold">
+            <ShieldCheck className="w-3.5 h-3.5 text-[#D97706]" />
+            Auditoria de Coletas (663): verificação automática de atrasos, NF-e, placa e travas de cancelamento.
+          </span>
+          <div className="flex flex-wrap gap-2 font-mono text-[10px]">
+            <span className="px-1.5 py-0.5 bg-red-100 border border-red-300 text-red-800">Atrasadas: {auditSummary.atrasadas}</span>
+            <span className="px-1.5 py-0.5 bg-amber-100 border border-amber-300 text-amber-900">Sem NF-e: {auditSummary.semNfe}</span>
+            <span className="px-1.5 py-0.5 bg-slate-100 border border-slate-300 text-slate-800">Sem Placa: {auditSummary.semPlaca}</span>
+            <span className="px-1.5 py-0.5 bg-blue-100 border border-blue-300 text-blue-900">Travadas: {auditSummary.bloqueadas}</span>
+          </div>
+        </div>
+      )}
+
+      {copyMode && (
+        <div className="bg-[#EFF6FF] border border-[#60A5FA] px-3 py-1.5 flex items-center gap-2 text-[11px] text-[#1E3A8A] font-semibold">
+          <Copy className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+          Modo Copiar Coleta (473): clique no ícone de cópia de qualquer registro para abrir o formulário 137 já pré-preenchido.
+        </div>
+      )}
+
+      <div className="flex flex-col lg:flex-row gap-2 items-stretch">
+        {/* Left compact filter card */}
+        <div className="flex-1 bg-white border border-[#C8C8C8] p-2.5">
           <div className="flex items-center justify-between border-b border-dotted border-[#888] pb-1 mb-2">
             <h2 className="text-[13px] font-bold text-[#111]">{title}</h2>
             <button
@@ -894,12 +1049,12 @@ export function ListaColetasView({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 mb-2">
-            <div className="col-span-2">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="w-[190px]">
               <label className="block text-[10px] font-bold mb-0.5">Cliente / Coleta / NF-e</label>
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar..." className={whiteInputCls} />
             </div>
-            <div>
+            <div className="w-[96px]">
               <label className="block text-[10px] font-bold mb-0.5">Veículo</label>
               <select value={veiculoFilter} onChange={(e) => setVeiculoFilter(e.target.value)} className={selCls}>
                 <option value="TODOS">TODOS</option>
@@ -908,7 +1063,7 @@ export function ListaColetasView({
                 ))}
               </select>
             </div>
-            <div>
+            <div className="w-[70px]">
               <label className="block text-[10px] font-bold mb-0.5">UF</label>
               <select value={ufFilter} onChange={(e) => setUfFilter(e.target.value)} className={selCls}>
                 <option value="TODAS">TODAS</option>
@@ -917,7 +1072,7 @@ export function ListaColetasView({
                 ))}
               </select>
             </div>
-            <div>
+            <div className="w-[104px]">
               <label className="block text-[10px] font-bold mb-0.5">Situação</label>
               <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={selCls}>
                 <option value="TODAS">TODAS</option>
@@ -927,61 +1082,86 @@ export function ListaColetasView({
                 <option value="CANCELADA">CANCELADA</option>
               </select>
             </div>
-            <div>
+            <div className="w-[118px]">
               <label className="block text-[10px] font-bold mb-0.5">Data Inicial</label>
               <input type="date" value={dataInicial} onChange={(e) => setDataInicial(e.target.value)} className={reqCls} />
             </div>
-            <div>
+            <div className="w-[118px]">
               <label className="block text-[10px] font-bold mb-0.5">Data Final</label>
-              <div className="flex gap-1">
-                <input type="date" value={dataFinal} onChange={(e) => setDataFinal(e.target.value)} className={reqCls} />
-              </div>
+              <input type="date" value={dataFinal} onChange={(e) => setDataFinal(e.target.value)} className={reqCls} />
             </div>
-          </div>
-          <div className="flex justify-end">
+            {(dataInicial || dataFinal) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDataInicial('');
+                  setDataFinal('');
+                }}
+                title="Exibir todas as datas (inclusive agendamentos futuros)"
+                className="h-[24px] px-2 bg-white border border-[#999] text-[10px] font-bold hover:bg-[#E5E7EB] cursor-pointer"
+              >
+                Todas
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void onRefresh()}
-              className="h-[24px] px-3 bg-[#F3F4F6] border border-[#999] text-[11px] font-bold hover:bg-[#E5E7EB] cursor-pointer inline-flex items-center gap-1"
+              className="h-[24px] px-2.5 bg-[#F3F4F6] border border-[#999] text-[11px] font-bold hover:bg-[#E5E7EB] cursor-pointer inline-flex items-center gap-1"
             >
               <Search className="w-3 h-3" />
-              PESQUISAR
+              Pesquisar
             </button>
           </div>
         </div>
 
         {/* Right action strip */}
-        <div className="flex xl:flex-col gap-1.5 justify-end shrink-0 xl:w-[138px]">
+        <div className="flex flex-wrap lg:flex-col gap-1 justify-end shrink-0 lg:w-[132px]">
           <button
             type="button"
             onClick={handlePrintSelected}
-            className="h-[34px] px-2.5 bg-white border border-[#999] hover:bg-[#F3F4F6] text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            className="h-[26px] px-2 bg-white border border-[#999] hover:bg-[#F3F4F6] text-[10px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
           >
-            <Printer className="w-3.5 h-3.5 text-[#333]" />
-            Imprimir Etiqueta
+            <Printer className="w-3 h-3 text-[#333]" />
+            Etiqueta
           </button>
           <button
             type="button"
             onClick={() => setMapOpen(true)}
-            className="h-[34px] px-2.5 bg-white border border-[#2563EB] text-[#1D4ED8] hover:bg-[#EFF6FF] text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            className="h-[26px] px-2 bg-white border border-[#2563EB] text-[#1D4ED8] hover:bg-[#EFF6FF] text-[10px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
           >
-            <MapPin className="w-3.5 h-3.5" />
+            <MapPin className="w-3 h-3" />
             Mapa Coletas
           </button>
           <button
             type="button"
             onClick={() => void handleFinalizeSelected()}
-            className="h-[30px] px-2.5 bg-[#E6F4EA] border border-[#16A34A] text-[#15803D] hover:bg-[#DCFCE7] text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+            className="h-[26px] px-2 bg-[#E6F4EA] border border-[#16A34A] text-[#15803D] hover:bg-[#DCFCE7] text-[10px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
           >
-            <CheckCircle2 className="w-3.5 h-3.5" />
+            <CheckCircle2 className="w-3 h-3" />
             Finalizada
+          </button>
+          <button
+            type="button"
+            disabled={!singleSelected || Boolean(singleSelectedLock?.locked)}
+            title={
+              !singleSelected
+                ? 'Selecione 1 coleta para cancelar'
+                : singleSelectedLock?.locked
+                  ? singleSelectedLock.reason
+                  : 'Cancelar coleta selecionada'
+            }
+            onClick={handleRequestCancelSelected}
+            className="h-[26px] px-2 bg-white border border-[#DC2626] text-[#B91C1C] hover:bg-[#FEF2F2] disabled:opacity-45 text-[10px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+          >
+            <Ban className="w-3 h-3" />
+            Cancelar
           </button>
         </div>
       </div>
 
       {/* Cream ERP Data Grid */}
       <div className="bg-white border border-[#B0B0B0] overflow-x-auto">
-        <table className="w-full border-collapse text-[11px] min-w-[1050px]">
+        <table className="w-full border-collapse text-[11px] min-w-[820px]">
           <thead>
             <tr className="bg-[#F6F2E4] text-[#333] border-b border-[#B0B0B0] font-bold text-[10px]">
               <th className="w-7 py-1.5 px-1 border-r border-[#D6D2C4]">
@@ -992,51 +1172,56 @@ export function ListaColetasView({
                 />
               </th>
               <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">COLETA</th>
-              <th className="px-1.5 py-1.5 text-center border-r border-[#D6D2C4] w-7">IMP</th>
-              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">BASE</th>
-              <th className="px-2 py-1.5 text-right border-r border-[#D6D2C4]">VOL</th>
-              <th className="px-2 py-1.5 text-right border-r border-[#D6D2C4]">PESO</th>
-              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">SERVIÇO</th>
-              <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">PREVISÃO</th>
-              <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">JANELA</th>
+              <th className="px-1 py-1.5 text-center border-r border-[#D6D2C4] w-7">IMP</th>
+              <th className="px-1.5 py-1.5 text-left border-r border-[#D6D2C4]">BASE</th>
+              <th className="px-1.5 py-1.5 text-right border-r border-[#D6D2C4]">VOL</th>
+              <th className="px-1.5 py-1.5 text-right border-r border-[#D6D2C4]">PESO</th>
+              <th className="px-1.5 py-1.5 text-center border-r border-[#D6D2C4]">PREV.</th>
               <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">LOCAL DE COLETA</th>
               <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">ENDEREÇO</th>
               <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">DESTINATÁRIO</th>
-              <th className="px-2 py-1.5 text-center">COPIAR</th>
+              {auditMode && (
+                <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">AUDITORIA</th>
+              )}
+              <th className="px-2 py-1.5 text-center">AÇÕES</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#D8D8D8]">
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={13} className="py-8 text-center text-[#666]">
+                <td colSpan={auditMode ? 12 : 11} className="py-8 text-center text-[#666]">
                   Nenhuma coleta encontrada para os filtros aplicados.
                 </td>
               </tr>
             ) : (
               filtered.map((c) => {
                 const isDone = c.status === 'coletada';
-                const isLate = !isDone && c.status !== 'cancelada' && c.dataColeta < today;
-                const isToday = !isDone && c.status !== 'cancelada' && c.dataColeta === today;
-                const rowCls = isDone
-                  ? 'bg-[#DFF2E1] text-[#14532D]'
-                  : isLate
-                    ? 'bg-[#F28B82] text-[#111]'
-                    : isToday
-                      ? 'bg-[#E3F2FD] text-[#111]'
-                      : 'bg-white text-[#222]';
+                const isCanceled = c.status === 'cancelada';
+                const isLate = !isDone && !isCanceled && c.dataColeta < today;
+                const isToday = !isDone && !isCanceled && c.dataColeta === today;
+                const lock = getColetaCancelLock(c, data.minutas, data.manifestos);
+                const rowCls = isCanceled
+                  ? 'bg-[#F3F4F6] text-[#6B7280] line-through'
+                  : isDone
+                    ? 'bg-[#DFF2E1] text-[#14532D]'
+                    : isLate
+                      ? 'bg-[#FEE2E2] text-[#7F1D1D]'
+                      : isToday
+                        ? 'bg-[#E3F2FD] text-[#111]'
+                        : 'bg-white text-[#222]';
                 return (
                   <tr key={c.id} className={`${rowCls} hover:brightness-95`}>
-                    <td className="text-center py-1.5 border-r border-[#D8D8D8]/70">
+                    <td className="text-center py-1 border-r border-[#D8D8D8]/70">
                       <input
                         type="checkbox"
                         checked={selectedIds.includes(c.id)}
                         onChange={() => toggleOne(c.id)}
                       />
                     </td>
-                    <td className="px-2 py-1.5 font-mono font-bold border-r border-[#D8D8D8]/70 whitespace-nowrap">
+                    <td className="px-2 py-1 font-mono font-bold border-r border-[#D8D8D8]/70 whitespace-nowrap">
                       {c.numero}
                     </td>
-                    <td className="text-center py-1.5 border-r border-[#D8D8D8]/70">
+                    <td className="text-center py-1 border-r border-[#D8D8D8]/70">
                       <button
                         type="button"
                         onClick={() => setPrintColeta(c)}
@@ -1046,45 +1231,70 @@ export function ListaColetasView({
                         <Printer className="w-3.5 h-3.5 inline" />
                       </button>
                     </td>
-                    <td className="px-2 py-1.5 border-r border-[#D8D8D8]/70 whitespace-nowrap">
+                    <td className="px-1.5 py-1 border-r border-[#D8D8D8]/70 whitespace-nowrap">
                       {c.filialInclusao || 'MATRIZ'}
                     </td>
-                    <td className="px-2 py-1.5 text-right font-mono border-r border-[#D8D8D8]/70">
+                    <td className="px-1.5 py-1 text-right font-mono border-r border-[#D8D8D8]/70">
                       {c.volumes}
                     </td>
-                    <td className="px-2 py-1.5 text-right font-mono border-r border-[#D8D8D8]/70 whitespace-nowrap">
+                    <td className="px-1.5 py-1 text-right font-mono border-r border-[#D8D8D8]/70 whitespace-nowrap">
                       {formatKg(c.pesoKg)}
                     </td>
-                    <td className="px-2 py-1.5 border-r border-[#D8D8D8]/70 whitespace-nowrap">
-                      {c.servico || 'RODOVIÁRIO'}
-                    </td>
-                    <td className="px-2 py-1.5 text-center font-mono border-r border-[#D8D8D8]/70 whitespace-nowrap">
+                    <td className="px-1.5 py-1 text-center font-mono border-r border-[#D8D8D8]/70 whitespace-nowrap">
                       {formatDateBR(c.dataColeta)}
                     </td>
-                    <td className="px-2 py-1.5 text-center font-mono border-r border-[#D8D8D8]/70 whitespace-nowrap">
-                      {c.janela || '08:00-18:00'}
-                    </td>
-                    <td className="px-2 py-1.5 font-semibold border-r border-[#D8D8D8]/70">
+                    <td className="px-2 py-1 font-semibold border-r border-[#D8D8D8]/70 max-w-[180px] truncate" title={c.solicitante}>
                       {c.solicitante}
                     </td>
-                    <td className="px-2 py-1.5 border-r border-[#D8D8D8]/70">
+                    <td className="px-2 py-1 border-r border-[#D8D8D8]/70 max-w-[200px] truncate" title={`${c.endereco} — ${c.cidadeUf}`}>
                       {c.endereco} — {c.cidadeUf}
                     </td>
-                    <td className="px-2 py-1.5 border-r border-[#D8D8D8]/70">
+                    <td className="px-2 py-1 border-r border-[#D8D8D8]/70 max-w-[150px] truncate" title={c.destinatario || c.destino || ''}>
                       {c.destinatario || c.destino || '—'}
                     </td>
-                    <td className="text-center py-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void copyTextToClipboard(`${c.numero} | ${c.solicitante} | ${c.endereco} - ${c.cidadeUf}`);
-                          onNotify(`Pedido ${c.numero} copiado.`);
-                        }}
-                        title="Copiar pedido de coleta"
-                        className="p-0.5 hover:text-[#0F2C4C] cursor-pointer"
-                      >
-                        <Copy className="w-3.5 h-3.5 inline" />
-                      </button>
+                    {auditMode && (
+                      <td className="px-2 py-1 border-r border-[#D8D8D8]/70 whitespace-nowrap">
+                        <div className="flex flex-wrap gap-1 text-[9px] font-bold">
+                          {isLate && <span className="px-1 bg-red-200 text-red-900 rounded-[1px]">ATRASADA</span>}
+                          {!c.chaveNfe?.trim() && <span className="px-1 bg-amber-100 text-amber-900 rounded-[1px]">SEM NF-e</span>}
+                          {!c.veiculoPlaca?.trim() && <span className="px-1 bg-slate-200 text-slate-800 rounded-[1px]">SEM PLACA</span>}
+                          {lock.locked ? (
+                            <span className="px-1 bg-blue-100 text-blue-900 rounded-[1px] inline-flex items-center gap-0.5" title={lock.reason}>
+                              <Lock className="w-2.5 h-2.5" /> TRAVADA
+                            </span>
+                          ) : (
+                            <span className="px-1 bg-emerald-100 text-emerald-800 rounded-[1px]">LIBERADA</span>
+                          )}
+                        </div>
+                      </td>
+                    )}
+                    <td className="text-center py-1 whitespace-nowrap px-1.5">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyAction(c)}
+                          title={onCopyColeta ? 'Copiar p/ nova coleta (137)' : 'Copiar pedido'}
+                          className={`px-1 py-0.5 rounded-[2px] cursor-pointer inline-flex items-center gap-0.5 text-[10px] font-bold ${
+                            copyMode
+                              ? 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
+                              : 'hover:text-[#0F2C4C]'
+                          }`}
+                        >
+                          <Copy className="w-3 h-3 inline" />
+                          {copyMode && <span>Copiar</span>}
+                        </button>
+                        {!isCanceled && (
+                          <button
+                            type="button"
+                            disabled={lock.locked}
+                            onClick={() => setCancelTarget(c)}
+                            title={lock.locked ? lock.reason : `Cancelar coleta ${c.numero}`}
+                            className="p-0.5 text-[#B91C1C] hover:bg-red-100 rounded-[2px] disabled:opacity-35 cursor-pointer"
+                          >
+                            {lock.locked ? <Lock className="w-3 h-3" /> : <Ban className="w-3 h-3" />}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -1116,6 +1326,50 @@ export function ListaColetasView({
           </div>
         </div>
       </div>
+
+      {cancelTarget && (
+        <div className="fixed inset-0 z-[95] bg-black/45 flex items-center justify-center p-4">
+          <div className="bg-white border border-[#999] shadow-2xl w-full max-w-sm">
+            <div className="px-3 py-2 bg-[#FEF2F2] border-b border-[#FECACA] flex items-center justify-between">
+              <span className="text-[12px] font-bold text-[#991B1B]">
+                Cancelar Coleta {cancelTarget.numero}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCancelTarget(null)}
+                className="cursor-pointer text-[#666] hover:text-[#111]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-3 text-[11px] text-[#333] space-y-2">
+              <p>
+                Confirma o cancelamento da coleta <strong>{cancelTarget.numero}</strong> ({cancelTarget.solicitante})?
+              </p>
+              <p className="text-[10px] text-[#666]">
+                Apenas coletas sem vínculo em documentos ou viagens podem ser canceladas.
+              </p>
+            </div>
+            <div className="px-3 py-2 bg-[#F9FAFB] border-t border-[#E5E7EB] flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCancelTarget(null)}
+                className="h-[26px] px-3 bg-white border border-[#BDBDBD] text-[11px] font-bold hover:bg-[#F3F4F6] cursor-pointer"
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                disabled={canceling}
+                onClick={() => void handleConfirmCancel()}
+                className="h-[26px] px-3 bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[11px] font-bold cursor-pointer disabled:opacity-60"
+              >
+                {canceling ? 'Cancelando...' : 'Confirmar Cancelamento'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {printColeta && (
         <RomaneioColetaModal

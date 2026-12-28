@@ -527,7 +527,7 @@ export function UsuariosPermissoesScreen({
           <select
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value as 'todos' | AppUserRole)}
-            className={`${inputCls} w-auto min-w-[160px]`}
+            className="px-2 py-1 text-[12px] text-[#0F172A] bg-white border border-[#8EA4BE] rounded-[2px] focus:outline-none focus:ring-1 focus:ring-[#F26522] focus:border-[#F26522] min-w-[160px] shrink-0"
           >
             <option value="todos">Todos os cargos</option>
             {ROLE_ORDER.map((r) => (
@@ -644,7 +644,7 @@ export function UsuariosPermissoesScreen({
                           value={u.cargo}
                           disabled={busy || isSelf}
                           onChange={(e) => void handleRoleChange(u, e.target.value as AppUserRole)}
-                          className={`${inputCls} text-[11px] font-semibold w-auto min-w-[148px] disabled:opacity-60`}
+                          className="px-2 py-1 text-[11px] font-semibold text-[#0F172A] bg-white border border-[#8EA4BE] rounded-[2px] focus:outline-none focus:ring-1 focus:ring-[#F26522] focus:border-[#F26522] min-w-[148px] shrink-0 disabled:opacity-60"
                           title={isSelf ? 'Você não pode alterar seu próprio cargo' : 'Alterar cargo base do usuário'}
                         >
                           {ROLE_ORDER.map((r) => (

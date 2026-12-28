@@ -8,6 +8,7 @@ import {
   Minuta,
   MinutaStatus,
   ModalType,
+  Ocorrencia,
   OcorrenciaStatus,
   ScreenCode,
   TabelaFrete,
@@ -506,6 +507,50 @@ export function addDaysISO(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() + Math.max(0, Math.round(days)));
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function subtractDaysISO(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - Math.max(0, Math.round(days)));
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function timestampToISODate(
+  ts?: { toDate?: () => Date } | string | null,
+  fallback = '',
+): string {
+  if (!ts) return fallback;
+  if (typeof ts === 'string') {
+    const m = ts.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (m) return m[1];
+    const parsed = new Date(ts);
+    if (!Number.isNaN(parsed.getTime())) {
+      return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+    }
+    return fallback;
+  }
+  if (typeof ts.toDate === 'function') {
+    const d = ts.toDate();
+    if (!Number.isNaN(d.getTime())) {
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+  }
+  return fallback;
+}
+
+export function nextCotacaoNumero(cotacoes: Array<{ numero?: string }>): string {
+  const year = new Date().getFullYear();
+  let maxSeq = 100;
+  for (const c of cotacoes) {
+    const m = (c.numero || '').match(/(\d+)$/);
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxSeq && n < 999999) {
+        maxSeq = n;
+      }
+    }
+  }
+  return `COT-${year}/${String(maxSeq + 1).padStart(4, '0')}`;
 }
 
 export function generateDocId(prefix: string): string {
@@ -1336,5 +1381,79 @@ export function getManifestoStartLock(
   };
 }
 
+export interface ManifestoCancelLock {
+  locked: boolean;
+  reason: string;
+  activeMinutasCount: number;
+  ocorrenciasCount: number;
+}
 
+/**
+ * Permite cancelar manifesto, despacho ou viagem somente se ainda não estiver em viagem/encerrado/cancelado,
+ * não possuir documentos ativos vinculados e não tiver nenhuma ocorrência registrada nos documentos da viagem.
+ */
+export function getManifestoCancelLock(
+  manifesto: Manifesto,
+  minutas: Minuta[],
+  ocorrencias: Ocorrencia[],
+): ManifestoCancelLock {
+  const ids = Array.isArray(manifesto.minutaIds) ? manifesto.minutaIds : [];
+  const idSet = new Set(ids);
+  const linkedMinutas = minutas.filter((m) => idSet.has(m.id));
+  const activeMinutas = linkedMinutas.filter((m) => m.status !== 'cancelada');
+  const linkedNums = new Set(
+    linkedMinutas.map((m) => m.numero.trim().toUpperCase()).filter(Boolean),
+  );
+  const linkedOccs = ocorrencias.filter(
+    (o) =>
+      idSet.has(o.minutaId) ||
+      (Boolean(o.minutaNumero) && linkedNums.has(o.minutaNumero.trim().toUpperCase())),
+  );
 
+  if (manifesto.status === 'cancelado') {
+    return {
+      locked: true,
+      activeMinutasCount: activeMinutas.length,
+      ocorrenciasCount: linkedOccs.length,
+      reason: 'Este manifesto/despacho já está cancelado.',
+    };
+  }
+  if (manifesto.status === 'encerrado') {
+    return {
+      locked: true,
+      activeMinutasCount: activeMinutas.length,
+      ocorrenciasCount: linkedOccs.length,
+      reason: 'Viagem/manifesto já finalizado. Para ajustes, utilize o estorno.',
+    };
+  }
+  if (manifesto.status === 'em_viagem') {
+    return {
+      locked: true,
+      activeMinutasCount: activeMinutas.length,
+      ocorrenciasCount: linkedOccs.length,
+      reason: 'Manifesto/despacho já está em viagem e não pode ser cancelado.',
+    };
+  }
+  if (linkedOccs.length > 0) {
+    return {
+      locked: true,
+      activeMinutasCount: activeMinutas.length,
+      ocorrenciasCount: linkedOccs.length,
+      reason: `Há ${linkedOccs.length} ocorrência(s) vinculada(s) aos documentos desta viagem. Cancelamento bloqueado.`,
+    };
+  }
+  if (activeMinutas.length > 0) {
+    return {
+      locked: true,
+      activeMinutasCount: activeMinutas.length,
+      ocorrenciasCount: 0,
+      reason: `Há ${activeMinutas.length} documento(s) vinculado(s) a este manifesto/despacho. Desvincule antes de cancelar.`,
+    };
+  }
+  return {
+    locked: false,
+    activeMinutasCount: 0,
+    ocorrenciasCount: 0,
+    reason: '',
+  };
+}

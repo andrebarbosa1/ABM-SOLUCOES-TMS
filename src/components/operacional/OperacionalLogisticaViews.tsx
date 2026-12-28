@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Ban,
   Barcode,
   FilePlus2,
   FileSpreadsheet,
   Link2,
+  Lock,
   MapPin,
   Plus,
   Printer,
@@ -11,6 +13,7 @@ import {
   Send,
   Trash2,
   Truck,
+  X,
 } from 'lucide-react';
 import {
   clampNum,
@@ -21,6 +24,7 @@ import {
   formatKg,
   generateDocId,
   generateSeqCode,
+  getManifestoCancelLock,
   getManifestoStartLock,
   todayISO,
 } from '../../lib/tmsUtils';
@@ -124,12 +128,12 @@ export function RastreamentoRemessasView({
             <h2 className="text-[13px] font-bold text-[#111]">{title}</h2>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
-            <div className="col-span-2">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="w-[210px]">
               <label className="block text-[10px] font-bold mb-0.5">Cliente / Minuta / NF-e / AWB</label>
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Pesquisar..." className={whiteInputCls} />
             </div>
-            <div>
+            <div className="w-[115px]">
               <label className="block text-[10px] font-bold mb-0.5">Situação</label>
               <select value={situacao} onChange={(e) => setSituacao(e.target.value)} className={selCls}>
                 <option value="TODAS">TODAS</option>
@@ -139,8 +143,8 @@ export function RastreamentoRemessasView({
                 <option value="OCORRENCIA">OCORRÊNCIA</option>
               </select>
             </div>
-            <div>
-              <label className="block text-[10px] font-bold mb-0.5">UF Destino</label>
+            <div className="w-[82px]">
+              <label className="block text-[10px] font-bold mb-0.5">UF Dest.</label>
               <select value={ufDestino} onChange={(e) => setUfDestino(e.target.value)} className={selCls}>
                 <option value="TODAS">TODAS</option>
                 {Array.from(new Set(data.minutas.map((m) => m.destino.slice(-2).toUpperCase()).filter(Boolean))).map((uf) => (
@@ -148,24 +152,22 @@ export function RastreamentoRemessasView({
                 ))}
               </select>
             </div>
-            <div>
+            <div className="w-[122px]">
               <label className="block text-[10px] font-bold mb-0.5">De</label>
               <input type="date" value={dataDe} onChange={(e) => setDataDe(e.target.value)} className={reqCls} />
             </div>
-            <div>
+            <div className="w-[122px]">
               <label className="block text-[10px] font-bold mb-0.5">Até</label>
-              <div className="flex gap-1">
-                <input type="date" value={dataAte} onChange={(e) => setDataAte(e.target.value)} className={reqCls} />
-                <button
-                  type="button"
-                  onClick={() => void onRefresh()}
-                  className="h-[24px] px-2 bg-[#F3F4F6] border border-[#999] text-[10px] font-bold hover:bg-[#E5E7EB] cursor-pointer shrink-0"
-                  title="Atualizar"
-                >
-                  <Search className="w-3 h-3" />
-                </button>
-              </div>
+              <input type="date" value={dataAte} onChange={(e) => setDataAte(e.target.value)} className={reqCls} />
             </div>
+            <button
+              type="button"
+              onClick={() => void onRefresh()}
+              className="h-[24px] px-2.5 bg-[#F3F4F6] border border-[#999] text-[10px] font-bold hover:bg-[#E5E7EB] cursor-pointer shrink-0"
+              title="Atualizar"
+            >
+              <Search className="w-3 h-3" />
+            </button>
           </div>
         </div>
 
@@ -238,7 +240,7 @@ export function RastreamentoRemessasView({
 
       {/* Cream Grid */}
       <div className="bg-white border border-[#B0B0B0] overflow-x-auto">
-        <table className="w-full border-collapse text-[11px] min-w-[1020px]">
+        <table className="w-full border-collapse text-[11px] min-w-[820px]">
           <thead>
             <tr className="bg-[#F6F2E4] text-[#333] border-b border-[#B0B0B0] font-bold text-[10px]">
               <th className="w-7 py-1.5 px-1 border-r border-[#D6D2C4]">
@@ -353,13 +355,15 @@ export function RastreamentoRemessasView({
 // -----------------------------------------------------------------------------
 export function ManifestosAgentesView({
   data,
-  title = '186 - Manifestos > Agentes representantes',
+  title = '186 - Lista de Manifestos',
+  auditMode = false,
   onRefresh,
   onNotify,
   onOpenFullManifestos,
 }: {
   data: TmsDataState;
   title?: string;
+  auditMode?: boolean;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error' | 'ok' | 'err') => void;
   onOpenFullManifestos: () => void;
@@ -369,6 +373,8 @@ export function ManifestosAgentesView({
   const [dataEmissao, setDataEmissao] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [printMan, setPrintMan] = useState<Manifesto | null>(null);
+  const [cancelTargets, setCancelTargets] = useState<Manifesto[] | null>(null);
+  const [cancelBusy, setCancelBusy] = useState(false);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -432,19 +438,62 @@ export function ManifestosAgentesView({
     );
   };
 
+  const requestCancelSelected = () => {
+    if (selectedIds.length === 0) {
+      onNotify('Selecione ao menos um manifesto/despacho para cancelar.', 'error');
+      return;
+    }
+    const targets = data.manifestos.filter((m) => selectedIds.includes(m.id));
+    const eligible = targets.filter(
+      (m) => !getManifestoCancelLock(m, data.minutas, data.ocorrencias).locked,
+    );
+    if (eligible.length === 0) {
+      const reason = getManifestoCancelLock(targets[0], data.minutas, data.ocorrencias).reason;
+      onNotify(
+        reason || 'Não é possível cancelar: já possui vínculo, ocorrência ou saída em viagem.',
+        'error',
+      );
+      return;
+    }
+    setCancelTargets(eligible);
+  };
+
+  const confirmCancel = async () => {
+    if (!cancelTargets || cancelTargets.length === 0) return;
+    setCancelBusy(true);
+    try {
+      await Promise.all(
+        cancelTargets.map((m) => updateRecord('manifestos', m.id, { status: 'cancelado' })),
+      );
+      await onRefresh();
+      setSelectedIds([]);
+      onNotify(`${cancelTargets.length} manifesto(s)/despacho(s) cancelado(s) com sucesso.`);
+      setCancelTargets(null);
+    } catch {
+      onNotify('Erro ao cancelar manifesto/despacho.', 'error');
+    } finally {
+      setCancelBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-2 text-[#222]">
       <div className="flex flex-col xl:flex-row gap-2 items-stretch">
-        <div className="flex-1 bg-white border border-[#C8C8C8] p-3">
-          <div className="border-b border-dotted border-[#888] pb-1 mb-2">
+        <div className="flex-1 bg-white border border-[#C8C8C8] p-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dotted border-[#888] pb-1 mb-2">
             <h2 className="text-[13px] font-bold text-[#111]">{title}</h2>
+            {auditMode && (
+              <span className="text-[10px] font-bold text-[#92400E] bg-[#FFFBEB] border border-[#F59E0B] px-1.5 py-0.5">
+                Modo Auditoria: verifica CIOT, vínculos, ocorrências e elegibilidade de cancelamento
+              </span>
+            )}
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <div>
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="w-[210px]">
               <label className="block text-[10px] font-bold mb-0.5">Manifesto / Motorista / Placa</label>
               <input value={search} onChange={(e) => setSearch(e.target.value)} className={whiteInputCls} placeholder="Buscar..." />
             </div>
-            <div>
+            <div className="w-[120px]">
               <label className="block text-[10px] font-bold mb-0.5">Status</label>
               <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={selCls}>
                 <option value="TODOS">TODOS</option>
@@ -454,19 +503,18 @@ export function ManifestosAgentesView({
                 <option value="cancelado">CANCELADO</option>
               </select>
             </div>
-            <div>
+            <div className="w-[125px]">
               <label className="block text-[10px] font-bold mb-0.5">Data Emissão</label>
               <input type="date" value={dataEmissao} onChange={(e) => setDataEmissao(e.target.value)} className={whiteInputCls} />
             </div>
-            <div className="flex items-end">
-              <button
-                type="button"
-                onClick={() => void onRefresh()}
-                className="h-[24px] px-3 bg-[#F3F4F6] border border-[#999] text-[11px] font-bold hover:bg-[#E5E7EB] cursor-pointer"
-              >
-                PESQUISAR
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => void onRefresh()}
+              className="h-[24px] px-2.5 bg-[#F3F4F6] border border-[#999] text-[10px] font-bold hover:bg-[#E5E7EB] cursor-pointer inline-flex items-center gap-1"
+            >
+              <Search className="w-3 h-3" />
+              PESQUISAR
+            </button>
           </div>
         </div>
 
@@ -474,7 +522,7 @@ export function ManifestosAgentesView({
           <button
             type="button"
             onClick={onOpenFullManifestos}
-            className="h-[36px] px-3 bg-white border border-[#999] hover:bg-[#F3F4F6] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+            className="h-[32px] px-2.5 bg-white border border-[#999] hover:bg-[#F3F4F6] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             Incluir
@@ -486,7 +534,7 @@ export function ManifestosAgentesView({
               if (!first) return onNotify('Nenhum manifesto para imprimir.', 'error');
               setPrintMan(first);
             }}
-            className="h-[36px] px-3 bg-white border border-[#2563EB] text-[#1D4ED8] hover:bg-[#EFF6FF] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+            className="h-[32px] px-2.5 bg-white border border-[#2563EB] text-[#1D4ED8] hover:bg-[#EFF6FF] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
             Imprimir
@@ -494,7 +542,7 @@ export function ManifestosAgentesView({
           <button
             type="button"
             onClick={handleExcel}
-            className="h-[36px] px-3 bg-white border border-[#16A34A] text-[#15803D] hover:bg-[#F0FDF4] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+            className="h-[32px] px-2.5 bg-white border border-[#16A34A] text-[#15803D] hover:bg-[#F0FDF4] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
             Excel
@@ -502,16 +550,25 @@ export function ManifestosAgentesView({
           <button
             type="button"
             onClick={() => void handleSaidaEfetiva()}
-            className="h-[36px] px-3 bg-white border border-[#16A34A] text-[#15803D] hover:bg-[#F0FDF4] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+            className="h-[32px] px-2.5 bg-white border border-[#16A34A] text-[#15803D] hover:bg-[#F0FDF4] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
           >
             <Truck className="w-3.5 h-3.5" />
             Saída Efetiva
+          </button>
+          <button
+            type="button"
+            onClick={requestCancelSelected}
+            className="h-[32px] px-2.5 bg-white border border-[#DC2626] text-[#B91C1C] hover:bg-[#FEF2F2] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+            title="Cancelar apenas manifestos/despachos sem vínculo, ocorrência ou saída em viagem"
+          >
+            <Ban className="w-3.5 h-3.5" />
+            Cancelar
           </button>
         </div>
       </div>
 
       <div className="bg-white border border-[#B0B0B0] overflow-x-auto">
-        <table className="w-full border-collapse text-[11px] min-w-[980px]">
+        <table className="w-full border-collapse text-[11px] min-w-[780px]">
           <thead>
             <tr className="bg-[#F6F2E4] text-[#333] border-b border-[#B0B0B0] font-bold text-[10px]">
               <th className="w-7 py-1.5 px-1 border-r border-[#D6D2C4]">
@@ -524,58 +581,97 @@ export function ManifestosAgentesView({
               <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">COD</th>
               <th className="px-1.5 py-1.5 text-center border-r border-[#D6D2C4] w-7">IMP</th>
               <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">ROTA</th>
-              <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">DATA EMISSÃO</th>
+              <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">SAÍDA</th>
               <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">AGENTE / MOTORISTA</th>
               <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">PLACA</th>
               <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">STATUS</th>
-              <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">PREV. CHEGADA</th>
+              <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">DOCS</th>
+              {auditMode && (
+                <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">AUDITORIA / CIOT</th>
+              )}
               <th className="px-2 py-1.5 text-right border-r border-[#D6D2C4]">CUSTO</th>
-              <th className="px-2 py-1.5 text-right border-r border-[#D6D2C4]">PESO</th>
-              <th className="px-2 py-1.5 text-center">ENTREGAS</th>
+              <th className="px-2 py-1.5 text-center">CANCELAR</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#EAEAEA]">
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={12} className="py-8 text-center text-[#666]">
-                  Nenhum manifesto encontrado. Clique em <strong>Incluir</strong> para abrir um novo manifesto.
+                <td colSpan={auditMode ? 12 : 11} className="py-8 text-center text-[#666]">
+                  Nenhum manifesto encontrado. Clique em <strong>Incluir</strong> para abrir um novo registro.
                 </td>
               </tr>
             ) : (
-              filtered.map((m) => (
-                <tr key={m.id} className="hover:bg-[#EBF3FB]">
-                  <td className="text-center py-1.5 border-r border-[#EAEAEA]">
-                    <input
-                      type="checkbox"
-                      checked={selectedIds.includes(m.id)}
-                      onChange={() =>
-                        setSelectedIds((prev) =>
-                          prev.includes(m.id) ? prev.filter((x) => x !== m.id) : [...prev, m.id],
-                        )
-                      }
-                    />
-                  </td>
-                  <td className="px-2 py-1.5 font-mono font-bold text-[#0F2C4C] border-r border-[#EAEAEA]">{m.numero}</td>
-                  <td className="text-center py-1.5 border-r border-[#EAEAEA]">
-                    <button type="button" onClick={() => setPrintMan(m)} className="cursor-pointer hover:text-[#1D4ED8]">
-                      <Printer className="w-3.5 h-3.5 inline" />
-                    </button>
-                  </td>
-                  <td className="px-2 py-1.5 border-r border-[#EAEAEA]">{m.origem} → {m.destino}</td>
-                  <td className="px-2 py-1.5 text-center font-mono border-r border-[#EAEAEA]">{formatDateBR(m.dataSaida)}</td>
-                  <td className="px-2 py-1.5 font-semibold border-r border-[#EAEAEA]">{m.motoristaNome}</td>
-                  <td className="px-2 py-1.5 text-center font-mono border-r border-[#EAEAEA]">{m.veiculoPlaca}</td>
-                  <td className="px-2 py-1.5 text-center border-r border-[#EAEAEA]">
-                    <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#F3F4F6] border border-[#CCC] uppercase">
-                      {m.status.replace('_', ' ')}
-                    </span>
-                  </td>
-                  <td className="px-2 py-1.5 text-center font-mono border-r border-[#EAEAEA]">{m.previsaoChegada ? formatDateBR(m.previsaoChegada) : '—'}</td>
-                  <td className="px-2 py-1.5 text-right font-mono border-r border-[#EAEAEA]">{formatBRL(m.freteTerceiro ?? 0)}</td>
-                  <td className="px-2 py-1.5 text-right font-mono border-r border-[#EAEAEA]">{formatKg(m.pesoTotalKg)}</td>
-                  <td className="px-2 py-1.5 text-center font-mono font-bold">{m.minutaIds.length}</td>
-                </tr>
-              ))
+              filtered.map((m) => {
+                const lock = getManifestoCancelLock(m, data.minutas, data.ocorrencias);
+                const missingCiot = !m.ciot || !m.ciot.trim();
+                return (
+                  <tr key={m.id} className="hover:bg-[#EBF3FB]">
+                    <td className="text-center py-1.5 border-r border-[#EAEAEA]">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(m.id)}
+                        onChange={() =>
+                          setSelectedIds((prev) =>
+                            prev.includes(m.id) ? prev.filter((x) => x !== m.id) : [...prev, m.id],
+                          )
+                        }
+                      />
+                    </td>
+                    <td className="px-2 py-1.5 font-mono font-bold text-[#0F2C4C] border-r border-[#EAEAEA] whitespace-nowrap">{m.numero}</td>
+                    <td className="text-center py-1.5 border-r border-[#EAEAEA]">
+                      <button type="button" onClick={() => setPrintMan(m)} className="cursor-pointer hover:text-[#1D4ED8]" title="Imprimir">
+                        <Printer className="w-3.5 h-3.5 inline" />
+                      </button>
+                    </td>
+                    <td className="px-2 py-1.5 border-r border-[#EAEAEA]">{m.origem} → {m.destino}</td>
+                    <td className="px-2 py-1.5 text-center font-mono border-r border-[#EAEAEA] whitespace-nowrap">{formatDateBR(m.dataSaida)}</td>
+                    <td className="px-2 py-1.5 font-semibold border-r border-[#EAEAEA]">{m.motoristaNome}</td>
+                    <td className="px-2 py-1.5 text-center font-mono border-r border-[#EAEAEA]">{m.veiculoPlaca}</td>
+                    <td className="px-2 py-1.5 text-center border-r border-[#EAEAEA]">
+                      <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#F3F4F6] border border-[#CCC] uppercase whitespace-nowrap">
+                        {m.status.replace('_', ' ')}
+                      </span>
+                    </td>
+                    <td className="px-2 py-1.5 text-center font-mono font-bold border-r border-[#EAEAEA]">
+                      {m.minutaIds.length}
+                    </td>
+                    {auditMode && (
+                      <td className="px-2 py-1.5 text-center border-r border-[#EAEAEA] text-[10px]">
+                        <div className="flex flex-wrap items-center justify-center gap-1">
+                          <span className={`px-1 py-0.5 border font-bold ${missingCiot ? 'bg-amber-50 border-amber-400 text-amber-800' : 'bg-emerald-50 border-emerald-400 text-emerald-800'}`}>
+                            {missingCiot ? 'Sem CIOT' : 'CIOT OK'}
+                          </span>
+                          {lock.ocorrenciasCount > 0 && (
+                            <span className="px-1 py-0.5 border bg-red-50 border-red-400 text-red-800 font-bold">
+                              {lock.ocorrenciasCount} Ocorr.
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                    )}
+                    <td className="px-2 py-1.5 text-right font-mono border-r border-[#EAEAEA] whitespace-nowrap">{formatBRL(m.freteTerceiro ?? 0)}</td>
+                    <td className="px-2 py-1.5 text-center">
+                      {lock.locked ? (
+                        <span
+                          title={lock.reason}
+                          className="inline-flex items-center gap-1 text-[10px] text-[#777] cursor-not-allowed"
+                        >
+                          <Lock className="w-3 h-3" />
+                          {m.status === 'cancelado' ? 'Cancelado' : 'Bloq.'}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setCancelTargets([m])}
+                          className="px-1.5 py-0.5 bg-[#FEF2F2] border border-[#DC2626] text-[#B91C1C] text-[10px] font-bold cursor-pointer hover:bg-[#FEE2E2]"
+                        >
+                          Cancelar
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
@@ -589,6 +685,50 @@ export function ManifestosAgentesView({
           workspace={data.workspace}
           onClose={() => setPrintMan(null)}
         />
+      )}
+
+      {cancelTargets && (
+        <div className="fixed inset-0 z-[95] bg-black/45 flex items-center justify-center p-4">
+          <div className="bg-white border border-[#999] shadow-2xl w-full max-w-md">
+            <div className="px-3 py-2 bg-[#FEF2F2] border-b border-[#FCA5A5] flex items-center justify-between">
+              <span className="text-[12px] font-bold text-[#991B1B]">
+                Confirmar cancelamento
+              </span>
+              <button type="button" onClick={() => setCancelTargets(null)} className="cursor-pointer">
+                <X className="w-4 h-4 text-[#991B1B]" />
+              </button>
+            </div>
+            <div className="p-3 text-[11px] space-y-2 text-[#222]">
+              <p>
+                Deseja cancelar{' '}
+                <strong>
+                  {cancelTargets.map((t) => t.numero).join(', ')}
+                </strong>
+                ?
+              </p>
+              <p className="text-[#555]">
+                Verificado: sem documentos ativos vinculados, sem ocorrências em viagem e ainda não despachado.
+              </p>
+            </div>
+            <div className="px-3 py-2 bg-[#F5F5F5] border-t border-[#DDD] flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCancelTargets(null)}
+                className="h-[26px] px-3 bg-white border border-[#999] text-[11px] font-bold cursor-pointer"
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                disabled={cancelBusy}
+                onClick={() => void confirmCancel()}
+                className="h-[26px] px-3 bg-[#DC2626] text-white border border-[#991B1B] text-[11px] font-bold cursor-pointer disabled:opacity-60"
+              >
+                {cancelBusy ? 'Cancelando...' : 'Confirmar Cancelamento'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -722,7 +862,7 @@ export function IncluirDespachoView({
     <div className="flex justify-center">
       <form
         onSubmit={handleSave}
-        className="w-full max-w-[920px] bg-white border border-[#C8C8C8] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.05)] text-[#222]"
+        className="w-full max-w-[780px] bg-white border border-[#C8C8C8] p-3 shadow-[0_1px_2px_rgba(0,0,0,0.05)] text-[#222]"
       >
         <div className="flex items-center justify-between border-b border-[#666] pb-1.5 mb-3">
           <h2 className="text-[14px] font-bold text-[#111]">130 - Incluir novo</h2>

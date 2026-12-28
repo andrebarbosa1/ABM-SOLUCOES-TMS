@@ -25,6 +25,7 @@ import {
   formatBRL,
   formatDateBR,
   generateApprovalToken,
+  nextCotacaoNumero,
   todayISO,
 } from '../../lib/tmsUtils';
 import {
@@ -477,8 +478,7 @@ function IncluirCotacao026View({
       const peso = Number(pesoKg) || 0;
       const cub = Number(cubagemM3) || 0;
       const pesoTaxado = Math.max(peso, cub * (modal === 'aereo' ? 166.7 : 300));
-      const seq = (data.cotacoes.length || 0) + 101;
-      const numero = `COT-${new Date().getFullYear()}/${String(seq).padStart(4, '0')}`;
+      const numero = nextCotacaoNumero(data.cotacoes);
       const origem = `${remetente.cidade.trim()}${remetente.uf ? `/${remetente.uf.trim().toUpperCase()}` : ''}`.slice(0, 90);
       const destino = `${destinatario.cidade.trim()}${destinatario.uf ? `/${destinatario.uf.trim().toUpperCase()}` : ''}`.slice(0, 90);
       const docId = `cot-${Date.now()}`;
@@ -1095,8 +1095,7 @@ function CopiarCotacao366View({
   const handleCopy = async (c: TmsDataState['cotacoes'][number]) => {
     setCopyingId(c.id);
     try {
-      const seq = (data.cotacoes.length || 0) + 101;
-      const numero = `COT-${new Date().getFullYear()}/${String(seq).padStart(4, '0')}`;
+      const numero = nextCotacaoNumero(data.cotacoes);
       await createRecord('cotacoes', `cot-${Date.now()}`, uid, {
         numero,
         clienteId: c.clienteId || '',
@@ -1217,7 +1216,14 @@ function ImportarCotacao177View({
         const valorNota = Math.max(0, Number(cols[4]) || 1000);
         const modal = cols[5]?.toLowerCase() === 'aereo' ? 'aereo' : 'rodoviario';
         const valorFrete = Math.max(65, pesoKg * (modal === 'aereo' ? 4.8 : 1.85) + valorNota * 0.004);
-        const numero = `COT-${new Date().getFullYear()}/${String((data.cotacoes.length || 0) + 101 + i).padStart(4, '0')}`;
+        const numero = nextCotacaoNumero([
+          ...data.cotacoes,
+          ...Array.from({ length: created }, (_, k) => ({
+            numero: `COT-${new Date().getFullYear()}/${String(
+              Number((nextCotacaoNumero(data.cotacoes).match(/(\d+)$/) || [0, 101])[1]) + k,
+            ).padStart(4, '0')}`,
+          })),
+        ]);
         await createRecord('cotacoes', `cot-imp-${Date.now()}-${i}`, uid, {
           numero,
           clienteNome: clienteNome.slice(0, 140),

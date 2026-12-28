@@ -16,6 +16,7 @@ import {
   todayISO,
 } from '../../lib/tmsUtils';
 import { Minuta, TmsDataState } from '../../lib/types';
+import { VolumeLabelsModal } from '../BarcodeLabelsModal';
 import { DactePreviewModal } from '../DactePreviewModal';
 import { copyTextToClipboard } from '../coletas/coletaDesktopHelpers';
 
@@ -126,12 +127,12 @@ export function GerarCteView({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
-          <div className="col-span-2">
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="w-full sm:w-[210px]">
             <label className="block text-[10px] font-bold mb-0.5">Cliente / Coleta / Documento</label>
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar..." className={whiteInputCls} />
           </div>
-          <div>
+          <div className="w-[115px]">
             <label className="block text-[10px] font-bold mb-0.5">Modal</label>
             <select value={modalFilter} onChange={(e) => setModalFilter(e.target.value)} className={selCls}>
               <option value="TODOS">TODOS</option>
@@ -139,26 +140,30 @@ export function GerarCteView({
               <option value="aereo">AÉREO</option>
             </select>
           </div>
-          <div>
+          <div className="w-[140px]">
             <label className="block text-[10px] font-bold mb-0.5">Emissor</label>
             <input value={data.workspace?.companyName || 'MATRIZ'} readOnly className={`${whiteInputCls} bg-[#F3F4F6]`} />
           </div>
-          <div>
-            <label className="block text-[10px] font-bold mb-0.5">Centro de custo</label>
+          <div className="w-[115px]">
+            <label className="block text-[10px] font-bold mb-0.5">Centro custo</label>
             <input value={centroCusto} onChange={(e) => setCentroCusto(e.target.value)} className={whiteInputCls} />
           </div>
-          <div className="flex items-end gap-1">
-            <input type="date" value={dataDe} onChange={(e) => setDataDe(e.target.value)} className={whiteInputCls} title="De" />
-            <input type="date" value={dataAte} onChange={(e) => setDataAte(e.target.value)} className={whiteInputCls} title="Até" />
-            <button
-              type="button"
-              onClick={() => void onRefresh()}
-              className="h-[24px] px-2.5 bg-[#F3F4F6] border border-[#999] text-[10px] font-bold hover:bg-[#E5E7EB] cursor-pointer shrink-0 inline-flex items-center gap-1"
-            >
-              <Search className="w-3 h-3" />
-              Pesquisar
-            </button>
+          <div className="w-[122px]">
+            <label className="block text-[10px] font-bold mb-0.5">De</label>
+            <input type="date" value={dataDe} onChange={(e) => setDataDe(e.target.value)} className={whiteInputCls} />
           </div>
+          <div className="w-[122px]">
+            <label className="block text-[10px] font-bold mb-0.5">Até</label>
+            <input type="date" value={dataAte} onChange={(e) => setDataAte(e.target.value)} className={whiteInputCls} />
+          </div>
+          <button
+            type="button"
+            onClick={() => void onRefresh()}
+            className="h-[24px] px-2.5 bg-[#F3F4F6] border border-[#999] text-[10px] font-bold hover:bg-[#E5E7EB] cursor-pointer shrink-0 inline-flex items-center gap-1"
+          >
+            <Search className="w-3 h-3" />
+            Pesquisar
+          </button>
         </div>
       </div>
 
@@ -168,7 +173,7 @@ export function GerarCteView({
             Nenhum resultado encontrado.
           </div>
         ) : (
-          <table className="w-full border-collapse text-[11px] min-w-[900px]">
+          <table className="w-full border-collapse text-[11px]">
             <thead>
               <tr className="bg-[#F6F2E4] border-b border-[#B0B0B0] text-[10px] font-bold">
                 <th className="w-7 py-1.5 px-1 border-r border-[#D6D2C4]">
@@ -296,32 +301,30 @@ export function ArquivoComprovantesView({
             <h2 className="text-[13px] font-bold text-[#111]">{title}</h2>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <div>
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="w-[140px]">
               <label className="block text-[10px] font-bold mb-0.5">LOTE / Minuta</label>
               <input value={loteFilter} onChange={(e) => setLoteFilter(e.target.value)} className={whiteInputCls} placeholder="Ex.: MIN-..." />
             </div>
-            <div>
+            <div className="w-[125px]">
               <label className="block text-[10px] font-bold mb-0.5">Data Inicial</label>
               <input type="date" value={dataInicial} onChange={(e) => setDataInicial(e.target.value)} className={reqCls} />
             </div>
-            <div>
+            <div className="w-[125px]">
               <label className="block text-[10px] font-bold mb-0.5">Data Final</label>
               <input type="date" value={dataFinal} onChange={(e) => setDataFinal(e.target.value)} className={reqCls} />
             </div>
-            <div>
+            <div className="w-[200px]">
               <label className="block text-[10px] font-bold mb-0.5">Cliente / Recebedor</label>
-              <div className="flex gap-1">
-                <input value={cliente} onChange={(e) => setCliente(e.target.value)} className={whiteInputCls} />
-                <button
-                  type="button"
-                  onClick={() => onNotify(`${delivered.length} comprovante(s) encontrado(s).`)}
-                  className="h-[24px] px-2.5 bg-[#F3F4F6] border border-[#999] text-[10px] font-bold hover:bg-[#E5E7EB] cursor-pointer shrink-0"
-                >
-                  PESQUISAR
-                </button>
-              </div>
+              <input value={cliente} onChange={(e) => setCliente(e.target.value)} className={whiteInputCls} />
             </div>
+            <button
+              type="button"
+              onClick={() => onNotify(`${delivered.length} comprovante(s) encontrado(s).`)}
+              className="h-[24px] px-2.5 bg-[#F3F4F6] border border-[#999] text-[10px] font-bold hover:bg-[#E5E7EB] cursor-pointer shrink-0"
+            >
+              PESQUISAR
+            </button>
           </div>
         </div>
 
@@ -329,7 +332,7 @@ export function ArquivoComprovantesView({
           <button
             type="button"
             onClick={() => setProtocolOpen(true)}
-            className="h-[44px] px-4 bg-white border-2 border-[#333] text-[11px] font-bold hover:bg-[#F3F4F6] cursor-pointer inline-flex items-center gap-2"
+            className="h-[38px] px-3 bg-white border-2 border-[#333] text-[11px] font-bold hover:bg-[#F3F4F6] cursor-pointer inline-flex items-center gap-1.5"
           >
             <FileCheck2 className="w-4 h-4" />
             <span>Protocolo de entregas</span>
@@ -338,7 +341,7 @@ export function ArquivoComprovantesView({
       </div>
 
       <div className="bg-white border border-[#B0B0B0] overflow-x-auto">
-        <table className="w-full border-collapse text-[11px] min-w-[820px]">
+        <table className="w-full border-collapse text-[11px]">
           <thead>
             <tr className="bg-[#F6F2E4] border-b border-[#B0B0B0] text-[10px] font-bold">
               <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">LOTE</th>
@@ -524,3 +527,128 @@ export function RelatoriosOperacionalView({
     </div>
   );
 }
+
+// -----------------------------------------------------------------------------
+// 104 - Gerar Etiquetas de Volume (Code 39 térmico 100×150mm)
+// -----------------------------------------------------------------------------
+export function GerarEtiquetasView({
+  data,
+  onNotify,
+}: {
+  data: TmsDataState;
+  onNotify: (msg: string, tone?: 'success' | 'error' | 'ok' | 'err') => void;
+}) {
+  const [search, setSearch] = useState('');
+  const [modalFilter, setModalFilter] = useState('TODOS');
+  const [labelsMinuta, setLabelsMinuta] = useState<Minuta | null>(null);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return data.minutas
+      .filter((m) => m.status !== 'cancelada')
+      .filter((m) => modalFilter === 'TODOS' || m.modal === modalFilter)
+      .filter((m) => {
+        if (!q) return true;
+        return (
+          m.numero.toLowerCase().includes(q) ||
+          m.numeroNfe.toLowerCase().includes(q) ||
+          m.destinatario.toLowerCase().includes(q) ||
+          m.destino.toLowerCase().includes(q)
+        );
+      });
+  }, [data.minutas, search, modalFilter]);
+
+  return (
+    <div className="space-y-2 text-[#222]">
+      <div className="bg-white border border-[#C8C8C8] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dotted border-[#888] pb-1 mb-2">
+          <h2 className="text-[13px] font-bold text-[#111]">104 - Gerar Etiquetas de Volume</h2>
+          <span className="text-[10px] text-[#555]">Impressão térmica 100×150mm · Código de barras Code 39</span>
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="w-[230px]">
+            <label className="block text-[10px] font-bold mb-0.5">Minuta / NF-e / Destinatário</label>
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar..."
+              className={whiteInputCls}
+            />
+          </div>
+          <div className="w-[120px]">
+            <label className="block text-[10px] font-bold mb-0.5">Modal</label>
+            <select value={modalFilter} onChange={(e) => setModalFilter(e.target.value)} className={selCls}>
+              <option value="TODOS">TODOS</option>
+              <option value="rodoviario">RODOVIÁRIO</option>
+              <option value="aereo">AÉREO</option>
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNotify(`${filtered.length} documento(s) pronto(s) para etiqueta.`)}
+            className="h-[24px] px-2.5 bg-[#F3F4F6] border border-[#999] text-[10px] font-bold hover:bg-[#E5E7EB] cursor-pointer inline-flex items-center gap-1"
+          >
+            <Search className="w-3 h-3" />
+            Filtrar
+          </button>
+        </div>
+      </div>
+
+      <div className="bg-white border border-[#B0B0B0] overflow-x-auto">
+        <table className="w-full border-collapse text-[11px]">
+          <thead>
+            <tr className="bg-[#F6F2E4] border-b border-[#B0B0B0] text-[10px] font-bold">
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">MINUTA</th>
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">NF-e</th>
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">DESTINATÁRIO</th>
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">DESTINO</th>
+              <th className="px-2 py-1.5 text-right border-r border-[#D6D2C4]">VOL</th>
+              <th className="px-2 py-1.5 text-right border-r border-[#D6D2C4]">PESO</th>
+              <th className="px-2 py-1.5 text-center">ETIQUETA</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#EAEAEA]">
+            {filtered.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="py-8 text-center text-[#666]">
+                  Nenhum documento disponível para emissão de etiqueta.
+                </td>
+              </tr>
+            ) : (
+              filtered.map((m) => (
+                <tr key={m.id} className="hover:bg-[#EBF3FB]">
+                  <td className="px-2 py-1.5 font-mono font-bold text-[#0F2C4C] border-r border-[#EAEAEA]">{m.numero}</td>
+                  <td className="px-2 py-1.5 font-mono border-r border-[#EAEAEA]">{m.numeroNfe || '—'}</td>
+                  <td className="px-2 py-1.5 border-r border-[#EAEAEA]">{m.destinatario}</td>
+                  <td className="px-2 py-1.5 border-r border-[#EAEAEA]">{m.destino}</td>
+                  <td className="px-2 py-1.5 text-right font-mono font-bold border-r border-[#EAEAEA]">{m.volumes}</td>
+                  <td className="px-2 py-1.5 text-right font-mono border-r border-[#EAEAEA]">{formatKg(m.pesoKg)}</td>
+                  <td className="px-2 py-1.5 text-center">
+                    <button
+                      type="button"
+                      onClick={() => setLabelsMinuta(m)}
+                      className="px-2 py-0.5 bg-[#EFF6FF] border border-[#2563EB] text-[#1D4ED8] text-[10px] font-bold cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <Printer className="w-3 h-3" />
+                      Imprimir ({m.volumes})
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {labelsMinuta && (
+        <VolumeLabelsModal
+          open
+          minuta={labelsMinuta}
+          workspace={data.workspace}
+          onClose={() => setLabelsMinuta(null)}
+        />
+      )}
+    </div>
+  );
+}
+

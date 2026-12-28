@@ -240,9 +240,12 @@ function makeDefaultGeom(
   const ch =
     workspaceEl?.clientHeight ||
     (typeof window !== 'undefined' ? Math.max(460, window.innerHeight - 150) : 620);
-  const targetMaxW = code === '130' ? 1240 : 1320;
-  const w = Math.max(520, Math.min(cw - 24, Math.min(targetMaxW, Math.round(cw * 0.94))));
-  const h = Math.max(440, Math.min(ch - 18, Math.min(860, Math.round(ch * 0.94))));
+  const targetMaxW =
+    code === '130' || code === '131' || code === '126' || code === '382'
+      ? 1120
+      : 1180;
+  const w = Math.max(520, Math.min(cw - 24, Math.min(targetMaxW, Math.round(cw * 0.90))));
+  const h = Math.max(440, Math.min(ch - 18, Math.min(780, Math.round(ch * 0.90))));
   const stagger = existingCount === 0 ? 0 : ((existingCount % 5) * 14) - 14;
   const x = Math.max(8, Math.min(Math.max(8, cw - w - 8), Math.round((cw - w) / 2) + stagger));
   const y = Math.max(6, Math.min(Math.max(6, ch - h - 6), Math.round((ch - h) / 2) + stagger));

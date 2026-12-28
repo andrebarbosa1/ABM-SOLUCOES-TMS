@@ -38,6 +38,8 @@ import {
   generateDocId,
   generateSeqCode,
   matchMinutaByBarcodeWithFilter,
+  subtractDaysISO,
+  timestampToISODate,
   todayISO,
 } from '../../lib/tmsUtils';
 import {
@@ -126,7 +128,10 @@ export function CriarViagemScreen({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedColetaIds, setSelectedColetaIds] = useState<string[]>([]);
   const [coletaPickerOpen, setColetaPickerOpen] = useState(false);
+  const today = todayISO();
   const [docSearch, setDocSearch] = useState('');
+  const [docDateFrom, setDocDateFrom] = useState('');
+  const [docDateTo, setDocDateTo] = useState(today);
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchText, setBatchText] = useState('');
 
@@ -164,12 +169,15 @@ export function CriarViagemScreen({
     const q = docSearch.trim().toLowerCase();
     return availableMinutas.filter((m) => {
       if (selectedIds.includes(m.id)) return false;
+      const emDate = timestampToISODate(m.createdAt, today);
+      if (docDateFrom && emDate < docDateFrom) return false;
+      if (docDateTo && emDate > docDateTo) return false;
       if (!q) return true;
       return `${m.numero} ${m.numeroNfe} ${m.awb ?? ''} ${m.remetente} ${m.destinatario} ${m.origem} ${m.destino}`
         .toLowerCase()
         .includes(q);
     });
-  }, [availableMinutas, selectedIds, docSearch]);
+  }, [availableMinutas, selectedIds, docSearch, docDateFrom, docDateTo, today]);
 
   const totals = useMemo(() => {
     return {
@@ -538,7 +546,7 @@ export function CriarViagemScreen({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="max-w-[1000px] mx-auto space-y-3">
       <PageHeader
         code="131"
         moduleName="Viagens"
@@ -613,12 +621,12 @@ export function CriarViagemScreen({
         </Panel>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
         {/* Esquerda: Dados + Leitor de Documentos */}
-        <div className="lg:col-span-8 space-y-4">
+        <div className="lg:col-span-8 space-y-3">
           {/* 1. Dados da Viagem & Placa -> Motorista */}
           <Panel className="overflow-hidden">
-            <div className="px-4 py-2.5 bg-[#232E36] text-white text-xs font-bold flex items-center justify-between">
+            <div className="px-3 py-2 bg-[#232E36] text-white text-xs font-bold flex items-center justify-between">
               <span className="inline-flex items-center gap-2">
                 <Truck className="w-4 h-4 text-[#F26522]" />
                 1. Veículo, Motorista e Trecho
@@ -628,8 +636,8 @@ export function CriarViagemScreen({
               </span>
             </div>
 
-            <div className="p-4 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-start">
+            <div className="p-3 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-start">
                 <div className="sm:col-span-4">
                   <Field
                     label="Placa do veículo"
@@ -693,7 +701,7 @@ export function CriarViagemScreen({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 pt-2 border-t border-[#E2E8F0]">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 pt-2 border-t border-[#E2E8F0]">
                 <div className="sm:col-span-5">
                   <Field label="Filial / Cidade Origem" required>
                     <input
@@ -863,7 +871,7 @@ export function CriarViagemScreen({
                           ? 'Bipe apenas CT-e (chave 44 dígitos Modelo 57 ou CTE-...) + Enter'
                           : docTypeFilter === 'nfe'
                             ? 'Bipe apenas NF-e (número ou chave 44 dígitos Modelo 55) + Enter'
-                            : 'Bipe ou digite: Minuta (MIN-...), CT-e (44 dígitos), NF-e ou AWB + Enter'
+                            : 'Bipe Minuta, CT-e (44 díg.), NF-e ou AWB + Enter'
                     }
                     className={`${inputCls} pl-9 py-2.5 text-sm font-mono font-semibold`}
                   />
@@ -1054,29 +1062,79 @@ export function CriarViagemScreen({
 
               {/* Seleção rápida de minutas disponíveis */}
               <div className="border border-[#CBD5E1] rounded overflow-hidden">
-                <div className="px-3 py-2 bg-[#F8FAFC] border-b border-[#CBD5E1] flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[#1E293B]">
-                    Documentos disponíveis p/ embarque ({filteredAvailable.length})
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <div className="relative">
-                      <Search className="w-3.5 h-3.5 text-slate-600 absolute left-2 top-1/2 -translate-y-1/2" />
+                <div className="px-3 py-2 bg-[#F8FAFC] border-b border-[#CBD5E1] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#1E293B]">
+                      Documentos disponíveis p/ embarque ({filteredAvailable.length})
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-600 absolute left-2 top-1/2 -translate-y-1/2" />
+                        <input
+                          value={docSearch}
+                          onChange={(e) => setDocSearch(e.target.value)}
+                          placeholder="Filtrar rota, NF-e..."
+                          className="pl-7 pr-2 py-1 text-xs border border-[#94A3B8] rounded bg-white text-[#111827] placeholder:text-slate-600 w-40 focus:outline-none focus:border-[#F26522]"
+                        />
+                      </div>
+                      {filteredAvailable.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleAddAllFiltered}
+                          className="px-2.5 py-1 text-[11px] font-bold text-[#1565C0] border border-[#1565C0]/40 bg-blue-50 hover:bg-blue-100 rounded cursor-pointer whitespace-nowrap"
+                        >
+                          + Adicionar todos
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#E2E8F0] text-[11px]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-bold text-[#334155]">Emissão:</span>
                       <input
-                        value={docSearch}
-                        onChange={(e) => setDocSearch(e.target.value)}
-                        placeholder="Filtrar rota, NF-e..."
-                        className="pl-7 pr-2 py-1 text-xs border border-[#94A3B8] rounded bg-white text-[#111827] placeholder:text-slate-600 w-44 focus:outline-none focus:border-[#F26522]"
+                        type="date"
+                        value={docDateFrom}
+                        max={docDateTo || undefined}
+                        onChange={(e) => setDocDateFrom(e.target.value)}
+                        aria-label="Data inicial de emissão"
+                        className="h-[24px] px-1.5 border border-[#94A3B8] rounded bg-white text-[11px] font-mono text-[#111827]"
+                      />
+                      <span className="text-slate-600">até</span>
+                      <input
+                        type="date"
+                        value={docDateTo}
+                        onChange={(e) => setDocDateTo(e.target.value)}
+                        aria-label="Data final de emissão"
+                        className="h-[24px] px-1.5 border border-[#94A3B8] rounded bg-white text-[11px] font-mono text-[#111827]"
                       />
                     </div>
-                    {filteredAvailable.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleAddAllFiltered}
-                        className="px-2.5 py-1 text-[11px] font-bold text-[#1565C0] border border-[#1565C0]/40 bg-blue-50 hover:bg-blue-100 rounded cursor-pointer whitespace-nowrap"
-                      >
-                        + Adicionar todos
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1">
+                      {[
+                        { label: 'Hoje', from: today, to: today },
+                        { label: '7d', from: subtractDaysISO(7), to: today },
+                        { label: '30d', from: subtractDaysISO(30), to: today },
+                        { label: 'Todas', from: '', to: '' },
+                      ].map((p) => {
+                        const active = docDateFrom === p.from && docDateTo === p.to;
+                        return (
+                          <button
+                            key={p.label}
+                            type="button"
+                            onClick={() => {
+                              setDocDateFrom(p.from);
+                              setDocDateTo(p.to);
+                            }}
+                            className={`px-1.5 py-0.5 rounded border text-[10px] font-bold cursor-pointer ${
+                              active
+                                ? 'bg-[#232E36] text-white border-[#232E36]'
+                                : 'bg-white text-[#1E3246] border-[#94A3B8] hover:bg-slate-100'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
 
@@ -1084,11 +1142,13 @@ export function CriarViagemScreen({
                   <div className="p-4 text-xs text-slate-700 text-center">
                     {availableMinutas.length === 0
                       ? 'Nenhuma minuta pendente disponível. Você ainda pode abrir uma viagem vazia ou emitir minutas em #001.'
-                      : 'Todos os documentos filtrados já foram lidos nesta viagem.'}
+                      : 'Nenhum documento encontrado no período/filtro selecionado.'}
                   </div>
                 ) : (
                   <div className="max-h-56 overflow-y-auto brudam-scroll divide-y divide-[#E2E8F0]">
-                    {filteredAvailable.map((m) => (
+                    {filteredAvailable.map((m) => {
+                      const emDate = timestampToISODate(m.createdAt, '');
+                      return (
                       <div
                         key={m.id}
                         className="px-3 py-2 flex items-center justify-between gap-3 text-xs hover:bg-slate-50"
@@ -1104,6 +1164,11 @@ export function CriarViagemScreen({
                             >
                               {MINUTA_STATUS_META[m.status].label}
                             </span>
+                            {emDate && (
+                              <span className="font-mono text-[10px] text-slate-500">
+                                Emissão {formatDateBR(emDate)}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-slate-700 truncate mt-0.5">
                             {m.destinatario} · {m.origem} → {m.destino}
@@ -1130,7 +1195,8 @@ export function CriarViagemScreen({
                           </button>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

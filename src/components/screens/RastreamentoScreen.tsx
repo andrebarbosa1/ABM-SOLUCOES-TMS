@@ -1376,8 +1376,8 @@ export function RastreamentoScreen({
                   </button>
 
                   {filtersOpen && (
-                    <div className="p-2 space-y-1.5">
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-end">
+                    <div className="p-1.5 space-y-1">
+                      <div className="grid grid-cols-2 sm:grid-cols-12 gap-1 items-end">
                         <div className="sm:col-span-3">
                           <label className={xpLabelCls}>Filial:</label>
                           <div className="flex gap-0.5">
@@ -1422,8 +1422,8 @@ export function RastreamentoScreen({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-end">
-                        <div className="sm:col-span-6">
+                      <div className="grid grid-cols-2 sm:grid-cols-12 gap-1 items-end">
+                        <div className="sm:col-span-4">
                           <label className={xpLabelCls}>Remetente:</label>
                           <div className="flex gap-0.5">
                             <select value={fRemetente} onChange={(e) => setFRemetente(e.target.value)} className={xpSelectCls}>
@@ -1435,24 +1435,7 @@ export function RastreamentoScreen({
                             <button type="button" onClick={() => setFRemetente('')} className={xpClearBtnCls}>×</button>
                           </div>
                         </div>
-                        <div className="sm:col-span-3">
-                          <label className={xpLabelCls}>Data de Emissão de:</label>
-                          <div className="flex gap-0.5">
-                            <input type="date" value={fEmissaoDe} onChange={(e) => setFEmissaoDe(e.target.value)} className={`${xpInputCls} font-mono`} />
-                            <button type="button" onClick={() => setFEmissaoDe('')} className={xpClearBtnCls}>×</button>
-                          </div>
-                        </div>
-                        <div className="sm:col-span-3">
-                          <label className={xpLabelCls}>até:</label>
-                          <div className="flex gap-0.5">
-                            <input type="date" value={fEmissaoAte} onChange={(e) => setFEmissaoAte(e.target.value)} className={`${xpInputCls} font-mono`} />
-                            <button type="button" onClick={() => setFEmissaoAte('')} className={xpClearBtnCls}>×</button>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-end">
-                        <div className="sm:col-span-6">
+                        <div className="sm:col-span-4">
                           <label className={xpLabelCls}>Destinatário:</label>
                           <div className="flex gap-0.5">
                             <select value={fDestinatario} onChange={(e) => setFDestinatario(e.target.value)} className={xpSelectCls}>
@@ -1464,24 +1447,24 @@ export function RastreamentoScreen({
                             <button type="button" onClick={() => setFDestinatario('')} className={xpClearBtnCls}>×</button>
                           </div>
                         </div>
-                        <div className="sm:col-span-3">
-                          <label className={xpLabelCls}>Data de Entrada de:</label>
+                        <div className="sm:col-span-2">
+                          <label className={xpLabelCls}>Emissão de:</label>
                           <div className="flex gap-0.5">
-                            <input type="date" value={fEntradaDe} onChange={(e) => setFEntradaDe(e.target.value)} className={`${xpInputCls} font-mono`} />
-                            <button type="button" onClick={() => setFEntradaDe('')} className={xpClearBtnCls}>×</button>
+                            <input type="date" value={fEmissaoDe} onChange={(e) => setFEmissaoDe(e.target.value)} className={`${xpInputCls} font-mono`} />
+                            <button type="button" onClick={() => setFEmissaoDe('')} className={xpClearBtnCls}>×</button>
                           </div>
                         </div>
-                        <div className="sm:col-span-3">
+                        <div className="sm:col-span-2">
                           <label className={xpLabelCls}>até:</label>
                           <div className="flex gap-0.5">
-                            <input type="date" value={fEntradaAte} onChange={(e) => setFEntradaAte(e.target.value)} className={`${xpInputCls} font-mono`} />
-                            <button type="button" onClick={() => setFEntradaAte('')} className={xpClearBtnCls}>×</button>
+                            <input type="date" value={fEmissaoAte} onChange={(e) => setFEmissaoAte(e.target.value)} className={`${xpInputCls} font-mono`} />
+                            <button type="button" onClick={() => setFEmissaoAte('')} className={xpClearBtnCls}>×</button>
                           </div>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-end">
-                        <div className="sm:col-span-5">
+                      <div className="grid grid-cols-2 sm:grid-cols-12 gap-1 items-end">
+                        <div className="sm:col-span-4">
                           <label className={xpLabelCls}>Tomador Serviço:</label>
                           <div className="flex gap-0.5">
                             <select value={fTomador} onChange={(e) => setFTomador(e.target.value)} className={xpSelectCls}>
@@ -1493,18 +1476,18 @@ export function RastreamentoScreen({
                             <button type="button" onClick={() => setFTomador('')} className={xpClearBtnCls}>×</button>
                           </div>
                         </div>
-                        <div className="sm:col-span-4">
-                          <label className={xpLabelCls}>Participação do Tomador:</label>
+                        <div className="sm:col-span-2">
+                          <label className={xpLabelCls}>Part. Tomador:</label>
                           <div className="flex gap-0.5">
                             <select value={fPartTomador} onChange={(e) => setFPartTomador(e.target.value)} className={xpSelectCls}>
                               <option value="">Todos...</option>
-                              <option value="remetente">Remetente (CIF)</option>
-                              <option value="destinatario">Destinatário (FOB)</option>
+                              <option value="remetente">CIF</option>
+                              <option value="destinatario">FOB</option>
                             </select>
                             <button type="button" onClick={() => setFPartTomador('')} className={xpClearBtnCls}>×</button>
                           </div>
                         </div>
-                        <div className="sm:col-span-3">
+                        <div className="sm:col-span-2">
                           <label className={xpLabelCls}>Digitador:</label>
                           <div className="flex gap-0.5">
                             <select value={fDigitador} onChange={(e) => setFDigitador(e.target.value)} className={xpSelectCls}>
@@ -1516,9 +1499,23 @@ export function RastreamentoScreen({
                             <button type="button" onClick={() => setFDigitador('')} className={xpClearBtnCls}>×</button>
                           </div>
                         </div>
+                        <div className="sm:col-span-2">
+                          <label className={xpLabelCls}>Entrada de:</label>
+                          <div className="flex gap-0.5">
+                            <input type="date" value={fEntradaDe} onChange={(e) => setFEntradaDe(e.target.value)} className={`${xpInputCls} font-mono`} />
+                            <button type="button" onClick={() => setFEntradaDe('')} className={xpClearBtnCls}>×</button>
+                          </div>
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className={xpLabelCls}>até:</label>
+                          <div className="flex gap-0.5">
+                            <input type="date" value={fEntradaAte} onChange={(e) => setFEntradaAte(e.target.value)} className={`${xpInputCls} font-mono`} />
+                            <button type="button" onClick={() => setFEntradaAte('')} className={xpClearBtnCls}>×</button>
+                          </div>
+                        </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-end">
+                      <div className="grid grid-cols-2 sm:grid-cols-12 gap-1 items-end">
                         <div className="sm:col-span-4">
                           <label className={xpLabelCls}>Município Origem:</label>
                           <div className="flex gap-0.5">
@@ -1567,122 +1564,122 @@ export function RastreamentoScreen({
                   )}
                 </div>
 
-                {/* Right Opções Panel (exact match to Image 1) */}
-                <fieldset className={`${xpGroupBoxCls} lg:col-span-5 space-y-1.5`}>
+                {/* Right Opções Panel (compacto) */}
+                <fieldset className={`${xpGroupBoxCls} lg:col-span-5 space-y-1 py-1`}>
                   <legend className={xpLegendCls}>Opções</legend>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[#142840]">
-                    <div className="flex items-center gap-2">
-                      <span className="w-[92px] shrink-0">Data de Emissão:</span>
-                      <label className="inline-flex items-center gap-1 cursor-pointer">
+                  <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[#142840] text-[10px]">
+                    <div className="flex items-center gap-1.5">
+                      <span className="shrink-0 font-semibold">Emissão:</span>
+                      <label className="inline-flex items-center gap-0.5 cursor-pointer">
                         <input
                           type="radio"
                           checked={optEmissaoFmt === 'datahora'}
                           onChange={() => setOptEmissaoFmt('datahora')}
                           className="accent-[#2B68A6]"
                         />
-                        Data / Hora
+                        Data/Hora
+                      </label>
+                      <label className="inline-flex items-center gap-0.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          checked={optEmissaoFmt === 'data'}
+                          onChange={() => setOptEmissaoFmt('data')}
+                          className="accent-[#2B68A6]"
+                        />
+                        Data
                       </label>
                     </div>
-                    <label className="inline-flex items-center gap-1 cursor-pointer">
-                      <input
-                        type="radio"
-                        checked={optEmissaoFmt === 'data'}
-                        onChange={() => setOptEmissaoFmt('data')}
-                        className="accent-[#2B68A6]"
-                      />
-                      Apenas data
-                    </label>
-
-                    <div className="flex items-center gap-2">
-                      <span className="w-[92px] shrink-0">Data de Entrada:</span>
-                      <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <div className="flex items-center gap-1.5">
+                      <span className="shrink-0 font-semibold">Entrada:</span>
+                      <label className="inline-flex items-center gap-0.5 cursor-pointer">
                         <input
                           type="radio"
                           checked={optEntradaFmt === 'datahora'}
                           onChange={() => setOptEntradaFmt('datahora')}
                           className="accent-[#2B68A6]"
                         />
-                        Data / Hora
+                        Data/Hora
+                      </label>
+                      <label className="inline-flex items-center gap-0.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          checked={optEntradaFmt === 'data'}
+                          onChange={() => setOptEntradaFmt('data')}
+                          className="accent-[#2B68A6]"
+                        />
+                        Data
                       </label>
                     </div>
-                    <label className="inline-flex items-center gap-1 cursor-pointer">
-                      <input
-                        type="radio"
-                        checked={optEntradaFmt === 'data'}
-                        onChange={() => setOptEntradaFmt('data')}
-                        className="accent-[#2B68A6]"
-                      />
-                      Apenas data
-                    </label>
                   </div>
 
-                  <div>
-                    <label className={xpLabelCls}>Número Documento Cliente:</label>
+                  <div className="flex items-center gap-2">
+                    <label className={`${xpLabelCls} shrink-0 mb-0`}>Doc. Cliente:</label>
                     <input
                       type="text"
                       value={optNumDocCliente}
                       onChange={(e) => setOptNumDocCliente(e.target.value)}
-                      className={`${xpInputCls} max-w-[180px]`}
+                      className={`${xpInputCls} max-w-[160px]`}
                     />
                   </div>
 
-                  <fieldset className="border border-[#A6BED8] rounded-[2px] px-2 py-1">
-                    <legend className="text-[10px] text-[#1B3A5C] px-1">Filtrar Filial Por:</legend>
-                    <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[#142840]">
+                  <fieldset className="border border-[#A6BED8] rounded-[2px] px-1.5 py-0.5 text-[10px]">
+                    <legend className="text-[9px] text-[#1B3A5C] px-1">Filtrar Filial Por:</legend>
+                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[#142840]">
                       <label className="inline-flex items-center gap-1 cursor-pointer">
                         <input type="checkbox" checked={optFilialEmissao} onChange={(e) => setOptFilialEmissao(e.target.checked)} className="accent-[#2B68A6]" />
-                        Filial Emissão
+                        Emissão
                       </label>
                       <label className="inline-flex items-center gap-1 cursor-pointer">
                         <input type="checkbox" checked={optFilialEntrega} onChange={(e) => setOptFilialEntrega(e.target.checked)} className="accent-[#2B68A6]" />
-                        Filial Entrega
+                        Entrega
                       </label>
                       <label className="inline-flex items-center gap-1 cursor-pointer">
                         <input type="checkbox" checked={optFilialAtual} onChange={(e) => setOptFilialAtual(e.target.checked)} className="accent-[#2B68A6]" />
-                        Filial Atual
+                        Atual
                       </label>
                       <label className="inline-flex items-center gap-1 cursor-pointer">
                         <input type="checkbox" checked={optFilialNfs} onChange={(e) => setOptFilialNfs(e.target.checked)} className="accent-[#2B68A6]" />
-                        Filial NFS
+                        NFS
                       </label>
                     </div>
                   </fieldset>
 
-                  <fieldset className="border border-[#A6BED8] rounded-[2px] px-2 py-1">
-                    <legend className="text-[10px] text-[#1B3A5C] px-1">Digitalização</legend>
-                    <div className="flex flex-wrap gap-x-6 gap-y-0.5 text-[#142840]">
-                      <label className="inline-flex items-center gap-1 cursor-pointer">
-                        <input type="radio" checked={optDigitalizacao === 'digitalizados'} onChange={() => setOptDigitalizacao('digitalizados')} className="accent-[#2B68A6]" />
-                        Digitalizados
-                      </label>
-                      <label className="inline-flex items-center gap-1 cursor-pointer">
-                        <input type="radio" checked={optDigitalizacao === 'sem'} onChange={() => setOptDigitalizacao('sem')} className="accent-[#2B68A6]" />
-                        Sem digitalização
-                      </label>
-                      <label className="inline-flex items-center gap-1 cursor-pointer">
-                        <input type="radio" checked={optDigitalizacao === 'todos'} onChange={() => setOptDigitalizacao('todos')} className="accent-[#2B68A6]" />
-                        Todos
-                      </label>
-                    </div>
-                  </fieldset>
-
-                  <fieldset className="border border-[#A6BED8] rounded-[2px] px-2 py-1">
-                    <legend className="text-[10px] text-[#1B3A5C] px-1">Filtrar por CT-e com Regime Especial</legend>
-                    <div className="flex flex-wrap gap-x-6 gap-y-0.5 text-[#142840]">
-                      <label className="inline-flex items-center gap-1 cursor-pointer">
-                        <input type="radio" checked={optRegimeEspecial === 'globalizado'} onChange={() => setOptRegimeEspecial('globalizado')} className="accent-[#2B68A6]" />
-                        Globalizado
-                      </label>
-                      <label className="inline-flex items-center gap-1 cursor-pointer">
-                        <input type="radio" checked={optRegimeEspecial === 'normal'} onChange={() => setOptRegimeEspecial('normal')} className="accent-[#2B68A6]" />
-                        Normal
-                      </label>
-                      <label className="inline-flex items-center gap-1 cursor-pointer">
-                        <input type="radio" checked={optRegimeEspecial === 'todos'} onChange={() => setOptRegimeEspecial('todos')} className="accent-[#2B68A6]" />
-                        Não Filtrar
-                      </label>
-                    </div>
-                  </fieldset>
+                  <div className="grid grid-cols-2 gap-1 text-[10px]">
+                    <fieldset className="border border-[#A6BED8] rounded-[2px] px-1.5 py-0.5">
+                      <legend className="text-[9px] text-[#1B3A5C] px-1">Digitalização</legend>
+                      <div className="flex flex-wrap gap-x-2 text-[#142840]">
+                        <label className="inline-flex items-center gap-0.5 cursor-pointer">
+                          <input type="radio" checked={optDigitalizacao === 'digitalizados'} onChange={() => setOptDigitalizacao('digitalizados')} className="accent-[#2B68A6]" />
+                          Sim
+                        </label>
+                        <label className="inline-flex items-center gap-0.5 cursor-pointer">
+                          <input type="radio" checked={optDigitalizacao === 'sem'} onChange={() => setOptDigitalizacao('sem')} className="accent-[#2B68A6]" />
+                          Não
+                        </label>
+                        <label className="inline-flex items-center gap-0.5 cursor-pointer">
+                          <input type="radio" checked={optDigitalizacao === 'todos'} onChange={() => setOptDigitalizacao('todos')} className="accent-[#2B68A6]" />
+                          Todos
+                        </label>
+                      </div>
+                    </fieldset>
+                    <fieldset className="border border-[#A6BED8] rounded-[2px] px-1.5 py-0.5">
+                      <legend className="text-[9px] text-[#1B3A5C] px-1">Regime CT-e</legend>
+                      <div className="flex flex-wrap gap-x-2 text-[#142840]">
+                        <label className="inline-flex items-center gap-0.5 cursor-pointer">
+                          <input type="radio" checked={optRegimeEspecial === 'globalizado'} onChange={() => setOptRegimeEspecial('globalizado')} className="accent-[#2B68A6]" />
+                          Glob.
+                        </label>
+                        <label className="inline-flex items-center gap-0.5 cursor-pointer">
+                          <input type="radio" checked={optRegimeEspecial === 'normal'} onChange={() => setOptRegimeEspecial('normal')} className="accent-[#2B68A6]" />
+                          Norm.
+                        </label>
+                        <label className="inline-flex items-center gap-0.5 cursor-pointer">
+                          <input type="radio" checked={optRegimeEspecial === 'todos'} onChange={() => setOptRegimeEspecial('todos')} className="accent-[#2B68A6]" />
+                          Todos
+                        </label>
+                      </div>
+                    </fieldset>
+                  </div>
                 </fieldset>
               </div>
 

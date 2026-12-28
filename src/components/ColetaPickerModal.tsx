@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { CheckCircle2, MapPin, Package, Plus, Search, Truck } from 'lucide-react';
 import { Coleta } from '../lib/types';
-import { COLETA_STATUS_META, formatDateBR, formatKg } from '../lib/tmsUtils';
+import { COLETA_STATUS_META, formatDateBR, formatKg, subtractDaysISO, timestampToISODate, todayISO } from '../lib/tmsUtils';
 import { btnPrimaryCls, btnSecondaryCls, inputCls, ModalShell } from './UiPrimitives';
 
 function normalizePlateLocal(raw?: string): string {
@@ -35,7 +35,10 @@ export function ColetaPickerModal({
   onSelect: (coleta: Coleta) => void | Promise<void>;
   onClose: () => void;
 }) {
+  const today = todayISO();
   const [query, setQuery] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState(today);
 
   const availableColetas = useMemo(() => {
     return coletas
@@ -46,8 +49,11 @@ export function ColetaPickerModal({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const qDigits = q.replace(/\D/g, '');
-    if (!q) return availableColetas;
     return availableColetas.filter((c) => {
+      const refDate = timestampToISODate(c.dataColeta || c.createdAt, '');
+      if (dateFrom && refDate && refDate < dateFrom) return false;
+      if (dateTo && refDate && refDate > dateTo) return false;
+      if (!q) return true;
       const hay = [
         c.numero,
         c.solicitante,
@@ -69,7 +75,7 @@ export function ColetaPickerModal({
       }
       return false;
     });
-  }, [availableColetas, query]);
+  }, [availableColetas, query, dateFrom, dateTo]);
 
   if (!open) return null;
 
@@ -83,7 +89,7 @@ export function ColetaPickerModal({
       title={title}
       subtitle={subtitle}
     >
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         <div className="relative">
           <Search className="w-4 h-4 text-[#F26522] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -94,6 +100,55 @@ export function ColetaPickerModal({
             placeholder="Pesquisar pedido de coleta por nº (COL-...), remetente, destinatário, cidade ou NF-e..."
             className={`${inputCls} pl-9 py-2 text-xs`}
           />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-[#F8FAFC] border border-[#CBD5E1] rounded px-2.5 py-1.5 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-bold text-[#1E3246]">Emissão / Data:</span>
+            <input
+              type="date"
+              value={dateFrom}
+              max={dateTo || undefined}
+              onChange={(e) => setDateFrom(e.target.value)}
+              aria-label="Data inicial das coletas"
+              className="h-[24px] px-1.5 border border-[#8EA4BE] rounded-[2px] bg-white text-[11px] font-mono"
+            />
+            <span className="text-slate-600">até</span>
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              aria-label="Data final das coletas"
+              className="h-[24px] px-1.5 border border-[#8EA4BE] rounded-[2px] bg-white text-[11px] font-mono"
+            />
+          </div>
+          <div className="flex items-center gap-1">
+            {[
+              { label: 'Hoje', from: today, to: today },
+              { label: '7d', from: subtractDaysISO(7), to: today },
+              { label: '30d', from: subtractDaysISO(30), to: today },
+              { label: 'Todas', from: '', to: '' },
+            ].map((p) => {
+              const active = dateFrom === p.from && dateTo === p.to;
+              return (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() => {
+                    setDateFrom(p.from);
+                    setDateTo(p.to);
+                  }}
+                  className={`px-1.5 py-0.5 rounded-[2px] border text-[10px] font-bold cursor-pointer ${
+                    active
+                      ? 'bg-[#232E36] text-white border-[#232E36]'
+                      : 'bg-white text-[#1E3246] border-[#9BB0C6] hover:bg-slate-100'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="flex items-center justify-between text-[11px] font-semibold text-[#334155]">
@@ -111,10 +166,10 @@ export function ColetaPickerModal({
             <div className="text-sm font-bold text-[#1E293B]">
               {availableColetas.length === 0
                 ? 'Nenhum pedido de coleta aberto encontrado'
-                : `Nenhuma coleta encontrada para "${query}"`}
+                : 'Nenhuma coleta encontrada para os filtros informados'}
             </div>
             <p className="text-xs text-slate-600 mt-1">
-              Pedidos já coletados ou cancelados não aparecem nesta pesquisa.
+              Ajuste o período de datas (ou clique em &quot;Todas&quot;). Pedidos já coletados ou cancelados não aparecem aqui.
             </p>
           </div>
         ) : (

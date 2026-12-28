@@ -11,6 +11,7 @@ import {
   MessageSquare,
   Phone,
   Plus,
+  RotateCcw,
   Search,
   Send,
   ShieldCheck,
@@ -110,6 +111,7 @@ export function CrmComercialScreen({
   const [searchTerm, setSearchTerm] = useState('');
   const [filterPrioridade, setFilterPrioridade] = useState<'todas' | OcorrenciaPrioridade>('todas');
   const [filterResponsavel, setFilterResponsavel] = useState('');
+  const [filterSituacao, setFilterSituacao] = useState<'todas' | 'ativas' | 'resolvidas' | 'estornadas'>('todas');
 
   // Permissão real para tratar ocorrências no CRM
   const canHandleOccurrences = activeCrmUser
@@ -166,6 +168,9 @@ export function CrmComercialScreen({
         return { oc, minuta, cliente, etapa, prioridade };
       })
       .filter((item) => {
+        if (filterSituacao === 'ativas' && !isOcorrenciaAtiva(item.oc.status)) return false;
+        if (filterSituacao === 'resolvidas' && item.oc.status !== 'resolvida') return false;
+        if (filterSituacao === 'estornadas' && item.oc.status !== 'estornada') return false;
         if (filterPrioridade !== 'todas' && item.prioridade !== filterPrioridade) return false;
         if (filterResponsavel && (item.oc.responsavel || '').toLowerCase() !== filterResponsavel.toLowerCase()) {
           return false;
@@ -179,7 +184,7 @@ export function CrmComercialScreen({
           (item.oc.responsavel || '').toLowerCase().includes(term)
         );
       });
-  }, [data.ocorrencias, minutaMap, searchTerm, filterPrioridade, filterResponsavel]);
+  }, [data.ocorrencias, minutaMap, searchTerm, filterPrioridade, filterResponsavel, filterSituacao]);
 
   const kpis = useMemo(() => {
     let abertas = 0;
@@ -297,13 +302,8 @@ export function CrmComercialScreen({
 
   const handleSaveCrmFields = async () => {
     if (!selectedOc || !canHandleOccurrences) return;
-    if (!isOcorrenciaAtiva(selectedOc.status)) {
-      onNotify(
-        selectedOc.status === 'estornada'
-          ? 'Esta ocorrência foi estornada e está bloqueada para edição.'
-          : 'Esta ocorrência já está concluída.',
-        'error',
-      );
+    if (selectedOc.status === 'estornada') {
+      onNotify('Esta ocorrência foi estornada e está bloqueada para edição.', 'error');
       return;
     }
     setSaving(true);
@@ -439,12 +439,54 @@ export function CrmComercialScreen({
     }
   };
 
+  const handleReopenOccurrence = async (oc: Ocorrencia) => {
+    if (!canHandleOccurrences) {
+      onNotify('Sem permissão para reabrir ocorrências.', 'error');
+      return;
+    }
+    if (oc.status === 'estornada') return;
+    setSaving(true);
+    try {
+      await addOcorrenciaTratativa(
+        uid,
+        oc.id,
+        {
+          autorNome: activeActorName,
+          canal: 'sistema',
+          mensagem: 'Ocorrência reaberta para nova tratativa no CRM.',
+          etapaDestino: 'em_analise',
+        },
+        {
+          status: 'em_tratativa',
+          etapaCrm: 'em_analise',
+          responsavel: clampStr(oc.responsavel || activeActorName, 100),
+        },
+      );
+      await onRefresh();
+      if (selectedOc && selectedOc.id === oc.id) {
+        setSelectedOc({
+          ...selectedOc,
+          status: 'em_tratativa',
+          etapaCrm: 'em_analise',
+          responsavel: oc.responsavel || activeActorName,
+        });
+        setEditEtapa('em_analise');
+        await loadTimeline(oc.id);
+      }
+      onNotify(`Ocorrência da minuta ${oc.minutaNumero} reaberta em "Em Análise".`);
+    } catch {
+      onNotify('Erro ao reabrir ocorrência.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleQuickMoveStage = async (oc: Ocorrencia, nextEtapa: OcorrenciaEtapaCrm) => {
     if (!canHandleOccurrences) {
       onNotify('Sem permissão para alterar ocorrências.', 'error');
       return;
     }
-    if (!isOcorrenciaAtiva(oc.status)) return;
+    if (oc.status === 'estornada') return;
     try {
       const nextStatus = inferStatusFromEtapa(nextEtapa);
       const etapaLabel = OCORRENCIA_ETAPAS_CRM.find((x) => x.id === nextEtapa)?.label ?? nextEtapa;
@@ -625,7 +667,7 @@ export function CrmComercialScreen({
                 onSelectCrmUser(found);
               }
             }}
-            className={`${inputCls} w-auto py-1 text-xs font-semibold`}
+            className="px-2 py-1 text-xs font-semibold text-[#0F172A] bg-white border border-[#8EA4BE] rounded-[2px] focus:outline-none focus:ring-1 focus:ring-[#F26522] focus:border-[#F26522] max-w-[260px]"
             aria-label="Selecionar operador CRM ativo"
           >
             <option value="__admin__">Gestor Principal (Acesso Total)</option>
@@ -705,48 +747,81 @@ export function CrmComercialScreen({
           <div className="text-[10px] font-bold uppercase text-[#45607B]">Aguardando Cliente</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-[#B45309] mt-0.5">{kpis.agCliente}</div>
         </Panel>
-        <Panel className="p-3 border-l-4 border-l-[#15803D]">
+        <button
+          type="button"
+          onClick={() =>
+            setFilterSituacao((prev) => (prev === 'resolvidas' ? 'todas' : 'resolvidas'))
+          }
+          className={`text-left bg-white border border-[#94ACC7] border-l-4 border-l-[#15803D] rounded-[2px] p-3 cursor-pointer hover:bg-emerald-50/40 transition-colors ${
+            filterSituacao === 'resolvidas' ? 'ring-2 ring-[#15803D]' : ''
+          }`}
+          title="Clique para filtrar apenas as ocorrências resolvidas"
+        >
           <div className="text-[10px] font-bold uppercase text-[#45607B]">Resolvidas</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-[#15803D] mt-0.5">{kpis.resolvidas}</div>
-        </Panel>
+        </button>
       </div>
 
       {/* Filtros (Kanban e Lista) */}
       {viewTab !== 'equipe' && (
-        <Panel className="p-2.5 flex flex-col md:flex-row md:items-center gap-2 bg-[#F8FAFC]">
-          <div className="relative flex-1">
-            <Search className="w-3.5 h-3.5 text-[#45607B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Buscar por minuta, cliente, motivo ou responsável..."
-              className={`${inputCls} pl-8`}
-            />
+        <Panel className="p-2.5 flex flex-col gap-2 bg-[#F8FAFC]">
+          <div className="flex flex-col md:flex-row md:items-center gap-2">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-3.5 h-3.5 text-[#45607B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Buscar por minuta, cliente, motivo ou responsável..."
+                className={`${inputCls} pl-8`}
+              />
+            </div>
+            <select
+              value={filterPrioridade}
+              onChange={(e) => setFilterPrioridade(e.target.value as 'todas' | OcorrenciaPrioridade)}
+              className="px-2 py-1 text-[12px] text-[#0F172A] bg-white border border-[#8EA4BE] rounded-[2px] focus:outline-none focus:ring-1 focus:ring-[#F26522] focus:border-[#F26522] md:w-44 shrink-0"
+            >
+              <option value="todas">Todas prioridades</option>
+              <option value="urgente">Urgente</option>
+              <option value="alta">Alta</option>
+              <option value="media">Média</option>
+              <option value="baixa">Baixa</option>
+            </select>
+            <select
+              value={filterResponsavel}
+              onChange={(e) => setFilterResponsavel(e.target.value)}
+              className="px-2 py-1 text-[12px] text-[#0F172A] bg-white border border-[#8EA4BE] rounded-[2px] focus:outline-none focus:ring-1 focus:ring-[#F26522] focus:border-[#F26522] md:w-48 shrink-0"
+            >
+              <option value="">Todos responsáveis</option>
+              {responsaveisDisponiveis.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
           </div>
-          <select
-            value={filterPrioridade}
-            onChange={(e) => setFilterPrioridade(e.target.value as 'todas' | OcorrenciaPrioridade)}
-            className={`${inputCls} w-auto`}
-          >
-            <option value="todas">Todas prioridades</option>
-            <option value="urgente">Urgente</option>
-            <option value="alta">Alta</option>
-            <option value="media">Média</option>
-            <option value="baixa">Baixa</option>
-          </select>
-          <select
-            value={filterResponsavel}
-            onChange={(e) => setFilterResponsavel(e.target.value)}
-            className={`${inputCls} w-auto`}
-          >
-            <option value="">Todos responsáveis</option>
-            {responsaveisDisponiveis.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="font-bold text-[#45607B] mr-1">Exibir:</span>
+            {([
+              ['todas', 'Todas'],
+              ['ativas', 'Ativas'],
+              ['resolvidas', `Resolvidas (${kpis.resolvidas})`],
+              ['estornadas', 'Estornadas'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setFilterSituacao(key)}
+                className={`px-2 py-0.5 rounded-[2px] border font-bold cursor-pointer ${
+                  filterSituacao === key
+                    ? 'bg-[#1D3550] text-white border-[#0F243B]'
+                    : 'bg-white text-[#1E3B59] border-[#9BB0C6] hover:bg-[#EAF1FA]'
+                }`}
+              >
+                {label}
+              </button>
             ))}
-          </select>
+          </div>
         </Panel>
       )}
 
@@ -777,6 +852,7 @@ export function CrmComercialScreen({
                       const nextCol = OCORRENCIA_ETAPAS_CRM[colIdx + 1];
                       const isOverdue = Boolean(oc.slaLimite && isOcorrenciaAtiva(oc.status) && oc.slaLimite < todayISO());
                       const isEstornada = oc.status === 'estornada';
+                      const isResolvida = oc.status === 'resolvida';
                       return (
                         <div
                           key={oc.id}
@@ -824,8 +900,20 @@ export function CrmComercialScreen({
                               className={`${btnSecondaryCls} py-0.5 px-2 text-[10px] flex-1 justify-center`}
                             >
                               <Headset className="w-3 h-3" />
-                              {isEstornada ? 'Ver Auditoria' : 'Tratar CRM'}
+                              {isEstornada ? 'Ver Auditoria' : isResolvida ? 'Ver / Reabrir' : 'Tratar CRM'}
                             </button>
+                            {canHandleOccurrences && isResolvida && (
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => void handleReopenOccurrence(oc)}
+                                title="Reabrir ocorrência para nova tratativa"
+                                className="px-1.5 py-0.5 text-[10px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-400 hover:bg-emerald-100 rounded-[2px] cursor-pointer inline-flex items-center gap-0.5"
+                              >
+                                <RotateCcw className="w-2.5 h-2.5" />
+                                Reabrir
+                              </button>
+                            )}
                             {canHandleOccurrences && nextCol && isOcorrenciaAtiva(oc.status) && (
                               <button
                                 type="button"
@@ -910,14 +998,27 @@ export function CrmComercialScreen({
                           {oc.responsavel || '—'}
                         </td>
                         <td className="py-2 px-3 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedOc(oc)}
-                            className={`${btnSecondaryCls} py-0.5 px-2.5 text-[11px]`}
-                          >
-                            <Headset className="w-3 h-3" />
-                            Tratar
-                          </button>
+                          <div className="inline-flex items-center gap-1">
+                            {canHandleOccurrences && oc.status === 'resolvida' && (
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => void handleReopenOccurrence(oc)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] bg-emerald-50 text-emerald-900 border border-emerald-400 hover:bg-emerald-100 text-[10px] font-bold cursor-pointer"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                Reabrir
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setSelectedOc(oc)}
+                              className={`${btnSecondaryCls} py-0.5 px-2.5 text-[11px]`}
+                            >
+                              <Headset className="w-3 h-3" />
+                              {oc.status === 'estornada' ? 'Auditoria' : oc.status === 'resolvida' ? 'Ver / Reabrir' : 'Tratar'}
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1208,7 +1309,7 @@ export function CrmComercialScreen({
                 <Field label="Etapa CRM">
                   <select
                     value={editEtapa}
-                    disabled={!canHandleOccurrences || !isOcorrenciaAtiva(selectedOc.status)}
+                    disabled={!canHandleOccurrences || selectedOc.status === 'estornada'}
                     onChange={(e) => setEditEtapa(e.target.value as OcorrenciaEtapaCrm)}
                     className={inputCls}
                   >
@@ -1223,7 +1324,7 @@ export function CrmComercialScreen({
                   <Field label="Prioridade">
                     <select
                       value={editPrioridade}
-                      disabled={!canHandleOccurrences || !isOcorrenciaAtiva(selectedOc.status)}
+                      disabled={!canHandleOccurrences || selectedOc.status === 'estornada'}
                       onChange={(e) => setEditPrioridade(e.target.value as OcorrenciaPrioridade)}
                       className={inputCls}
                     >
@@ -1237,7 +1338,7 @@ export function CrmComercialScreen({
                     <input
                       type="date"
                       value={editSla}
-                      disabled={!canHandleOccurrences || !isOcorrenciaAtiva(selectedOc.status)}
+                      disabled={!canHandleOccurrences || selectedOc.status === 'estornada'}
                       onChange={(e) => setEditSla(e.target.value)}
                       className={`${inputCls} font-mono`}
                     />
@@ -1248,13 +1349,13 @@ export function CrmComercialScreen({
                     type="text"
                     maxLength={100}
                     value={editResp}
-                    disabled={!canHandleOccurrences || !isOcorrenciaAtiva(selectedOc.status)}
+                    disabled={!canHandleOccurrences || selectedOc.status === 'estornada'}
                     onChange={(e) => setEditResp(e.target.value)}
                     className={inputCls}
                   />
                 </Field>
 
-                {canHandleOccurrences && isOcorrenciaAtiva(selectedOc.status) && (
+                {canHandleOccurrences && selectedOc.status !== 'estornada' && (
                   <button
                     type="button"
                     disabled={saving}
@@ -1266,7 +1367,15 @@ export function CrmComercialScreen({
                 )}
               </div>
 
-              {isOcorrenciaAtiva(selectedOc.status) ? (
+              {selectedOc.status === 'estornada' ? (
+                <div className="p-3 bg-slate-100 border border-slate-400 rounded-[2px] text-[11px] text-slate-800">
+                  <div className="font-bold flex items-center gap-1.5 mb-0.5">
+                    <Lock className="w-3.5 h-3.5 text-slate-600" />
+                    Ocorrência estornada (bloqueada para auditoria)
+                  </div>
+                  <div>{selectedOc.estornadaMotivo || 'Estornada no histórico operacional.'}</div>
+                </div>
+              ) : isOcorrenciaAtiva(selectedOc.status) ? (
                 <div className="p-3 bg-[#ECFDF5] border border-emerald-400 rounded-[2px] space-y-2">
                   <div className="text-[10px] font-bold uppercase text-emerald-900">
                     Concluir / Resolver Ocorrência
@@ -1291,12 +1400,25 @@ export function CrmComercialScreen({
                   </button>
                 </div>
               ) : (
-                <div className="p-3 bg-emerald-50 border border-emerald-400 rounded-[2px] text-[11px] text-emerald-950">
-                  <div className="font-bold flex items-center gap-1.5 mb-0.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
-                    Ocorrência concluída
+                <div className="p-3 bg-emerald-50 border border-emerald-400 rounded-[2px] text-[11px] text-emerald-950 space-y-2">
+                  <div>
+                    <div className="font-bold flex items-center gap-1.5 mb-0.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                      Ocorrência resolvida
+                    </div>
+                    <div>{selectedOc.resolucao || 'Finalizada via CRM Comercial.'}</div>
                   </div>
-                  <div>{selectedOc.resolucao || 'Finalizada via CRM Comercial.'}</div>
+                  {canHandleOccurrences && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void handleReopenOccurrence(selectedOc)}
+                      className={`${btnSecondaryCls} w-full justify-center border-emerald-500 text-emerald-900 hover:bg-emerald-100`}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Reabrir tratativa
+                    </button>
+                  )}
                 </div>
               )}
             </div>

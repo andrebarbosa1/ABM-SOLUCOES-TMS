@@ -730,6 +730,32 @@ export function OcorrenciasScreen({
                               Resolver
                             </button>
                           )}
+                          {oc.status === 'resolvida' && (
+                            <button
+                              type="button"
+                              title="Reabrir ocorrência para nova tratativa"
+                              onClick={() =>
+                                void updateRecord('ocorrencias', oc.id, {
+                                  status: 'em_tratativa',
+                                  etapaCrm: 'em_analise',
+                                })
+                                  .then(() => {
+                                    void onRefresh();
+                                    onNotify(`Ocorrência ${oc.minutaNumero} reaberta.`);
+                                  })
+                                  .catch((err) =>
+                                    onNotify(
+                                      formatFirestoreErrorMessage(err, 'Erro ao reabrir ocorrência.'),
+                                      'error',
+                                    ),
+                                  )
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              Reabrir
+                            </button>
+                          )}
                           {!isEstornada &&
                             (canEditDelivered ? (
                               <>
