@@ -18,6 +18,7 @@ export function MdiWindow({
   geom,
   isActive,
   isMobile,
+  hideWhenInactive = false,
   workspaceRef,
   onFocus,
   onMinimize,
@@ -32,6 +33,7 @@ export function MdiWindow({
   geom: MdiWindowGeom;
   isActive: boolean;
   isMobile: boolean;
+  hideWhenInactive?: boolean;
   workspaceRef: React.RefObject<HTMLDivElement | null>;
   onFocus: () => void;
   onMinimize: () => void;
@@ -126,13 +128,16 @@ export function MdiWindow({
   };
 
   // Mantém a tela montada mesmo minimizada ou inativa (preserva rascunhos de digitação)
-  const hiddenClass = geom.minimized || (isEffectiveMax && !isActive) ? 'hidden' : 'flex';
+  const hiddenClass =
+    geom.minimized || ((isMobile || hideWhenInactive) && isEffectiveMax && !isActive)
+      ? 'hidden'
+      : 'flex';
 
   const containerStyle: React.CSSProperties = isEffectiveMax
     ? {
         position: 'absolute',
         inset: 0,
-        zIndex: isActive ? 20 : 10,
+        zIndex: geom.zIndex,
       }
     : {
         position: 'absolute',
@@ -153,8 +158,8 @@ export function MdiWindow({
         isEffectiveMax
           ? 'border-0'
           : isActive
-            ? 'border border-[#4B7099] rounded-[2px] brudam-window-shadow'
-            : 'border border-[#89A0B9] rounded-[2px] shadow-md'
+            ? 'border-2 border-[#4A6F98] rounded-[3px] brudam-window-shadow'
+            : 'border border-[#89A0B9] rounded-[3px] shadow-md'
       }`}
       aria-label={`${title} (${code})`}
     >
@@ -217,19 +222,26 @@ export function MdiWindow({
           <button
             type="button"
             onClick={onClose}
-            title="Fechar janela"
+            title="Fechar tela"
             aria-label={`Fechar ${title}`}
-            className="w-[22px] h-[18px] rounded-[2px] brudam-win-btn brudam-win-btn-close flex items-center justify-center cursor-pointer"
+            className="w-[26px] h-[19px] rounded-[2px] brudam-win-btn brudam-win-btn-close flex items-center justify-center cursor-pointer"
           >
-            <X className="w-3 h-3" />
+            <X className="w-3.5 h-3.5 stroke-[2.5]" />
           </button>
         </div>
       </div>
 
       {/* Scrollable Inner Screen Content */}
-      <div className="flex-1 min-h-0 overflow-auto brudam-scroll bg-[#DFE8F3] p-2">
+      <div className="relative flex-1 min-h-0 overflow-auto brudam-scroll bg-[#DFE8F3] p-2">
         {children}
       </div>
+
+      {!isActive && !isMobile && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-[26px] bottom-0 brudam-inactive-veil z-10"
+        />
+      )}
 
       {/* Bottom-right resize grip for floating MDI windows */}
       {!isEffectiveMax && (

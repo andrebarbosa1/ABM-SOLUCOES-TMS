@@ -714,6 +714,36 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidConferenciaVolume(data) {
+      return data.keys().hasAll(['ownerId', 'tipo', 'origem', 'conferenteNome', 'doca', 'minutaNumero', 'volumes', 'codigoLido', 'dataHora', 'createdAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'tipo', 'origem', 'conferenteNome', 'doca',
+          'minutaId', 'minutaNumero', 'numeroNfe', 'destinatario', 'destino',
+          'volumes', 'pesoKg', 'codigoLido', 'manifestoNumero',
+          'ocorrenciaCodigo', 'ocorrenciaMotivo', 'observacao',
+          'dataHora', 'createdAt', 'updatedAt'
+        ])
+        && ownerMatchesAuth(data)
+        && data.tipo in ['recebimento', 'despacho', 'carregamento', 'descarga', 'ocorrencia']
+        && data.origem in ['app_conferente', 'painel_web']
+        && isStr(data.conferenteNome, 2, 120)
+        && isStr(data.doca, 1, 60)
+        && isOptStr(data, 'minutaId', 128)
+        && isStr(data.minutaNumero, 1, 30)
+        && isOptStr(data, 'numeroNfe', 44)
+        && isOptStr(data, 'destinatario', 140)
+        && isOptStr(data, 'destino', 100)
+        && isNonNegNum(data.volumes, 100000)
+        && isOptNum(data, 'pesoKg', 500000)
+        && isStr(data.codigoLido, 1, 80)
+        && isOptStr(data, 'manifestoNumero', 30)
+        && isOptStr(data, 'ocorrenciaCodigo', 12)
+        && isOptStr(data, 'ocorrenciaMotivo', 120)
+        && isOptStr(data, 'observacao', 400)
+        && isStr(data.dataHora, 8, 40)
+        && data.createdAt is timestamp;
+    }
+
     // ---- Collection Rules ----
     match /app_users/{userId} {
       allow get: if isSignedIn() && isValidId(userId)
@@ -1267,6 +1297,16 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isSignedIn() && isValidId(logId) && isWorkspaceAdmin(existing().ownerId);
+    }
+
+    match /conferencias_volumes/{confId} {
+      allow get: if isValidId(confId) && isWorkspaceMember(existing().ownerId);
+      allow list: if isSignedIn() && isWorkspaceMember(resource.data.ownerId);
+      allow create: if isSignedIn() && isValidId(confId)
+        && isValidConferenciaVolume(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(confId) && isWorkspaceAdmin(existing().ownerId);
     }
   }
 }

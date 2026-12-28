@@ -28,6 +28,7 @@ import {
   CadastroGeral,
   Client,
   Coleta,
+  ConferenciaVolume,
   Cotacao,
   CotacaoApprovalChannel,
   CrmTratativaCanal,
@@ -156,6 +157,7 @@ export async function loadAllTmsData(uid: string, displayName?: string | null): 
     integracoesConectores,
     integracoesWebhooks,
     integracoesLogs,
+    conferenciasVolumes,
   ] = await Promise.all([
     ensureWorkspace(uid, displayName),
     listOwned<Client>('clients', uid),
@@ -175,6 +177,7 @@ export async function loadAllTmsData(uid: string, displayName?: string | null): 
     listOwned<IntegracaoConector>('integracoes_conectores', uid, 50).catch(() => [] as IntegracaoConector[]),
     listOwned<IntegracaoWebhook>('integracoes_webhooks', uid, 100).catch(() => [] as IntegracaoWebhook[]),
     listOwned<IntegracaoLog>('integracoes_logs', uid, 120).catch(() => [] as IntegracaoLog[]),
+    listOwned<ConferenciaVolume>('conferencias_volumes', uid, 250).catch(() => [] as ConferenciaVolume[]),
   ]);
 
   return {
@@ -196,6 +199,7 @@ export async function loadAllTmsData(uid: string, displayName?: string | null): 
     integracoesConectores,
     integracoesWebhooks,
     integracoesLogs,
+    conferenciasVolumes,
   };
 }
 

@@ -10,24 +10,35 @@ import {
   Download,
   History,
   Printer,
+  QrCode,
   RefreshCw,
   Search,
+  Smartphone,
   Truck,
 } from 'lucide-react';
-import { addMinutaEventAndStatus, listMinutaEventos } from '../../lib/tmsService';
+import { addMinutaEventAndStatus, createRecord, listMinutaEventos } from '../../lib/tmsService';
 import {
+  clampStr,
   exportToCsv,
   formatDateBR,
   formatKg,
   formatTimestampBR,
+  generateDocId,
   matchMinutaByBarcodeWithFilter,
   MINUTA_STATUS_META,
   parseNfeBarcode,
   todayISO,
 } from '../../lib/tmsUtils';
-import { Minuta, MinutaEvento, TmsDataState } from '../../lib/types';
+import {
+  ConferenciaVolumeOrigem,
+  ConferenciaVolumeTipo,
+  Minuta,
+  MinutaEvento,
+  TmsDataState,
+} from '../../lib/types';
 import { BarcodeScannerModal } from '../BarcodeScannerModal';
 import { VolumeLabelsModal } from '../BarcodeLabelsModal';
+import { ConferenteAppShareModal } from '../screens/AppConferenteScreen';
 import { ModalShell, btnSecondaryCls } from '../UiPrimitives';
 
 export type VolumeOperationMode = 'carregamento' | 'descarga';
@@ -193,6 +204,23 @@ export function CarregamentoDescargaView({
           : m.status;
 
     try {
+      await createRecord('conferencias_volumes', generateDocId('CONF'), uid, {
+        tipo: isLoad ? 'carregamento' : 'descarga',
+        origem: 'painel_web',
+        conferenteNome: clampStr(operatorName || 'Operador', 120),
+        doca: clampStr(doca, 60),
+        minutaId: m.id,
+        minutaNumero: clampStr(m.numero, 30),
+        numeroNfe: clampStr(m.numeroNfe || '', 44),
+        destinatario: clampStr(m.destinatario || '', 140),
+        destino: clampStr(m.destino || '', 100),
+        volumes: volTarget,
+        pesoKg: m.pesoKg || 0,
+        codigoLido: clampStr(rawCode || m.numero, 80),
+        manifestoNumero: clampStr(selectedManifesto?.numero || '', 30),
+        observacao: '',
+        dataHora: entry.dataHora,
+      });
       await addMinutaEventAndStatus(uid, m.id, nextStatus, {
         codigo: isLoad ? 'CARG' : 'DESC',
         titulo: isLoad ? 'Volume carregado' : 'Volume descarregado',
@@ -848,17 +876,73 @@ export function ProcessosVolumesView({
   data,
   onOpenCarregamento,
   onOpenDescarga,
+  onOpenAppConferente,
+  onRefresh,
   onNotify,
 }: {
   uid: string;
   data: TmsDataState;
   onOpenCarregamento: () => void;
   onOpenDescarga: () => void;
+  onOpenAppConferente?: () => void;
+  onRefresh?: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error' | 'ok' | 'err') => void;
 }) {
-  const [tipoFilter, setTipoFilter] = useState<'todos' | VolumeOperationMode>('todos');
+  const [tipoFilter, setTipoFilter] = useState<'todos' | ConferenciaVolumeTipo>('todos');
+  const [origemFilter, setOrigemFilter] = useState<'todas' | ConferenciaVolumeOrigem>('todas');
   const [search, setSearch] = useState('');
-  const logs = useMemo(() => loadVolumeLogs(uid), [uid, data.minutas]);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const logs = useMemo(() => {
+    const fromServer = (data.conferenciasVolumes ?? []).map((c) => ({
+      id: c.id,
+      tipo: c.tipo,
+      origem: c.origem,
+      doca: c.doca,
+      manifestoNumero: c.manifestoNumero,
+      minutaNumero: c.minutaNumero,
+      numeroNfe: c.numeroNfe || '',
+      destinatario: c.destinatario || '',
+      volumes: c.volumes || 0,
+      pesoKg: c.pesoKg || 0,
+      operador: c.conferenteNome,
+      codigoLido: c.codigoLido,
+      ocorrenciaCodigo: c.ocorrenciaCodigo,
+      ocorrenciaMotivo: c.ocorrenciaMotivo,
+      observacao: c.observacao,
+      dataHora: c.dataHora,
+    }));
+
+    const localLegacy = loadVolumeLogs(uid).map((l) => ({
+      id: l.id,
+      tipo: l.tipo as ConferenciaVolumeTipo,
+      origem: 'painel_web' as ConferenciaVolumeOrigem,
+      doca: l.doca,
+      manifestoNumero: l.manifestoNumero,
+      minutaNumero: l.minutaNumero,
+      numeroNfe: l.numeroNfe,
+      destinatario: l.destinatario,
+      volumes: l.volumes,
+      pesoKg: l.pesoKg,
+      operador: l.operador,
+      codigoLido: l.codigoLido,
+      ocorrenciaCodigo: undefined as string | undefined,
+      ocorrenciaMotivo: undefined as string | undefined,
+      observacao: undefined as string | undefined,
+      dataHora: l.dataHora,
+    }));
+
+    const seenKeys = new Set(
+      fromServer.map((x) => `${x.minutaNumero}|${x.tipo}|${x.dataHora.slice(0, 16)}`),
+    );
+    const merged = [
+      ...fromServer,
+      ...localLegacy.filter((x) => !seenKeys.has(`${x.minutaNumero}|${x.tipo}|${x.dataHora.slice(0, 16)}`)),
+    ];
+    merged.sort((a, b) => (b.dataHora || '').localeCompare(a.dataHora || ''));
+    return merged;
+  }, [uid, data.conferenciasVolumes]);
 
   const resumo = useMemo(() => {
     let volEmitidos = 0;
@@ -875,30 +959,71 @@ export function ProcessosVolumesView({
       else if (m.status === 'entregue') volEntregues += v;
       else if (m.status === 'ocorrencia') volOcorrencia += v;
     });
-    return { volEmitidos, volTransito, volEntrega, volEntregues, volOcorrencia };
-  }, [data.minutas]);
+    const leiturasApp = logs.filter((l) => l.origem === 'app_conferente').length;
+    const occLeituras = logs.filter((l) => l.tipo === 'ocorrencia').length;
+    return { volEmitidos, volTransito, volEntrega, volEntregues, volOcorrencia, leiturasApp, occLeituras };
+  }, [data.minutas, logs]);
 
   const filteredLogs = useMemo(() => {
     const q = search.trim().toLowerCase();
     return logs.filter((l) => {
       if (tipoFilter !== 'todos' && l.tipo !== tipoFilter) return false;
+      if (origemFilter !== 'todas' && l.origem !== origemFilter) return false;
       if (!q) return true;
-      return `${l.minutaNumero} ${l.numeroNfe} ${l.destinatario} ${l.doca} ${l.manifestoNumero ?? ''} ${l.operador}`
+      return `${l.minutaNumero} ${l.numeroNfe} ${l.destinatario} ${l.doca} ${l.manifestoNumero ?? ''} ${l.operador} ${l.codigoLido} ${l.ocorrenciaMotivo ?? ''} ${l.observacao ?? ''}`
         .toLowerCase()
         .includes(q);
     });
-  }, [logs, tipoFilter, search]);
+  }, [logs, tipoFilter, origemFilter, search]);
+
+  const tipoBadgeClass = (tipo: ConferenciaVolumeTipo) => {
+    switch (tipo) {
+      case 'recebimento':
+        return 'bg-emerald-50 text-emerald-800 border-emerald-300';
+      case 'despacho':
+        return 'bg-blue-50 text-[#0F4C81] border-blue-300';
+      case 'carregamento':
+        return 'bg-indigo-50 text-indigo-800 border-indigo-300';
+      case 'descarga':
+        return 'bg-amber-50 text-amber-900 border-amber-300';
+      case 'ocorrencia':
+        return 'bg-red-50 text-red-800 border-red-300';
+    }
+  };
 
   return (
-    <div className="space-y-2.5 text-[#222] max-w-6xl mx-auto">
+    <div className="space-y-2.5 text-[#222] max-w-7xl mx-auto">
       <div className="bg-white border border-[#94ACC7] p-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Boxes className="w-4 h-4 text-[#0F2C4C]" />
-          <h2 className="text-[13px] font-bold text-[#0F2C4C]">
-            313 - Processos de Gestão de Volumes
-          </h2>
+          <div>
+            <h2 className="text-[13px] font-bold text-[#0F2C4C]">
+              313 - Processos & Conferências de Volumes
+            </h2>
+            <p className="text-[10px] text-slate-600">
+              Acompanhe recebimentos, despachos, ocorrências e quem realizou cada leitura no App ou painel web.
+            </p>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          {onOpenAppConferente && (
+            <button
+              type="button"
+              onClick={onOpenAppConferente}
+              className="h-[26px] px-2.5 bg-[#F26522] hover:bg-[#D95314] text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              App Conferente
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShareOpen(true)}
+            className="h-[26px] px-2.5 bg-[#232E36] text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+          >
+            <QrCode className="w-3.5 h-3.5 text-[#F26522]" />
+            QR App
+          </button>
           <button
             type="button"
             onClick={onOpenCarregamento}
@@ -915,15 +1040,34 @@ export function ProcessosVolumesView({
             <ArrowUpFromLine className="w-3.5 h-3.5" />
             Descarga
           </button>
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={async () => {
+                setRefreshing(true);
+                try {
+                  await onRefresh();
+                } finally {
+                  setRefreshing(false);
+                }
+              }}
+              className="h-[26px] px-2 bg-white border border-[#94ACC7] text-[#0F2C4C] text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+              title="Atualizar leituras do servidor"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
               exportToCsv(
                 `processos_volumes_${todayISO()}.csv`,
-                ['DataHora', 'Processo', 'Doca', 'Manifesto', 'Minuta', 'NF-e', 'Destinatario', 'Volumes', 'PesoKg', 'Operador'],
+                ['DataHora', 'Tipo', 'Origem', 'Conferente', 'Doca', 'Manifesto', 'Minuta', 'NF-e', 'Destinatario', 'Volumes', 'PesoKg', 'CodigoLido', 'Ocorrencia', 'Obs'],
                 filteredLogs.map((l) => [
                   formatDateBR(l.dataHora),
                   l.tipo.toUpperCase(),
+                  l.origem === 'app_conferente' ? 'APP CONFERENTE' : 'PAINEL WEB',
+                  l.operador,
                   l.doca,
                   l.manifestoNumero || '',
                   l.minutaNumero,
@@ -931,10 +1075,12 @@ export function ProcessosVolumesView({
                   l.destinatario,
                   String(l.volumes),
                   String(l.pesoKg),
-                  l.operador,
+                  l.codigoLido,
+                  l.ocorrenciaMotivo || '',
+                  l.observacao || '',
                 ]),
               );
-              onNotify('Log de processos exportado.');
+              onNotify('Log de processos e conferências exportado.');
             }}
             className="h-[26px] px-2.5 bg-white border border-[#16A34A] text-[#15803D] text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
           >
@@ -945,7 +1091,7 @@ export function ProcessosVolumesView({
       </div>
 
       {/* KPIs do ciclo de vida dos volumes */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
         <div className="bg-white border border-[#94ACC7] p-2.5 border-l-4 border-l-slate-600">
           <div className="text-[10px] font-bold uppercase text-slate-600">Aguard. Embarque</div>
           <div className="text-xl font-bold font-mono text-slate-800">{resumo.volEmitidos}</div>
@@ -962,9 +1108,18 @@ export function ProcessosVolumesView({
           <div className="text-[10px] font-bold uppercase text-[#15803D]">Entregues</div>
           <div className="text-xl font-bold font-mono text-[#15803D]">{resumo.volEntregues}</div>
         </div>
+        <div className="bg-white border border-[#94ACC7] p-2.5 border-l-4 border-l-[#F26522]">
+          <div className="text-[10px] font-bold uppercase text-[#C2410C]">Leituras no App</div>
+          <div className="text-xl font-bold font-mono text-[#C2410C]">{resumo.leiturasApp}</div>
+        </div>
         <div className="bg-white border border-[#94ACC7] p-2.5 border-l-4 border-l-[#B91C1C]">
-          <div className="text-[10px] font-bold uppercase text-[#B91C1C]">Com Ocorrência</div>
-          <div className="text-xl font-bold font-mono text-[#B91C1C]">{resumo.volOcorrencia}</div>
+          <div className="text-[10px] font-bold uppercase text-[#B91C1C]">Ocorrências</div>
+          <div className="text-xl font-bold font-mono text-[#B91C1C]">
+            {resumo.volOcorrencia}
+            {resumo.occLeituras > 0 && (
+              <span className="text-[10px] font-normal ml-1 text-red-700">({resumo.occLeituras} conf.)</span>
+            )}
+          </div>
         </div>
       </div>
 
@@ -975,15 +1130,18 @@ export function ProcessosVolumesView({
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filtrar por minuta, NF-e, doca, manifesto ou operador..."
+            placeholder="Buscar por conferente, minuta, NF-e, doca, manifesto ou ocorrência..."
             className={`${inpCls} pl-7`}
           />
         </div>
-        <div className="flex items-center gap-1 text-[10px] font-bold">
+        <div className="flex flex-wrap items-center gap-1 text-[10px] font-bold">
           {([
             ['todos', 'Todos'],
+            ['recebimento', 'Recebimento'],
+            ['despacho', 'Despacho'],
             ['carregamento', 'Carregamento'],
             ['descarga', 'Descarga'],
+            ['ocorrencia', 'Ocorrência'],
           ] as const).map(([key, label]) => (
             <button
               key={key}
@@ -991,7 +1149,9 @@ export function ProcessosVolumesView({
               onClick={() => setTipoFilter(key)}
               className={`px-2 py-1 border cursor-pointer ${
                 tipoFilter === key
-                  ? 'bg-[#0F2C4C] text-white border-[#0F2C4C]'
+                  ? key === 'ocorrencia'
+                    ? 'bg-red-700 text-white border-red-700'
+                    : 'bg-[#0F2C4C] text-white border-[#0F2C4C]'
                   : 'bg-white text-[#222] border-[#B8B8B8] hover:bg-slate-100'
               }`}
             >
@@ -999,28 +1159,39 @@ export function ProcessosVolumesView({
             </button>
           ))}
         </div>
+        <select
+          value={origemFilter}
+          onChange={(e) => setOrigemFilter(e.target.value as 'todas' | ConferenciaVolumeOrigem)}
+          className="h-[26px] bg-white border border-[#B8B8B8] rounded-[2px] px-1.5 text-[11px] text-[#222]"
+        >
+          <option value="todas">Todas origens</option>
+          <option value="app_conferente">App Conferente</option>
+          <option value="painel_web">Painel Web</option>
+        </select>
       </div>
 
       {/* Tabela de movimentações */}
       <div className="bg-white border border-[#B0B0B0] overflow-x-auto">
-        <table className="w-full border-collapse text-[11px] min-w-[820px]">
+        <table className="w-full border-collapse text-[11px] min-w-[980px]">
           <thead>
             <tr className="bg-[#F6F2E4] border-b border-[#B0B0B0] text-[10px] font-bold">
               <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">DATA / HORA</th>
-              <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">PROCESSO</th>
+              <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">TIPO</th>
+              <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">ORIGEM</th>
               <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">DOCA / MANIFESTO</th>
               <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">MINUTA / NF-e</th>
               <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">DESTINATÁRIO</th>
               <th className="px-2 py-1.5 text-right border-r border-[#D6D2C4]">VOL</th>
-              <th className="px-2 py-1.5 text-left">OPERADOR</th>
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">CONFERENTE / LEITURA</th>
+              <th className="px-2 py-1.5 text-left">OCORRÊNCIA / OBS</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#EAEAEA]">
             {filteredLogs.length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-8 text-center text-[#666]">
+                <td colSpan={9} className="py-8 text-center text-[#666]">
                   <Truck className="w-6 h-6 mx-auto mb-1 text-slate-400" />
-                  Nenhuma movimentação de carregamento ou descarga registrada nesta estação ainda.
+                  Nenhuma conferência ou movimentação registrada para os filtros atuais.
                 </td>
               </tr>
             ) : (
@@ -1030,15 +1201,21 @@ export function ProcessosVolumesView({
                     {new Date(l.dataHora).toLocaleString('pt-BR')}
                   </td>
                   <td className="px-2 py-1.5 text-center border-r border-[#EAEAEA]">
-                    <span
-                      className={`px-1.5 py-0.5 border text-[10px] font-bold uppercase ${
-                        l.tipo === 'carregamento'
-                          ? 'bg-blue-50 text-[#1565C0] border-blue-300'
-                          : 'bg-amber-50 text-amber-900 border-amber-300'
-                      }`}
-                    >
+                    <span className={`px-1.5 py-0.5 border text-[10px] font-bold uppercase ${tipoBadgeClass(l.tipo)}`}>
                       {l.tipo}
                     </span>
+                  </td>
+                  <td className="px-2 py-1.5 text-center border-r border-[#EAEAEA]">
+                    {l.origem === 'app_conferente' ? (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#FFF7F3] border border-[#F26522]/40 text-[#C2410C] text-[10px] font-bold whitespace-nowrap">
+                        <Smartphone className="w-2.5 h-2.5" />
+                        App
+                      </span>
+                    ) : (
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-300 text-slate-700 text-[10px] font-semibold">
+                        Web
+                      </span>
+                    )}
                   </td>
                   <td className="px-2 py-1.5 border-r border-[#EAEAEA]">
                     <div className="font-semibold">{l.doca}</div>
@@ -1050,19 +1227,42 @@ export function ProcessosVolumesView({
                     <div className="font-mono font-bold text-[#1565C0]">{l.minutaNumero}</div>
                     <div className="font-mono text-[10px] text-slate-500">NF {l.numeroNfe || '—'}</div>
                   </td>
-                  <td className="px-2 py-1.5 border-r border-[#EAEAEA] max-w-[200px] truncate">
-                    {l.destinatario}
+                  <td className="px-2 py-1.5 border-r border-[#EAEAEA] max-w-[180px] truncate">
+                    {l.destinatario || '—'}
                   </td>
                   <td className="px-2 py-1.5 text-right font-mono font-bold border-r border-[#EAEAEA]">
                     {l.volumes}
                   </td>
-                  <td className="px-2 py-1.5">{l.operador}</td>
+                  <td className="px-2 py-1.5 border-r border-[#EAEAEA]">
+                    <div className="font-bold text-[#0F2C4C]">{l.operador}</div>
+                    <div className="font-mono text-[10px] text-slate-500 truncate max-w-[140px]">
+                      {l.codigoLido}
+                    </div>
+                  </td>
+                  <td className="px-2 py-1.5 max-w-[210px]">
+                    {l.ocorrenciaMotivo ? (
+                      <div className="text-[10px] text-red-700 font-semibold leading-tight">
+                        {l.ocorrenciaCodigo} — {l.ocorrenciaMotivo}
+                        {l.observacao && (
+                          <div className="text-[10px] font-normal text-slate-600 truncate">{l.observacao}</div>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-[10px] text-slate-500">{l.observacao || 'OK'}</span>
+                    )}
+                  </td>
                 </tr>
               ))
             )}
           </tbody>
         </table>
       </div>
+
+      <ConferenteAppShareModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        onNotify={(msg, tone) => onNotify(msg, tone)}
+      />
     </div>
   );
 }

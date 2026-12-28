@@ -10,9 +10,11 @@ import {
   ChevronsLeft,
   ChevronsRight,
   ChevronUp,
+  ClipboardCheck,
   Clock,
   Download,
   Eraser,
+  FileEdit,
   FileSpreadsheet,
   FileText,
   Filter,
@@ -24,7 +26,6 @@ import {
   Paperclip,
   Plus,
   Printer,
-  Puzzle,
   RefreshCw,
   RotateCcw,
   Search,
@@ -47,6 +48,7 @@ import {
 import {
   clampNum,
   clampStr,
+  DOC_RECEBIMENTO_META,
   exportToCsv,
   formatBRL,
   formatDateBR,
@@ -55,12 +57,15 @@ import {
   formatTimestampBR,
   generateDocId,
   generateSeqCode,
+  getDocRecebimentoStage,
   getManifestoCancelLock,
   getManifestoStartLock,
+  getViagemRecebimentoState,
   isOcorrenciaAtiva,
   MANIFESTO_STATUS_META,
   MINUTA_STATUS_META,
   todayISO,
+  ViagemDisplayStage,
 } from '../../lib/tmsUtils';
 import {
   addMinutaEventAndStatus,
@@ -160,15 +165,17 @@ function deriveSmpStatus(m: Manifesto): SmpStatus {
   return 'pendente';
 }
 
-function renderStatusIcon(status: ManifestoStatus) {
-  switch (status) {
-    case 'aberto':
-      return <Puzzle className="w-4 h-4 text-[#1565C0]" />;
-    case 'em_viagem':
-      return <Truck className="w-4 h-4 text-[#DC2626]" />;
-    case 'encerrado':
+function renderStageIcon(stage: ViagemDisplayStage) {
+  switch (stage) {
+    case 'em_elaboracao':
+      return <FileEdit className="w-4 h-4 text-amber-600" />;
+    case 'em_transito':
+      return <Truck className="w-4 h-4 text-[#1565C0]" />;
+    case 'aguardando_finalizacao':
+      return <ClipboardCheck className="w-4 h-4 text-[#C2410C]" />;
+    case 'finalizada':
       return <CheckCircle2 className="w-4 h-4 text-emerald-600" />;
-    case 'cancelado':
+    case 'cancelada':
       return <Ban className="w-4 h-4 text-red-600" />;
   }
 }
@@ -565,19 +572,28 @@ export function ControleViagensScreen({
 
     const rows: CarregamentoRow[] = [];
 
+    const selectedReceb = selectedViagem
+      ? getViagemRecebimentoState(selectedViagem, data.conferenciasVolumes)
+      : null;
+
     for (const min of selectedDocs) {
       const occ = data.ocorrencias.find((o) => o.minutaId === min.id && isOcorrenciaAtiva(o.status))
         ?? data.ocorrencias.find((o) => o.minutaId === min.id);
       const hasOpenOcc = Boolean(occ && isOcorrenciaAtiva(occ.status));
       const isPendingOcc = min.status !== 'entregue' && min.status !== 'cancelada' && (min.status === 'ocorrencia' || hasOpenOcc);
+      const recStage =
+        selectedViagem && selectedReceb
+          ? getDocRecebimentoStage(min, selectedViagem, selectedReceb)
+          : null;
+      const recMeta = recStage ? DOC_RECEBIMENTO_META[recStage] : null;
       const statusIcon: CarregamentoRow['statusIcon'] =
-        min.status === 'entregue'
+        min.status === 'entregue' || recStage === 'recebido'
           ? 'ok'
           : min.status === 'cancelada'
             ? 'cancel'
-            : isPendingOcc
+            : isPendingOcc || recStage === 'em_recebimento'
               ? 'warn'
-              : min.status === 'em_transito' || min.status === 'saiu_entrega'
+              : min.status === 'em_transito' || min.status === 'saiu_entrega' || recStage === 'aguardando_recebimento'
                 ? 'transit'
                 : 'pending';
       const nfText = min.numeroNfe || min.awb || '—';
@@ -594,8 +610,16 @@ export function ControleViagensScreen({
         dataDoc: formatTimestampBR(min.createdAt) || formatDateBR(min.previsaoEntrega),
         notas: nfText,
         previsaoEntrega: formatDateBR(min.previsaoEntrega),
-        statusLabel: isPendingOcc ? 'Pendente (Ocorrência)' : MINUTA_STATUS_META[min.status].label,
-        statusColor: isPendingOcc ? 'text-amber-800' : MINUTA_STATUS_META[min.status].colorClass,
+        statusLabel: isPendingOcc
+          ? 'Pendente (Ocorrência)'
+          : recMeta
+            ? recMeta.label
+            : MINUTA_STATUS_META[min.status].label,
+        statusColor: isPendingOcc
+          ? 'text-amber-800'
+          : recMeta
+            ? recMeta.colorClass
+            : MINUTA_STATUS_META[min.status].colorClass,
         tipoDocumento: min.modal === 'aereo' ? 'CT-e Aéreo' : 'CT-e',
         destino: min.destino || '—',
         remetente: min.remetente || '—',
@@ -664,7 +688,7 @@ export function ControleViagensScreen({
         r.tipoDocumento.toLowerCase().includes(q) ||
         r.destino.toLowerCase().includes(q),
     );
-  }, [selectedDocs, selectedColetas, data.ocorrencias, docSearchQuery]);
+  }, [selectedDocs, selectedColetas, selectedViagem, data.ocorrencias, data.conferenciasVolumes, docSearchQuery]);
 
   const carregamentoTotals = useMemo(() => {
     const ativos = selectedCarregamentoRows.filter((r) => r.active);
@@ -863,6 +887,72 @@ export function ControleViagensScreen({
     onNotify(`Coleta ${coleta.numero} removida da viagem ${m.numero}.`);
   };
 
+  const handleReceiveVehicle = async (m: Manifesto) => {
+    const safeOperator = (operatorName || 'Operador').trim();
+    const conferenteNome = clampStr(safeOperator.length >= 2 ? safeOperator : 'Operador', 120);
+    setBusy(true);
+    try {
+      await createRecord('conferencias_volumes', generateDocId('CONF'), uid, {
+        tipo: 'recebimento',
+        origem: 'painel_web',
+        conferenteNome,
+        doca: 'Recebimento 01',
+        minutaNumero: clampStr(m.numero, 30),
+        volumes: Math.max(0, Math.round(m.volumesTotal || 0)),
+        pesoKg: m.pesoTotalKg || 0,
+        codigoLido: clampStr(m.veiculoPlaca || m.numero, 80),
+        manifestoNumero: clampStr(m.numero, 30),
+        observacao: 'Recebimento do veículo registrado',
+        dataHora: new Date().toISOString(),
+      });
+      await onRefresh();
+      onNotify(
+        `Veículo ${m.veiculoPlaca} recebido na viagem ${m.numero}. Status alterado para Aguardando finalização e documentos em recebimento.`,
+      );
+    } catch {
+      onNotify('Erro ao registrar recebimento do veículo.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReceiveDoc = async (m: Manifesto, doc: Minuta) => {
+    const safeOperator = (operatorName || 'Operador').trim();
+    const conferenteNome = clampStr(safeOperator.length >= 2 ? safeOperator : 'Operador', 120);
+    setBusy(true);
+    try {
+      await createRecord('conferencias_volumes', generateDocId('CONF'), uid, {
+        tipo: 'recebimento',
+        origem: 'painel_web',
+        conferenteNome,
+        doca: 'Recebimento 01',
+        minutaId: doc.id,
+        minutaNumero: clampStr(doc.numero, 30),
+        numeroNfe: clampStr(doc.numeroNfe || '', 44),
+        destinatario: clampStr(doc.destinatario || '', 140),
+        destino: clampStr(doc.destino || '', 100),
+        volumes: Math.max(0, Math.round(doc.volumes || 0)),
+        pesoKg: doc.pesoKg || 0,
+        codigoLido: clampStr(doc.numero, 80),
+        manifestoNumero: clampStr(m.numero, 30),
+        observacao: 'Recebimento do documento confirmado',
+        dataHora: new Date().toISOString(),
+      });
+      await addMinutaEventAndStatus(uid, doc.id, doc.status, {
+        codigo: 'CONF_REC',
+        titulo: 'Documento recebido na filial',
+        local: `Recebimento 01 · ${m.numero}`,
+        detalhe: `Recebimento confirmado (${doc.volumes || 0} volume(s)) por ${conferenteNome}.`,
+      }).catch(() => {});
+      await onRefresh();
+      onNotify(`Documento ${doc.numero} marcado como Recebido.`);
+    } catch {
+      onNotify('Erro ao registrar recebimento do documento.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleTransbordo = async (m: Manifesto) => {
     setBusy(true);
     try {
@@ -897,7 +987,7 @@ export function ControleViagensScreen({
 
   const handleDelete = async (m: Manifesto) => {
     if (m.status !== 'aberto') {
-      onNotify('Apenas viagens em Pré-Viagem (Aberto) podem ser excluídas.', 'error');
+      onNotify('Apenas viagens em elaboração podem ser excluídas.', 'error');
       return;
     }
     setBusy(true);
@@ -973,7 +1063,7 @@ export function ControleViagensScreen({
       onNotify(
         nStatusInicial === 'em_viagem'
           ? `Viagem ${num} criada em trânsito. Alerta enviado para ${nMotorista} (${nPlaca.toUpperCase()}).`
-          : `Viagem ${num} criada (Pré-Viagem).`,
+          : `Viagem ${num} criada (Em elaboração).`,
       );
     } catch {
       onNotify('Erro ao montar viagem.', 'error');
@@ -1003,7 +1093,7 @@ export function ControleViagensScreen({
       ],
       filteredViagens.map((m) => [
         m.numero,
-        MANIFESTO_STATUS_META[m.status].label,
+        getViagemRecebimentoState(m, data.conferenciasVolumes).stageLabel,
         deriveSmpStatus(m),
         m.veiculoPlaca,
         m.motoristaNome,
@@ -1269,8 +1359,8 @@ export function ControleViagensScreen({
                 >
                   <option value="ativas">Ativas</option>
                   <option value="todas">Todas</option>
-                  <option value="aberto">Pré-Viagem</option>
-                  <option value="em_viagem">Em Trânsito</option>
+                  <option value="aberto">Em elaboração</option>
+                  <option value="em_viagem">Em trânsito</option>
                   <option value="encerrado">Finalizada</option>
                   <option value="cancelado">Cancelada</option>
                 </select>
@@ -1586,7 +1676,7 @@ export function ControleViagensScreen({
                 <div className="col-span-2 flex flex-wrap items-end gap-x-3 gap-y-1 pb-1">
                   <label className="inline-flex items-center gap-1 cursor-pointer">
                     <input type="checkbox" checked={optSomentePreViagem} onChange={(e) => setOptSomentePreViagem(e.target.checked)} className="accent-[#F26522]" />
-                    Pré-Viagem
+                    Em elaboração
                   </label>
                   <label className="inline-flex items-center gap-1 cursor-pointer">
                     <input type="checkbox" checked={optComCiot} onChange={(e) => setOptComCiot(e.target.checked)} className="accent-[#F26522]" />
@@ -1702,6 +1792,7 @@ export function ControleViagensScreen({
                     const pendingOccCount = Math.max(openOccCount, occDocCount);
                     const entCount = data.minutas.filter((d) => idSet.has(d.id) && d.status === 'entregue').length;
                     const hasOpenOccTrip = pendingOccCount > 0;
+                    const recebState = getViagemRecebimentoState(m, data.conferenciasVolumes);
                     const previsaoLabel =
                       meta?.chegadaEfetiva ||
                       (m.status === 'encerrado'
@@ -1732,12 +1823,12 @@ export function ControleViagensScreen({
                           <div className="flex items-center gap-1.5">
                             <span
                               className="inline-flex items-center justify-center bg-white/95 rounded p-0.5 shrink-0"
-                              title={hasOpenOccTrip ? 'Pendente (ocorrência em aberto)' : MANIFESTO_STATUS_META[m.status].label}
+                              title={hasOpenOccTrip ? 'Pendente (ocorrência em aberto)' : recebState.stageLabel}
                             >
                               {hasOpenOccTrip ? (
                                 <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
                               ) : (
-                                renderStatusIcon(m.status)
+                                renderStageIcon(recebState.stage)
                               )}
                             </span>
                             <button
@@ -1774,6 +1865,16 @@ export function ControleViagensScreen({
                                 }`}
                               >
                                 {entCount} bx
+                              </span>
+                            )}
+                            {(recebState.veiculoRecebido || recebState.receivedDocsCount > 0) && m.minutaIds.length > 0 && (
+                              <span
+                                title={`${recebState.receivedDocsCount} de ${m.minutaIds.length} documento(s) recebido(s)`}
+                                className={`px-1 py-0.2 rounded text-[9px] font-bold ${
+                                  isSelected ? 'bg-orange-300 text-orange-950' : 'bg-orange-100 text-[#9A3412]'
+                                }`}
+                              >
+                                {recebState.receivedDocsCount}/{m.minutaIds.length} rec.
                               </span>
                             )}
                             {pendingOccCount > 0 && (
@@ -1857,19 +1958,11 @@ export function ControleViagensScreen({
                         {/* Status */}
                         <td className="py-1.5 px-2 border-r border-black/5 align-middle whitespace-nowrap">
                           <span
-                            className={`inline-block px-1.5 py-0.5 rounded-sm text-[10px] font-bold ${
-                              isSelected
-                                ? 'bg-white/20 text-white'
-                                : m.status === 'encerrado'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : m.status === 'em_viagem'
-                                    ? 'bg-blue-100 text-blue-800'
-                                    : m.status === 'cancelado'
-                                      ? 'bg-red-100 text-red-800'
-                                      : 'bg-slate-200 text-slate-800'
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm text-[10px] font-bold ${
+                              isSelected ? 'bg-white/20 text-white' : recebState.stagePillClass
                             }`}
                           >
-                            {MANIFESTO_STATUS_META[m.status].label}
+                            {recebState.stageLabel}
                           </span>
                         </td>
 
@@ -1979,6 +2072,7 @@ export function ControleViagensScreen({
           ) : (() => {
             const meta = viagemMetaMap[selectedViagem.id] ?? {};
             const tipoAtual = getTipoViagem(selectedViagem);
+            const selReceb = getViagemRecebimentoState(selectedViagem, data.conferenciasVolumes);
             const distCalc =
               selectedViagem.kmSaida !== undefined &&
               selectedViagem.kmChegada !== undefined &&
@@ -2013,6 +2107,16 @@ export function ControleViagensScreen({
                         >
                           <Lock className="w-3 h-3" /> Docs concluídos — início bloqueado
                         </span>
+                      )}
+                      {selectedViagem.status === 'em_viagem' && !selReceb.veiculoRecebido && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleReceiveVehicle(selectedViagem)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-[#EA580C] hover:bg-[#C2410C] disabled:opacity-60 rounded-sm cursor-pointer"
+                        >
+                          <ClipboardCheck className="w-3 h-3" /> Receber Veículo
+                        </button>
                       )}
                       {selectedViagem.status === 'em_viagem' && (
                         <button type="button" onClick={() => setKmModal({ manifesto: selectedViagem, mode: 'finalizar' })} className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-sm cursor-pointer">
@@ -2059,14 +2163,12 @@ export function ControleViagensScreen({
                               value={
                                 hasOpenOccSel
                                   ? 'Pendente (Ocorrência)'
-                                  : selectedViagem.status === 'em_viagem'
-                                    ? 'Aguardando Finalização'
-                                    : MANIFESTO_STATUS_META[selectedViagem.status].label
+                                  : selReceb.stageLabel
                               }
                               className={`${compactInputCls} font-bold bg-[#EEF3F8] ${
                                 hasOpenOccSel
                                   ? 'text-amber-800'
-                                  : MANIFESTO_STATUS_META[selectedViagem.status].colorClass
+                                  : selReceb.stageColorClass
                               }`}
                             />
                           );
@@ -2142,7 +2244,7 @@ export function ControleViagensScreen({
                       <div className="flex items-center gap-3 pb-1 text-[11px]">
                         <label className="inline-flex items-center gap-1">
                           <input type="checkbox" readOnly checked={selectedViagem.status === 'aberto'} className="accent-[#1565C0]" />
-                          Pré-viagem
+                          Em elaboração
                         </label>
                         <label className="inline-flex items-center gap-1 cursor-pointer">
                           <input
@@ -2537,7 +2639,7 @@ export function ControleViagensScreen({
                   <span className="font-mono text-slate-500">{formatTimestampBR(selectedViagem.createdAt)}</span>
                 </div>
                 <div className="p-3 flex justify-between">
-                  <span><strong>Última alteração</strong> por <span className="font-mono">{shortOperator}</span> (Status: {MANIFESTO_STATUS_META[selectedViagem.status].label})</span>
+                  <span><strong>Última alteração</strong> por <span className="font-mono">{shortOperator}</span> (Status: {getViagemRecebimentoState(selectedViagem, data.conferenciasVolumes).stageLabel})</span>
                   <span className="font-mono text-slate-500">{formatTimestampBR(selectedViagem.updatedAt)}</span>
                 </div>
                 <div className="p-3 flex justify-between">
@@ -2759,10 +2861,13 @@ export function ControleViagensScreen({
       <div className="bg-[#E6EDF5] border-t border-[#B8C5D3] px-3 py-2 space-y-1 text-[10px] text-[#334155]">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span className="inline-flex items-center gap-1">
-            <Puzzle className="w-3.5 h-3.5 text-[#1565C0]" /> Pré-Viagem / Montada
+            <FileEdit className="w-3.5 h-3.5 text-amber-600" /> Em elaboração
           </span>
           <span className="inline-flex items-center gap-1">
-            <Truck className="w-3.5 h-3.5 text-[#DC2626]" /> Em Trânsito
+            <Truck className="w-3.5 h-3.5 text-[#1565C0]" /> Em trânsito
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <ClipboardCheck className="w-3.5 h-3.5 text-[#C2410C]" /> Aguardando finalização
           </span>
           <span className="inline-flex items-center gap-1">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Finalizada
@@ -2844,8 +2949,8 @@ export function ControleViagensScreen({
             </Field>
             <Field label="Status inicial">
               <select value={nStatusInicial} onChange={(e) => setNStatusInicial(e.target.value as 'aberto' | 'em_viagem')} className={inputCls}>
-                <option value="aberto">Pré-Viagem / Montada</option>
-                <option value="em_viagem">Em Trânsito</option>
+                <option value="aberto">Em elaboração</option>
+                <option value="em_viagem">Em trânsito</option>
               </select>
             </Field>
             <Field label="CIOT (aprova SMP automaticamente)">
@@ -2919,6 +3024,7 @@ export function ControleViagensScreen({
         minutas={data.minutas}
         coletas={data.coletas}
         ocorrencias={data.ocorrencias}
+        conferenciasVolumes={data.conferenciasVolumes}
         vehicle={
           docsModalManifesto
             ? data.vehicles.find(
@@ -2931,6 +3037,8 @@ export function ControleViagensScreen({
         onClose={() => setDocsModalId(null)}
         onPrintManifesto={(m) => setPrintManifesto(m)}
         onPrintLabels={(min) => setLabelsMinuta(min)}
+        onReceiveVehicle={handleReceiveVehicle}
+        onReceiveDocument={handleReceiveDoc}
         onAddDocument={handleAddDocToTrip}
         onRemoveDocument={handleRemoveDocFromTrip}
         onAddColeta={handleAddColetaToTrip}

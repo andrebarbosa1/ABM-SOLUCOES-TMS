@@ -594,6 +594,33 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "tipo", "origem", "evento", "status", "tentativas", "mensagem", "createdAt"]
+    },
+    "ConferenciaVolume": {
+      "title": "ConferenciaVolume",
+      "description": "Leituras de volumes (recebimento, despacho, carregamento, descarga e ocorrências) feitas no App do Conferente ou no painel web.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tipo": { "type": "string", "enum": ["recebimento", "despacho", "carregamento", "descarga", "ocorrencia"] },
+        "origem": { "type": "string", "enum": ["app_conferente", "painel_web"] },
+        "conferenteNome": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "doca": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "minutaId": { "type": "string", "maxLength": 128 },
+        "minutaNumero": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "numeroNfe": { "type": "string", "maxLength": 44 },
+        "destinatario": { "type": "string", "maxLength": 140 },
+        "destino": { "type": "string", "maxLength": 100 },
+        "volumes": { "type": "number" },
+        "pesoKg": { "type": "number" },
+        "codigoLido": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "manifestoNumero": { "type": "string", "maxLength": 30 },
+        "ocorrenciaCodigo": { "type": "string", "maxLength": 12 },
+        "ocorrenciaMotivo": { "type": "string", "maxLength": 120 },
+        "observacao": { "type": "string", "maxLength": 400 },
+        "dataHora": { "type": "string", "minLength": 8, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "tipo", "origem", "conferenteNome", "doca", "minutaNumero", "volumes", "codigoLido", "dataHora", "createdAt"]
     }
   },
   "firestore": {
@@ -688,6 +715,10 @@
     "/integracoes_logs/{logId}": {
       "schema": { "$ref": "#/entities/IntegracaoLog" },
       "description": "Logs e tentativas de integração e exportação EDI (tela 800)."
+    },
+    "/conferencias_volumes/{confId}": {
+      "schema": { "$ref": "#/entities/ConferenciaVolume" },
+      "description": "Leituras de recebimento, despacho, carregamento, descarga e ocorrências de volumes (App Conferente #710 e Gestão de Volumes)."
     }
   }
 }

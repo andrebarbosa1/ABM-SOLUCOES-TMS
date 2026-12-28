@@ -29,6 +29,7 @@ import {
   PesquisarEtiquetasView,
   ProcessosVolumesView,
 } from './GestaoVolumesViews';
+import { AppConferenteScreen } from '../screens/AppConferenteScreen';
 import { OperacionalGroupKey, OperacionalTopNav } from './OperacionalTopNav';
 
 interface ActiveSubView {
@@ -341,6 +342,17 @@ export function OperacionalHub({
           />
         );
       }
+      if (code === '314') {
+        return (
+          <AppConferenteScreen
+            uid={uid}
+            data={data}
+            operatorName={operatorName}
+            onRefresh={onRefresh}
+            onNotify={onNotify}
+          />
+        );
+      }
       return (
         <ProcessosVolumesView
           uid={uid}
@@ -351,6 +363,10 @@ export function OperacionalHub({
           onOpenDescarga={() =>
             setActive({ group: 'volumes', code: '311', label: '311 - Descarga' })
           }
+          onOpenAppConferente={() =>
+            setActive({ group: 'volumes', code: '314', label: '314 - App do Conferente (Mobile)' })
+          }
+          onRefresh={onRefresh}
           onNotify={onNotify}
         />
       );

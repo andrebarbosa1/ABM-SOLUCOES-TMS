@@ -27,6 +27,7 @@ export const ALL_SCREEN_CODES: ScreenCode[] = [
   '620',
   '630',
   '700',
+  '710',
   '800',
   '900',
   '910',
@@ -52,7 +53,7 @@ export const ROLE_META: Record<
     label: 'Operacional',
     description: 'Minutas, CT-e, coletas, manifestos, viagens, rastreamento e cadastros básicos.',
     colorClass: 'bg-orange-50 text-[#C2410C] border-orange-300',
-    defaultScreens: ['001', '126', '127', '129', '130', '131', '140', '382', '400', '410', '437', '450', '510'],
+    defaultScreens: ['001', '126', '127', '129', '130', '131', '140', '382', '400', '410', '437', '450', '510', '710'],
   },
   comercial: {
     label: 'Comercial / CRM',

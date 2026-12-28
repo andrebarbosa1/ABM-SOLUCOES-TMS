@@ -1,6 +1,7 @@
 import {
   Coleta,
   ColetaStatus,
+  ConferenciaVolume,
   CotacaoStatus,
   FinanceiroStatus,
   Manifesto,
@@ -217,6 +218,14 @@ export const SCREENS: ScreenMeta[] = [
     keywords: 'app motorista mobile celular entrega coleta assinatura gps canhoto pod rota',
   },
   {
+    code: '710',
+    module: 'Operacional',
+    label: 'App do Conferente (Volumes)',
+    shortLabel: 'App Conferente',
+    description: 'Aplicativo mobile para conferentes biparem recebimentos, despachos e ocorrências de volumes com identificação do operador.',
+    keywords: 'app conferente volumes recebimento despacho bipagem doca etiqueta ocorrencia',
+  },
+  {
     code: '800',
     module: 'Integrações',
     label: 'Central de Integrações',
@@ -303,11 +312,149 @@ export const COLETA_STATUS_META: Record<ColetaStatus, { label: string; colorClas
 };
 
 export const MANIFESTO_STATUS_META: Record<ManifestoStatus, { label: string; colorClass: string }> = {
-  aberto: { label: 'Aberto', colorClass: 'text-slate-700' },
-  em_viagem: { label: 'Em viagem', colorClass: 'text-blue-700' },
+  aberto: { label: 'Em elaboração', colorClass: 'text-amber-800' },
+  em_viagem: { label: 'Em trânsito', colorClass: 'text-blue-700' },
   encerrado: { label: 'Encerrado', colorClass: 'text-emerald-700' },
   cancelado: { label: 'Cancelado', colorClass: 'text-red-700' },
 };
+
+export type ViagemDisplayStage =
+  | 'em_elaboracao'
+  | 'em_transito'
+  | 'aguardando_finalizacao'
+  | 'finalizada'
+  | 'cancelada';
+
+export type DocRecebimentoStage =
+  | 'aguardando_recebimento'
+  | 'em_recebimento'
+  | 'recebido'
+  | null;
+
+export const VIAGEM_STAGE_META: Record<
+  ViagemDisplayStage,
+  { label: string; colorClass: string; badgeClass: string; pillClass: string }
+> = {
+  em_elaboracao: {
+    label: 'Em elaboração',
+    colorClass: 'text-amber-800',
+    badgeClass: 'bg-amber-50 text-amber-900 border-amber-300',
+    pillClass: 'bg-amber-100 text-amber-900',
+  },
+  em_transito: {
+    label: 'Em trânsito',
+    colorClass: 'text-[#1565C0]',
+    badgeClass: 'bg-blue-50 text-[#1565C0] border-blue-300',
+    pillClass: 'bg-blue-100 text-blue-800',
+  },
+  aguardando_finalizacao: {
+    label: 'Aguardando finalização',
+    colorClass: 'text-[#C2410C]',
+    badgeClass: 'bg-orange-50 text-[#9A3412] border-orange-300',
+    pillClass: 'bg-orange-100 text-[#9A3412]',
+  },
+  finalizada: {
+    label: 'Encerrado',
+    colorClass: 'text-emerald-700',
+    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+    pillClass: 'bg-emerald-100 text-emerald-800',
+  },
+  cancelada: {
+    label: 'Cancelado',
+    colorClass: 'text-red-700',
+    badgeClass: 'bg-red-50 text-red-700 border-red-300',
+    pillClass: 'bg-red-100 text-red-800',
+  },
+};
+
+export const DOC_RECEBIMENTO_META: Record<
+  Exclude<DocRecebimentoStage, null>,
+  { label: string; colorClass: string; badgeClass: string }
+> = {
+  aguardando_recebimento: {
+    label: 'Aguardando recebimento',
+    colorClass: 'text-[#1565C0]',
+    badgeClass: 'bg-blue-50 text-[#1565C0] border-blue-300',
+  },
+  em_recebimento: {
+    label: 'Em recebimento',
+    colorClass: 'text-amber-800',
+    badgeClass: 'bg-amber-50 text-amber-900 border-amber-400',
+  },
+  recebido: {
+    label: 'Recebido',
+    colorClass: 'text-emerald-700',
+    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+  },
+};
+
+export interface ViagemRecebimentoState {
+  veiculoRecebido: boolean;
+  receivedMinutaIds: Set<string>;
+  receivedDocsCount: number;
+  stage: ViagemDisplayStage;
+  stageLabel: string;
+  stageColorClass: string;
+  stageBadgeClass: string;
+  stagePillClass: string;
+}
+
+export function getViagemRecebimentoState(
+  manifesto: Manifesto,
+  conferenciasVolumes: ConferenciaVolume[] = [],
+): ViagemRecebimentoState {
+  const idSet = new Set(manifesto.minutaIds ?? []);
+  const receivedMinutaIds = new Set<string>();
+  let veiculoRecebido = false;
+
+  for (const c of conferenciasVolumes) {
+    if (c.tipo !== 'recebimento' && c.tipo !== 'descarga') continue;
+    const sameManifesto = Boolean(c.manifestoNumero && c.manifestoNumero === manifesto.numero);
+    const sameDoc = Boolean(c.minutaId && idSet.has(c.minutaId));
+    if (!sameManifesto && !sameDoc) continue;
+    veiculoRecebido = true;
+    if (c.minutaId && idSet.has(c.minutaId)) {
+      receivedMinutaIds.add(c.minutaId);
+    }
+  }
+
+  let stage: ViagemDisplayStage;
+  if (manifesto.status === 'aberto') {
+    stage = 'em_elaboracao';
+  } else if (manifesto.status === 'em_viagem') {
+    stage = veiculoRecebido ? 'aguardando_finalizacao' : 'em_transito';
+  } else if (manifesto.status === 'encerrado') {
+    stage = 'finalizada';
+  } else {
+    stage = 'cancelada';
+  }
+
+  const meta = VIAGEM_STAGE_META[stage];
+  return {
+    veiculoRecebido,
+    receivedMinutaIds,
+    receivedDocsCount: receivedMinutaIds.size,
+    stage,
+    stageLabel: meta.label,
+    stageColorClass: meta.colorClass,
+    stageBadgeClass: meta.badgeClass,
+    stagePillClass: meta.pillClass,
+  };
+}
+
+export function getDocRecebimentoStage(
+  doc: Minuta,
+  manifesto: Manifesto,
+  recebState: ViagemRecebimentoState,
+): DocRecebimentoStage {
+  if (doc.status === 'entregue' || doc.status === 'cancelada') return null;
+  if (recebState.receivedMinutaIds.has(doc.id)) return 'recebido';
+  if (recebState.veiculoRecebido) return 'em_recebimento';
+  if (manifesto.status === 'em_viagem' || doc.status === 'em_transito') {
+    return 'aguardando_recebimento';
+  }
+  return null;
+}
 
 export const COTACAO_STATUS_META: Record<CotacaoStatus, { label: string; colorClass: string; badgeClass: string }> = {
   rascunho: { label: 'Pendente (Rascunho)', colorClass: 'text-slate-700', badgeClass: 'bg-slate-100 text-slate-700 border-slate-300' },

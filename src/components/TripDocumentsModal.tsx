@@ -5,6 +5,7 @@ import {
   Camera,
   CheckCircle2,
   ClipboardCheck,
+  FileEdit,
   FileText,
   Gauge,
   Lock,
@@ -18,18 +19,28 @@ import {
   Truck,
   X,
 } from 'lucide-react';
-import { Coleta, Manifesto, Minuta, MinutaStatus, Ocorrencia, Vehicle } from '../lib/types';
+import {
+  Coleta,
+  ConferenciaVolume,
+  Manifesto,
+  Minuta,
+  MinutaStatus,
+  Ocorrencia,
+  Vehicle,
+} from '../lib/types';
 import {
   COLETA_STATUS_META,
   DOC_READ_FILTERS,
+  DOC_RECEBIMENTO_META,
   DocReadFilter,
   formatBRL,
   formatDateBR,
   formatKg,
   formatTimestampBR,
+  getDocRecebimentoStage,
   getManifestoStartLock,
+  getViagemRecebimentoState,
   isOcorrenciaAtiva,
-  MANIFESTO_STATUS_META,
   matchMinutaByBarcodeWithFilter,
   MINUTA_STATUS_META,
   OCORRENCIA_STATUS_META,
@@ -44,6 +55,7 @@ export interface TripDocumentsModalProps {
   minutas: Minuta[];
   coletas?: Coleta[];
   ocorrencias?: Ocorrencia[];
+  conferenciasVolumes?: ConferenciaVolume[];
   vehicle?: Vehicle | null;
   onClose: () => void;
   onPrintManifesto?: (manifesto: Manifesto) => void;
@@ -52,6 +64,8 @@ export interface TripDocumentsModalProps {
   onFinishTrip?: (manifesto: Manifesto) => void;
   onEstornarTrip?: (manifesto: Manifesto) => void;
   onOpenDetails?: (manifesto: Manifesto) => void;
+  onReceiveVehicle?: (manifesto: Manifesto) => Promise<void>;
+  onReceiveDocument?: (manifesto: Manifesto, doc: Minuta) => Promise<void>;
   onAddDocument?: (manifesto: Manifesto, doc: Minuta) => Promise<void>;
   onRemoveDocument?: (manifesto: Manifesto, doc: Minuta) => Promise<void>;
   onAddColeta?: (manifesto: Manifesto, coleta: Coleta) => Promise<void>;
@@ -71,24 +85,13 @@ const MINUTA_BADGE_CLASSES: Record<MinutaStatus, string> = {
   cancelada: 'bg-red-100 text-red-900 border-red-400',
 };
 
-const MANIFESTO_BADGE_CLASSES: Record<Manifesto['status'], string> = {
-  aberto: 'bg-slate-100 text-slate-800 border-slate-300',
-  em_viagem: 'bg-blue-50 text-[#1565C0] border-blue-300',
-  encerrado: 'bg-emerald-50 text-emerald-800 border-emerald-300',
-  cancelado: 'bg-red-50 text-red-700 border-red-300',
-};
-
-function formatKm(val?: number): string {
-  if (!Number.isFinite(val) || !val) return '—';
-  return `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(val)} km`;
-}
-
 export function TripDocumentsModal({
   open,
   manifesto,
   minutas,
   coletas = [],
   ocorrencias = [],
+  conferenciasVolumes = [],
   vehicle,
   onClose,
   onPrintManifesto,
@@ -97,6 +100,8 @@ export function TripDocumentsModal({
   onFinishTrip,
   onEstornarTrip,
   onOpenDetails,
+  onReceiveVehicle,
+  onReceiveDocument,
   onAddDocument,
   onRemoveDocument,
   onAddColeta,
@@ -110,6 +115,7 @@ export function TripDocumentsModal({
   const [docTypeFilter, setDocTypeFilter] = useState<DocReadFilter>('todos');
   const [scanInput, setScanInput] = useState('');
   const [scanBusy, setScanBusy] = useState(false);
+  const [receiveBusyKey, setReceiveBusyKey] = useState<string | null>(null);
   const [scanMsg, setScanMsg] = useState<{
     tone: 'ok' | 'warn' | 'err';
     text: string;
@@ -200,6 +206,7 @@ export function TripDocumentsModal({
   const hasRowActions = Boolean(
     onPrintLabels ||
       (onRemoveDocument && manifesto.status === 'aberto') ||
+      onReceiveDocument ||
       onMarkEmRota ||
       onOpenBaixa ||
       onOpenOcorrencia,
@@ -208,6 +215,7 @@ export function TripDocumentsModal({
   const canModifyDocs =
     manifesto.status === 'aberto' || manifesto.status === 'em_viagem';
   const startLock = getManifestoStartLock(manifesto, minutas);
+  const recebState = getViagemRecebimentoState(manifesto, conferenciasVolumes);
 
   const handleScanAdd = async (raw?: string) => {
     if (!onAddDocument || !canModifyDocs) return;
@@ -276,7 +284,6 @@ export function TripDocumentsModal({
     }
   };
 
-  const stMeta = MANIFESTO_STATUS_META[manifesto.status];
   const kmRodado =
     manifesto.kmSaida && manifesto.kmChegada && manifesto.kmChegada >= manifesto.kmSaida
       ? manifesto.kmChegada - manifesto.kmSaida
@@ -285,6 +292,31 @@ export function TripDocumentsModal({
     vehicle && vehicle.capacidadeKg > 0
       ? Math.min(100, Math.round((totals.pesoKg / vehicle.capacidadeKg) * 100))
       : null;
+
+  const formatKmLocal = (val?: number): string => {
+    if (!Number.isFinite(val) || !val) return '—';
+    return `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(val)} km`;
+  };
+
+  const handleTriggerReceiveVehicle = async () => {
+    if (!onReceiveVehicle) return;
+    setReceiveBusyKey('__vehicle__');
+    try {
+      await onReceiveVehicle(manifesto);
+    } finally {
+      setReceiveBusyKey(null);
+    }
+  };
+
+  const handleTriggerReceiveDoc = async (doc: Minuta) => {
+    if (!onReceiveDocument) return;
+    setReceiveBusyKey(doc.id);
+    try {
+      await onReceiveDocument(manifesto, doc);
+    } finally {
+      setReceiveBusyKey(null);
+    }
+  };
 
   return (
     <ModalShell
@@ -299,12 +331,21 @@ export function TripDocumentsModal({
         <div className="bg-[#F8FAFC] border border-[#CBD5E1] rounded p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           <div>
             <div className="text-[10px] font-bold uppercase text-slate-600">Status / Trecho</div>
-            <div className="mt-1 flex items-center gap-2 flex-wrap">
+            <div className="mt-1 flex items-center gap-1.5 flex-wrap">
               <span
-                className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-bold ${MANIFESTO_BADGE_CLASSES[manifesto.status]}`}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-bold ${recebState.stageBadgeClass}`}
               >
-                {stMeta.label}
+                {recebState.stage === 'em_elaboracao' && <FileEdit className="w-3 h-3" />}
+                {recebState.stage === 'em_transito' && <Truck className="w-3 h-3" />}
+                {recebState.stage === 'aguardando_finalizacao' && <ClipboardCheck className="w-3 h-3" />}
+                {recebState.stage === 'finalizada' && <CheckCircle2 className="w-3 h-3" />}
+                {recebState.stageLabel}
               </span>
+              {(recebState.veiculoRecebido || recebState.receivedDocsCount > 0) && docs.length > 0 && (
+                <span className="inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-bold bg-emerald-50 text-emerald-800 border-emerald-300">
+                  {recebState.receivedDocsCount}/{docs.length} recebido(s)
+                </span>
+              )}
             </div>
             <div className="text-[#111827] font-semibold mt-1 truncate" title={`${manifesto.origem} → ${manifesto.destino}`}>
               {manifesto.origem} → {manifesto.destino}
@@ -341,13 +382,13 @@ export function TripDocumentsModal({
             <div className="font-mono font-bold text-[#1565C0] mt-1 flex items-center gap-1.5">
               <Gauge className="w-3.5 h-3.5 shrink-0" />
               <span>
-                {formatKm(manifesto.kmSaida)}
-                {manifesto.kmChegada ? ` → ${formatKm(manifesto.kmChegada)}` : ''}
+                {formatKmLocal(manifesto.kmSaida)}
+                {manifesto.kmChegada ? ` → ${formatKmLocal(manifesto.kmChegada)}` : ''}
               </span>
             </div>
             {kmRodado !== null && (
               <div className="text-[11px] font-mono text-emerald-700 font-semibold">
-                Rodado: {formatKm(kmRodado)}
+                Rodado: {formatKmLocal(kmRodado)}
               </div>
             )}
           </div>
@@ -647,6 +688,8 @@ export function TripDocumentsModal({
                     const docOccs = occurrencesByMinuta.get(doc.id) ?? [];
                     const latestOcc = docOccs[0];
                     const canDriverAct = doc.status !== 'entregue' && doc.status !== 'cancelada';
+                    const recStage = getDocRecebimentoStage(doc, manifesto, recebState);
+                    const recMeta = recStage ? DOC_RECEBIMENTO_META[recStage] : null;
                     return (
                       <tr key={doc.id} className="hover:bg-[#FFF7F3] align-top">
                         <td className="py-2 px-3 font-mono font-bold text-[#1565C0] whitespace-nowrap">
@@ -677,16 +720,27 @@ export function TripDocumentsModal({
                             const hasOpenOcc = docOccs.some((o) => isOcorrenciaAtiva(o.status));
                             const isPendingOcc = doc.status === 'ocorrencia' || (hasOpenOcc && doc.status !== 'entregue');
                             return (
-                              <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold ${
-                                  isPendingOcc
-                                    ? 'bg-amber-50 text-amber-900 border-amber-400'
-                                    : MINUTA_BADGE_CLASSES[doc.status]
-                                }`}
-                              >
-                                {doc.status === 'entregue' && <Lock className="w-2.5 h-2.5" />}
-                                {isPendingOcc ? 'Pendente (Ocorrência)' : st.label}
-                              </span>
+                              <div className="flex flex-col items-start gap-1">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold ${
+                                    isPendingOcc
+                                      ? 'bg-amber-50 text-amber-900 border-amber-400'
+                                      : recMeta
+                                        ? recMeta.badgeClass
+                                        : MINUTA_BADGE_CLASSES[doc.status]
+                                  }`}
+                                >
+                                  {doc.status === 'entregue' && <Lock className="w-2.5 h-2.5" />}
+                                  {isPendingOcc ? 'Pendente (Ocorrência)' : recMeta ? recMeta.label : st.label}
+                                </span>
+                                {isPendingOcc && recMeta && (
+                                  <span
+                                    className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[9px] font-bold ${recMeta.badgeClass}`}
+                                  >
+                                    {recMeta.label}
+                                  </span>
+                                )}
+                              </div>
                             );
                           })()}
                         </td>
@@ -740,13 +794,35 @@ export function TripDocumentsModal({
                               </div>
                             )}
                             {doc.status !== 'entregue' && !latestOcc && doc.status !== 'saiu_entrega' && (
-                              <span className="text-[11px] text-slate-500">Aguardando baixa</span>
+                              <span className="text-[11px] text-slate-600">
+                                {recStage === 'recebido'
+                                  ? 'Recebido na conferência'
+                                  : recStage === 'em_recebimento'
+                                    ? 'Em recebimento — aguardando conferência'
+                                    : recStage === 'aguardando_recebimento'
+                                      ? 'Aguardando recebimento na filial'
+                                      : 'Aguardando baixa'}
+                              </span>
                             )}
                           </div>
                         </td>
                         {hasRowActions && (
                           <td className="py-2 px-3 text-center whitespace-nowrap">
                             <div className="inline-flex items-center gap-1">
+                              {canDriverAct &&
+                                manifesto.status === 'em_viagem' &&
+                                onReceiveDocument &&
+                                recStage !== 'recebido' && (
+                                  <button
+                                    type="button"
+                                    disabled={receiveBusyKey !== null}
+                                    onClick={() => void handleTriggerReceiveDoc(doc)}
+                                    title="Confirmar recebimento deste documento"
+                                    className="px-1.5 py-1 text-[10px] font-bold bg-[#EA580C] hover:bg-[#C2410C] disabled:opacity-60 text-white rounded cursor-pointer"
+                                  >
+                                    {receiveBusyKey === doc.id ? '...' : 'Receber'}
+                                  </button>
+                                )}
                               {canDriverAct && onMarkEmRota && doc.status !== 'saiu_entrega' && (
                                 <button
                                   type="button"
@@ -1042,6 +1118,19 @@ export function TripDocumentsModal({
                 Docs concluídos — início bloqueado
               </span>
             )}
+            {manifesto.status === 'em_viagem' &&
+              !recebState.veiculoRecebido &&
+              onReceiveVehicle && (
+                <button
+                  type="button"
+                  disabled={receiveBusyKey !== null}
+                  onClick={() => void handleTriggerReceiveVehicle()}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#EA580C] hover:bg-[#C2410C] disabled:opacity-60 rounded cursor-pointer"
+                >
+                  <ClipboardCheck className="w-3.5 h-3.5" />
+                  {receiveBusyKey === '__vehicle__' ? 'Registrando...' : 'Receber veículo'}
+                </button>
+              )}
             {manifesto.status === 'em_viagem' && onFinishTrip && (
               <button
                 type="button"

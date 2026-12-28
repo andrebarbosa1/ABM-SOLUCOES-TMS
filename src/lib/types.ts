@@ -25,6 +25,7 @@ export type ScreenCode =
   | '620'
   | '630'
   | '700'
+  | '710'
   | '800'
   | '900'
   | '910';
@@ -657,6 +658,38 @@ export interface IntegracaoLog {
   createdAt?: Timestamp;
 }
 
+export type ConferenciaVolumeTipo =
+  | 'recebimento'
+  | 'despacho'
+  | 'carregamento'
+  | 'descarga'
+  | 'ocorrencia';
+
+export type ConferenciaVolumeOrigem = 'app_conferente' | 'painel_web';
+
+export interface ConferenciaVolume {
+  id: string;
+  ownerId: string;
+  tipo: ConferenciaVolumeTipo;
+  origem: ConferenciaVolumeOrigem;
+  conferenteNome: string;
+  doca: string;
+  minutaId?: string;
+  minutaNumero: string;
+  numeroNfe?: string;
+  destinatario?: string;
+  destino?: string;
+  volumes: number;
+  pesoKg?: number;
+  codigoLido: string;
+  manifestoNumero?: string;
+  ocorrenciaCodigo?: string;
+  ocorrenciaMotivo?: string;
+  observacao?: string;
+  dataHora: string;
+  createdAt?: Timestamp;
+}
+
 export interface TmsDataState {
   workspace: Workspace | null;
   clients: Client[];
@@ -676,4 +709,5 @@ export interface TmsDataState {
   integracoesConectores: IntegracaoConector[];
   integracoesWebhooks: IntegracaoWebhook[];
   integracoesLogs: IntegracaoLog[];
+  conferenciasVolumes: ConferenciaVolume[];
 }

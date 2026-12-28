@@ -94,7 +94,8 @@ export const OPERACIONAL_MENUS: Array<{
       { code: '311', label: '311 - Descarga', group: 'volumes' },
       { code: '104', label: '104 - Etiquetas', group: 'volumes' },
       { code: '312', label: '312 - Pesquisar Etiquetas', group: 'volumes' },
-      { code: '313', label: '313 - Processos', group: 'volumes' },
+      { code: '313', label: '313 - Processos & Conferências', group: 'volumes' },
+      { code: '314', label: '314 - App do Conferente (Mobile)', group: 'volumes' },
     ],
   },
   {

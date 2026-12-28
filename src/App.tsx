@@ -83,6 +83,7 @@ import { ControleViagensScreen } from './components/screens/ControleViagensScree
 import { CriarViagemScreen } from './components/screens/CriarViagemScreen';
 import { OcorrenciasScreen } from './components/screens/OcorrenciasScreen';
 import { AppMotoristaScreen } from './components/screens/AppMotoristaScreen';
+import { AppConferenteScreen } from './components/screens/AppConferenteScreen';
 import { ConfiguracoesScreen } from './components/screens/ConfiguracoesScreen';
 import { UsuariosPermissoesScreen } from './components/screens/UsuariosPermissoesScreen';
 import { OperacionalHub } from './components/operacional/OperacionalHub';
@@ -117,6 +118,7 @@ const EMPTY_DATA: TmsDataState = {
   integracoesConectores: [],
   integracoesWebhooks: [],
   integracoesLogs: [],
+  conferenciasVolumes: [],
 };
 
 const COMMERCIAL_ALLOWED_CODES: ScreenCode[] = ['230', '210', '410', '126', '127'];
@@ -168,6 +170,8 @@ function getScreenIcon(code: ScreenCode, className = 'w-4 h-4') {
       return <DollarSign className={`${className} text-[#15803D]`} />;
     case '700':
       return <Smartphone className={`${className} text-[#F26522]`} />;
+    case '710':
+      return <Package className={`${className} text-[#0F2C4C]`} />;
     case '800':
       return <Plug className={`${className} text-[#0B4F9C]`} />;
     case '900':
@@ -198,7 +202,7 @@ function loadFavoritesLocal(uid: string): ScreenCode[] {
   }
 }
 
-const MDI_MODE_STORAGE_KEY = 'brudam_mdi_mode_v2';
+const MDI_MODE_STORAGE_KEY = 'brudam_mdi_mode_v3';
 
 function loadMdiModeLocal(): MdiMode {
   try {
@@ -243,15 +247,30 @@ function makeDefaultGeom(
   const ch =
     workspaceEl?.clientHeight ||
     (typeof window !== 'undefined' ? Math.max(460, window.innerHeight - 150) : 620);
+
+  // Tela inicial (Gerência) preenche o fundo; demais telas abrem sobrepostas e centralizadas
+  if (mode === 'windowed' && existingCount === 0 && code === '000') {
+    return {
+      x: 4,
+      y: 4,
+      w: Math.max(540, cw - 8),
+      h: Math.max(400, ch - 8),
+      zIndex: nextZ,
+      minimized: false,
+      maximized: false,
+    };
+  }
+
   const targetMaxW =
     code === '130' || code === '131' || code === '126' || code === '382'
-      ? 1120
-      : 1180;
-  const w = Math.max(520, Math.min(cw - 24, Math.min(targetMaxW, Math.round(cw * 0.90))));
-  const h = Math.max(440, Math.min(ch - 18, Math.min(780, Math.round(ch * 0.90))));
-  const stagger = existingCount === 0 ? 0 : ((existingCount % 5) * 14) - 14;
-  const x = Math.max(8, Math.min(Math.max(8, cw - w - 8), Math.round((cw - w) / 2) + stagger));
-  const y = Math.max(6, Math.min(Math.max(6, ch - h - 6), Math.round((ch - h) / 2) + stagger));
+      ? 1100
+      : 1140;
+  const w = Math.max(540, Math.min(cw - 72, Math.min(targetMaxW, Math.round(cw * 0.84))));
+  const h = Math.max(400, Math.min(ch - 36, Math.min(760, Math.round(ch * 0.88))));
+  const staggerIdx = Math.max(0, existingCount - 1) % 5;
+  const stagger = staggerIdx === 0 ? 0 : staggerIdx * 16 - 16;
+  const x = Math.max(18, Math.min(Math.max(18, cw - w - 18), Math.round((cw - w) / 2) + stagger));
+  const y = Math.max(14, Math.min(Math.max(14, ch - h - 14), Math.round((ch - h) / 2) + stagger));
   return {
     x,
     y,
@@ -312,6 +331,11 @@ function TmsWorkspace() {
   const isDriverStandaloneApp = useMemo(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('app') === 'motorista';
+  }, []);
+
+  const isConferenteStandaloneApp = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('app') === 'conferente';
   }, []);
 
   const isMobile = useIsMobileViewport();
@@ -668,7 +692,12 @@ function TmsWorkspace() {
           return {
             ...gPrev,
             [code]: curr
-              ? { ...curr, zIndex: nextZ, minimized: false }
+              ? {
+                  ...curr,
+                  zIndex: nextZ,
+                  minimized: false,
+                  maximized: mdiMode === 'tabbed' ? curr.maximized : false,
+                }
               : makeDefaultGeom(mdiCanvasRef.current, prev.length, nextZ, mdiMode, code),
           };
         });
@@ -977,11 +1006,15 @@ function TmsWorkspace() {
       document.title = `${branding.nomeEmpresa} - App Motorista`;
       return;
     }
+    if (isConferenteStandaloneApp) {
+      document.title = `${branding.nomeEmpresa} - App Conferente`;
+      return;
+    }
     const meta = activeScreen ? SCREENS.find((s) => s.code === activeScreen) : null;
     document.title = meta
       ? formatBrandTabTitle(branding, `${meta.label} [${meta.code}]`)
       : formatBrandTabTitle(branding, 'Área de Trabalho');
-  }, [authReady, user, branding, activeScreen, isDriverStandaloneApp, isMotoristaOnly]);
+  }, [authReady, user, branding, activeScreen, isDriverStandaloneApp, isConferenteStandaloneApp, isMotoristaOnly]);
 
   if (!authReady) {
     return (
@@ -1053,6 +1086,48 @@ function TmsWorkspace() {
             </button>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  if (isConferenteStandaloneApp) {
+    return (
+      <div className="min-h-screen bg-[#0F2C4C] text-[#0F172A]">
+        {!dataLoaded && !data.workspace ? (
+          <div className="fixed inset-0 bg-[#0F2C4C] flex items-center justify-center p-6">
+            <div className="bg-white rounded-xl px-5 py-4 text-xs font-bold text-[#0F2C4C] shadow-xl flex items-center gap-2.5">
+              <div
+                className="w-6 h-6 rounded text-white font-extrabold flex items-center justify-center"
+                style={{ backgroundColor: brandPrimary }}
+              >
+                {brandInitial}
+              </div>
+              <span>Carregando {branding.nomeEmpresa} Conferente...</span>
+            </div>
+          </div>
+        ) : (
+          <AppConferenteScreen
+            uid={effectiveOwnerId}
+            data={data}
+            operatorName={operatorDisplayName}
+            onRefresh={refreshData}
+            onNotify={notify}
+            fullscreen
+            standalone
+          />
+        )}
+        {toast && (
+          <div
+            role="status"
+            className={`fixed top-3 left-1/2 -translate-x-1/2 z-[150] px-4 py-2 rounded-lg text-xs font-bold shadow-xl border ${
+              toast.tone === 'error'
+                ? 'bg-red-700 text-white border-red-900'
+                : 'bg-[#0F2C4C] text-white border-white/20'
+            }`}
+          >
+            {toast.msg}
+          </div>
+        )}
       </div>
     );
   }
@@ -1443,6 +1518,16 @@ function TmsWorkspace() {
             onToggleFullscreen={() => setDriverFullscreen((v) => !v)}
           />
         );
+      case '710':
+        return (
+          <AppConferenteScreen
+            uid={effectiveOwnerId}
+            data={data}
+            operatorName={operatorDisplayName}
+            onRefresh={refreshData}
+            onNotify={notify}
+          />
+        );
       case '350':
         return (
           <RhHub
@@ -1598,7 +1683,8 @@ function TmsWorkspace() {
         <div className="h-[2px] bg-[#F26522]" />
 
         {/* 2. Classic Windows Desktop Menu Bar */}
-        <div className="hidden lg:flex h-[25px] brudam-menubar px-2 items-center gap-0.5 text-[11px] select-none">
+        <div className="hidden lg:flex h-[29px] brudam-menubar px-2 items-center justify-between gap-2 text-[11px] select-none relative z-[60]">
+          <div className="flex items-center gap-0.5 min-w-0">
           {visibleModules.map((mod) => {
             const items = visibleScreens.filter((s) => s.module === mod);
             const isActiveModule =
@@ -1789,10 +1875,102 @@ function TmsWorkspace() {
               </div>
             )}
           </div>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <form onSubmit={handleShortcutSubmit} className="hidden xl:flex items-center relative">
+              <Search className="w-3 h-3 text-[#45607B] absolute left-1.5 pointer-events-none" />
+              <input
+                type="text"
+                value={shortcutInput}
+                onChange={(e) => setShortcutInput(e.target.value)}
+                placeholder="#Atalho (130)"
+                className="w-28 pl-5 pr-1.5 py-0.5 h-[21px] text-[10px] bg-white text-[#0F172A] placeholder:text-slate-500 border border-[#8EA4BE] rounded-[2px] focus:outline-none focus:border-[#F26522] font-mono"
+              />
+            </form>
+
+            {/* Central de Alertas (Desktop) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  setAlertsOpen((v) => !v);
+                }}
+                title="Alertas operacionais e financeiros"
+                aria-label="Abrir alertas"
+                className="relative inline-flex items-center justify-center h-[21px] w-[24px] brudam-desk-btn rounded-[2px] cursor-pointer"
+              >
+                <Bell className="w-3 h-3 text-[#173049]" />
+                {alerts.totalCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-[2px] bg-[#D95314] text-white text-[8px] font-bold font-mono flex items-center justify-center leading-none border border-white">
+                    {alerts.totalCount > 99 ? '99+' : alerts.totalCount}
+                  </span>
+                )}
+              </button>
+
+              {alertsOpen && (
+                <div className="absolute right-0 top-full mt-1 w-80 bg-[#F6F9FC] border border-[#7E98B7] rounded-[2px] brudam-window-shadow z-[70] overflow-hidden">
+                  <div className="brudam-titlebar-active px-2.5 py-1 flex items-center justify-between text-[11px] font-bold">
+                    <span>Central de Alertas</span>
+                    <span className="font-mono text-[#173049]">{alerts.totalCount}</span>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto brudam-scroll bg-white divide-y divide-[#E4ECF5]">
+                    {alerts.items.length === 0 ? (
+                      <div className="p-4 text-xs text-[#45607B] text-center">
+                        Nenhuma pendência no momento.
+                      </div>
+                    ) : (
+                      alerts.items.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleNavigate(item.target)}
+                          className="w-full px-3 py-2 text-left hover:bg-[#E7F0FA] flex items-start gap-2 transition-colors cursor-pointer"
+                        >
+                          {item.icon === 'occ' ? (
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                          ) : item.icon === 'col' ? (
+                            <Truck className="w-3.5 h-3.5 text-[#1565C0] shrink-0 mt-0.5" />
+                          ) : (
+                            <DollarSign className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
+                          )}
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-bold text-[#0F2438] truncate">
+                              {item.title}
+                            </div>
+                            <div className="text-[10px] text-[#45607B] truncate">{item.detail}</div>
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void refreshData()}
+              disabled={loadingData}
+              title="Atualizar dados"
+              aria-label="Atualizar dados"
+              className="inline-flex items-center justify-center h-[21px] w-[24px] brudam-desk-btn rounded-[2px] cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3 h-3 text-[#173049] ${loadingData ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
         </div>
 
-        {/* 3. Classic Desktop Icon Toolbar Ribbon */}
-        <div className="brudam-toolbar px-2 py-1 flex items-center justify-between gap-2">
+        {/* Submenu horizontal do módulo ativo colado logo abaixo do menu principal */}
+        <div ref={setSubnavSlot} className="w-full relative z-50 empty:hidden" />
+
+        {/* 3. Barra auxiliar exibida apenas no mobile ou quando há atalhos favoritos */}
+        <div
+          className={`brudam-toolbar px-2 py-1 items-center justify-between gap-2 ${
+            visibleFavorites.length > 0 ? 'flex' : 'flex lg:hidden'
+          }`}
+        >
           <div className="flex items-center gap-1 overflow-x-auto brudam-scroll min-w-0">
             {visibleFavorites.map((code) => {
               const screen = SCREENS.find((s) => s.code === code);
@@ -1821,7 +1999,7 @@ function TmsWorkspace() {
             })}
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex lg:hidden items-center gap-1 shrink-0">
             <form onSubmit={handleShortcutSubmit} className="hidden sm:flex items-center relative">
               <Search className="w-3 h-3 text-[#45607B] absolute left-2 pointer-events-none" />
               <input
@@ -1829,11 +2007,11 @@ function TmsWorkspace() {
                 value={shortcutInput}
                 onChange={(e) => setShortcutInput(e.target.value)}
                 placeholder="#Atalho (ex: 130)"
-                className="w-32 xl:w-36 pl-6 pr-2 py-1 text-[11px] bg-white text-[#0F172A] placeholder:text-slate-500 border border-[#8EA4BE] rounded-[2px] focus:outline-none focus:border-[#F26522] font-mono"
+                className="w-32 pl-6 pr-2 py-1 text-[11px] bg-white text-[#0F172A] placeholder:text-slate-500 border border-[#8EA4BE] rounded-[2px] focus:outline-none focus:border-[#F26522] font-mono"
               />
             </form>
 
-            {/* Central de Alertas */}
+            {/* Central de Alertas (Mobile) */}
             <div className="relative">
               <button
                 type="button"
@@ -1905,9 +2083,6 @@ function TmsWorkspace() {
             </button>
           </div>
         </div>
-
-        {/* Submenu horizontal do módulo ativo fixado logo abaixo da barra superior */}
-        <div ref={setSubnavSlot} className="w-full relative z-50 empty:hidden" />
 
         {/* 4. Classic Brudam Folder Tab Bar (active tab uses #F5B942 gold top edge!) */}
         {(visibleOpenTabs.length > 0 || fiscalOpen) && (mdiMode === 'tabbed' || anyVisibleMaximized || fiscalGeom.maximized || isMobile) && (
@@ -2176,6 +2351,7 @@ function TmsWorkspace() {
                 geom={geom}
                 isActive={!fiscalFocused && activeScreen === code}
                 isMobile={isMobile}
+                hideWhenInactive={mdiMode === 'tabbed'}
                 workspaceRef={mdiCanvasRef}
                 onFocus={() => {
                   setFiscalFocused(false);
@@ -2205,6 +2381,7 @@ function TmsWorkspace() {
             geom={fiscalGeom}
             isActive={fiscalFocused}
             isMobile={isMobile}
+            hideWhenInactive={mdiMode === 'tabbed'}
             workspaceRef={mdiCanvasRef}
             onFocus={() => {
               zCounterRef.current += 1;

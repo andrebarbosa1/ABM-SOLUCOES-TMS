@@ -107,6 +107,11 @@
   background: linear-gradient(180deg, #FFFFFF 0%, #DCEBFC 100%);
   border-color: #4B74A1;
 }
+.brudam-win-btn-close {
+  background: linear-gradient(180deg, #FDF2F2 0%, #F5D5D7 100%);
+  border-color: #B47B80;
+  color: #8F1D22;
+}
 .brudam-win-btn-close:hover {
   background: linear-gradient(180deg, #F06C6C 0%, #D13438 100%);
   border-color: #9A1E22;
@@ -115,8 +120,13 @@
 
 .brudam-window-shadow {
   box-shadow:
-    0 12px 28px rgba(14, 30, 48, 0.34),
-    0 2px 6px rgba(14, 30, 48, 0.18);
+    0 18px 44px rgba(10, 24, 42, 0.44),
+    0 6px 16px rgba(10, 24, 42, 0.24),
+    0 0 0 1px rgba(255, 255, 255, 0.35) inset;
+}
+
+.brudam-inactive-veil {
+  background: rgba(176, 196, 220, 0.22);
 }
 
 .brudam-scroll::-webkit-scrollbar {
