@@ -249,6 +249,14 @@ export const SCREENS: ScreenMeta[] = [
     description: 'Cadastro de usuários (login e senha), cargos e liberação individual de acesso por rotina.',
     keywords: 'usuario usuarios senha login permissao permissoes cargo acesso controle rbac',
   },
+  {
+    code: '920',
+    module: 'Sistema',
+    label: 'Auditoria & Destravamento',
+    shortLabel: 'Destravamento',
+    description: 'Painel exclusivo de Admin/Gerência para destravar viagens, liberar veículos, corrigir KM, resolver ocorrências e estornar baixas.',
+    keywords: 'auditoria destravar destravamento estorno estornar bloqueada bloqueado km veiculo preso ocorrencia baixa duplicata admin gerente',
+  },
 ];
 
 export const SCREEN_MODULES = [

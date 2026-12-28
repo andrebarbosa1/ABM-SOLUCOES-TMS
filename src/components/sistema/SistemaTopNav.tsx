@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Settings, User, Users } from 'lucide-react';
+import { Settings, ShieldAlert, User, Users } from 'lucide-react';
 import { useModuleSubnavPortal } from '../ModuleSubnavContext';
 
 export type SistemaSection =
@@ -58,10 +58,12 @@ export function SistemaTopNav({
   activeSection,
   brandName,
   onSelect,
+  onOpenAuditoria,
 }: {
   activeSection: SistemaSection;
   brandName: string;
   onSelect: (next: SistemaSection) => void;
+  onOpenAuditoria?: () => void;
 }) {
   const [openMenu, setOpenMenu] = useState<'config' | 'usuarios' | null>(null);
   const navRef = useRef<HTMLDivElement | null>(null);
@@ -161,8 +163,8 @@ export function SistemaTopNav({
         )}
       </div>
 
-      {/* Right: Clientes */}
-      <div>
+      {/* Right: Clientes & Auditoria */}
+      <div className="flex items-center gap-1">
         <button
           type="button"
           onClick={() => {
@@ -176,6 +178,20 @@ export function SistemaTopNav({
           <User className="w-3.5 h-3.5 text-[#666]" />
           <span>Clientes</span>
         </button>
+        {onOpenAuditoria && (
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu(null);
+              onOpenAuditoria();
+            }}
+            className="h-[26px] px-2.5 rounded bg-[#232E36] hover:bg-[#334155] text-white inline-flex items-center gap-1.5 text-[11px] font-bold cursor-pointer transition-colors"
+            title="Abrir Auditoria & Destravamento (#920) — Admin / Gerência"
+          >
+            <ShieldAlert className="w-3.5 h-3.5 text-[#F26522]" />
+            <span>Destravamento (#920)</span>
+          </button>
+        )}
       </div>
     </div>
   );

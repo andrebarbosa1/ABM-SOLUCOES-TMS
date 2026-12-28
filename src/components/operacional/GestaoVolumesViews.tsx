@@ -13,6 +13,7 @@ import {
   QrCode,
   RefreshCw,
   Search,
+  ShieldAlert,
   Smartphone,
   Truck,
 } from 'lucide-react';
@@ -24,6 +25,7 @@ import {
   formatKg,
   formatTimestampBR,
   generateDocId,
+  isOcorrenciaAtiva,
   matchMinutaByBarcodeWithFilter,
   MINUTA_STATUS_META,
   parseNfeBarcode,
@@ -893,6 +895,19 @@ export function ProcessosVolumesView({
   const [search, setSearch] = useState('');
   const [shareOpen, setShareOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [divFilter, setDivFilter] = useState<'todas' | 'divergentes' | 'falta' | 'sobra' | 'avaria' | 'ok'>('divergentes');
+  const [occModalTrip, setOccModalTrip] = useState<{
+    manifestoNumero: string;
+    veiculoPlaca: string;
+    suggestedType: 'falta' | 'sobra' | 'avaria';
+    docs: Minuta[];
+    diff: number;
+  } | null>(null);
+  const [occMinutaId, setOccMinutaId] = useState('');
+  const [occTipo, setOccTipo] = useState<'falta' | 'sobra' | 'avaria'>('falta');
+  const [occQtd, setOccQtd] = useState('1');
+  const [occDesc, setOccDesc] = useState('');
+  const [occBusy, setOccBusy] = useState(false);
 
   const logs = useMemo(() => {
     const fromServer = (data.conferenciasVolumes ?? []).map((c) => ({
@@ -975,6 +990,207 @@ export function ProcessosVolumesView({
         .includes(q);
     });
   }, [logs, tipoFilter, origemFilter, search]);
+
+  const divergencias = useMemo(() => {
+    const minutaMap = new Map(data.minutas.map((m) => [m.id, m]));
+    const activeOccByMinuta = new Set(
+      data.ocorrencias.filter((o) => isOcorrenciaAtiva(o.status)).map((o) => o.minutaId),
+    );
+    const serverConfs = data.conferenciasVolumes ?? [];
+
+    return data.manifestos
+      .filter((m) => m.status !== 'cancelado' && m.minutaIds.length > 0)
+      .map((m) => {
+        const docs = m.minutaIds
+          .map((id) => minutaMap.get(id))
+          .filter((d): d is Minuta => Boolean(d && d.status !== 'cancelada'));
+        const idSet = new Set(docs.map((d) => d.id));
+
+        const volManifestado =
+          docs.reduce((s, d) => s + (d.volumes || 0), 0) || m.volumesTotal || 0;
+
+        let volDespachadoScan = 0;
+        let volRecebidoScan = 0;
+        let hasVehicleReceipt = false;
+        let occScanCount = 0;
+
+        for (const c of serverConfs) {
+          const sameMan = Boolean(c.manifestoNumero && c.manifestoNumero === m.numero);
+          const sameDoc = Boolean(c.minutaId && idSet.has(c.minutaId));
+          if (!sameMan && !sameDoc) continue;
+
+          if (c.tipo === 'despacho' || c.tipo === 'carregamento') {
+            if (c.minutaId) volDespachadoScan += c.volumes || 0;
+          } else if (c.tipo === 'recebimento' || c.tipo === 'descarga') {
+            hasVehicleReceipt = true;
+            if (c.minutaId) volRecebidoScan += c.volumes || 0;
+          } else if (c.tipo === 'ocorrencia') {
+            occScanCount += 1;
+          }
+        }
+
+        const occAtivasCount = docs.filter(
+          (d) => d.status === 'ocorrencia' || activeOccByMinuta.has(d.id),
+        ).length;
+        const totalOcc = Math.max(occScanCount, occAtivasCount);
+
+        const volDespachado =
+          volDespachadoScan > 0
+            ? volDespachadoScan
+            : m.status === 'em_viagem' || m.status === 'encerrado'
+              ? volManifestado
+              : 0;
+
+        const diff = hasVehicleReceipt ? volRecebidoScan - volManifestado : 0;
+
+        let situacao: 'falta' | 'sobra' | 'avaria' | 'ok' | 'pendente' = 'pendente';
+        if (totalOcc > 0) situacao = 'avaria';
+        else if (hasVehicleReceipt && diff < 0) situacao = 'falta';
+        else if (hasVehicleReceipt && diff > 0) situacao = 'sobra';
+        else if (hasVehicleReceipt && volRecebidoScan > 0 && diff === 0) situacao = 'ok';
+        else if (m.status === 'encerrado' && !hasVehicleReceipt && volManifestado > 0) situacao = 'falta';
+
+        return {
+          manifesto: m,
+          docs,
+          volManifestado,
+          volDespachado,
+          volRecebido: volRecebidoScan,
+          hasVehicleReceipt,
+          diff,
+          totalOcc,
+          situacao,
+        };
+      })
+      .sort((a, b) => {
+        const order = { avaria: 0, falta: 1, sobra: 2, pendente: 3, ok: 4 };
+        return order[a.situacao] - order[b.situacao];
+      });
+  }, [data.manifestos, data.minutas, data.ocorrencias, data.conferenciasVolumes]);
+
+  const divCounts = useMemo(() => {
+    let falta = 0;
+    let sobra = 0;
+    let avaria = 0;
+    let ok = 0;
+    for (const d of divergencias) {
+      if (d.situacao === 'falta') falta++;
+      else if (d.situacao === 'sobra') sobra++;
+      else if (d.situacao === 'avaria') avaria++;
+      else if (d.situacao === 'ok') ok++;
+    }
+    return { falta, sobra, avaria, ok, totalDiv: falta + sobra + avaria };
+  }, [divergencias]);
+
+  const filteredDivergencias = useMemo(() => {
+    return divergencias.filter((d) => {
+      if (divFilter === 'todas') return true;
+      if (divFilter === 'divergentes') {
+        return d.situacao === 'falta' || d.situacao === 'sobra' || d.situacao === 'avaria';
+      }
+      return d.situacao === divFilter;
+    });
+  }, [divergencias, divFilter]);
+
+  const openDivergenciaOccModal = (item: (typeof divergencias)[number]) => {
+    const suggested: 'falta' | 'sobra' | 'avaria' =
+      item.situacao === 'sobra' ? 'sobra' : item.situacao === 'avaria' ? 'avaria' : 'falta';
+    setOccModalTrip({
+      manifestoNumero: item.manifesto.numero,
+      veiculoPlaca: item.manifesto.veiculoPlaca,
+      suggestedType: suggested,
+      docs: item.docs,
+      diff: item.diff,
+    });
+    setOccMinutaId(item.docs[0]?.id ?? '');
+    setOccTipo(suggested);
+    setOccQtd(String(Math.max(1, Math.abs(item.diff) || 1)));
+    setOccDesc(
+      suggested === 'falta'
+        ? `Falta de volume identificada na conferência da viagem ${item.manifesto.numero} (manifestado ${item.volManifestado}, recebido ${item.volRecebido}).`
+        : suggested === 'sobra'
+          ? `Sobra de volume identificada na conferência da viagem ${item.manifesto.numero} (manifestado ${item.volManifestado}, recebido ${item.volRecebido}).`
+          : `Avaria / divergência identificada na conferência da viagem ${item.manifesto.numero}.`,
+    );
+  };
+
+  const handleConfirmDivergenciaOcc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!occModalTrip) return;
+    const targetMinuta = occModalTrip.docs.find((d) => d.id === occMinutaId);
+    if (!targetMinuta) {
+      onNotify('Selecione o documento afetado.', 'error');
+      return;
+    }
+    const metaMap = {
+      falta: { codigo: '04', motivo: 'Falta de volume na conferência' },
+      sobra: { codigo: '19', motivo: 'Sobra de volume na conferência' },
+      avaria: { codigo: '12', motivo: 'Avaria de volume na conferência' },
+    } as const;
+    const info = metaMap[occTipo];
+    const qtd = Math.max(1, Math.round(Number(occQtd) || 1));
+    const desc = clampStr(occDesc.trim() || `${info.motivo} (${qtd} vol).`, 500);
+
+    setOccBusy(true);
+    try {
+      await createRecord('conferencias_volumes', generateDocId('CONF'), uid, {
+        tipo: 'ocorrencia',
+        origem: 'painel_web',
+        conferenteNome: 'Painel Volumes',
+        doca: 'Conferência',
+        minutaId: targetMinuta.id,
+        minutaNumero: clampStr(targetMinuta.numero, 30),
+        numeroNfe: clampStr(targetMinuta.numeroNfe || '', 44),
+        destinatario: clampStr(targetMinuta.destinatario || '', 140),
+        destino: clampStr(targetMinuta.destino || '', 100),
+        volumes: qtd,
+        pesoKg: targetMinuta.pesoKg || 0,
+        codigoLido: clampStr(targetMinuta.numero, 80),
+        manifestoNumero: clampStr(occModalTrip.manifestoNumero, 30),
+        ocorrenciaCodigo: info.codigo,
+        ocorrenciaMotivo: info.motivo,
+        observacao: clampStr(desc, 400),
+        dataHora: new Date().toISOString(),
+      });
+
+      if (targetMinuta.status !== 'entregue') {
+        await createRecord('ocorrencias', generateDocId('OCC'), uid, {
+          minutaId: targetMinuta.id,
+          minutaNumero: targetMinuta.numero,
+          codigo: info.codigo,
+          motivo: info.motivo,
+          descricao: desc,
+          responsavel: 'Painel Volumes',
+          resolucao: '',
+          status: 'aberta',
+          etapaCrm: 'nova',
+          prioridade: occTipo === 'sobra' ? 'media' : 'alta',
+          clienteNome: clampStr(targetMinuta.destinatario || '', 140),
+          origem: 'interno',
+        });
+      }
+
+      await addMinutaEventAndStatus(
+        uid,
+        targetMinuta.id,
+        targetMinuta.status === 'entregue' ? 'entregue' : 'ocorrencia',
+        {
+          codigo: 'CONF_DIV',
+          titulo: info.motivo,
+          local: `Viagem ${occModalTrip.manifestoNumero}`,
+          detalhe: `${desc} (${qtd} vol).`,
+        },
+      ).catch(() => {});
+
+      setOccModalTrip(null);
+      if (onRefresh) await onRefresh();
+      onNotify(`Ocorrência de ${occTipo} aberta para ${targetMinuta.numero} e enviada ao CRM!`);
+    } catch {
+      onNotify('Erro ao abrir ocorrência de divergência.', 'error');
+    } finally {
+      setOccBusy(false);
+    }
+  };
 
   const tipoBadgeClass = (tipo: ConferenciaVolumeTipo) => {
     switch (tipo) {
@@ -1123,6 +1339,157 @@ export function ProcessosVolumesView({
         </div>
       </div>
 
+      {/* Resumo de Divergências de Volumes (Falta / Sobra / Avaria) */}
+      <div className="bg-white border border-[#94ACC7] overflow-hidden">
+        <div className="px-3 py-2 bg-[#F4F7FA] border-b border-[#B8C5D3] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 text-[#B91C1C]" />
+            <div>
+              <h3 className="text-[12px] font-bold text-[#0F2C4C]">
+                Resumo de Divergências de Volumes (Falta / Sobra / Avaria)
+              </h3>
+              <p className="text-[10px] text-slate-600">
+                Compara volumes manifestados/despachados com os recebidos e permite abrir ocorrência direta no CRM.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1 text-[10px] font-bold">
+            {([
+              ['divergentes', `Divergências (${divCounts.totalDiv})`],
+              ['falta', `Falta (${divCounts.falta})`],
+              ['sobra', `Sobra (${divCounts.sobra})`],
+              ['avaria', `Avaria (${divCounts.avaria})`],
+              ['ok', `OK (${divCounts.ok})`],
+              ['todas', `Todas (${divergencias.length})`],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setDivFilter(key)}
+                className={`px-2 py-1 border cursor-pointer ${
+                  divFilter === key
+                    ? key === 'falta' || key === 'avaria' || key === 'divergentes'
+                      ? 'bg-[#B91C1C] text-white border-[#B91C1C]'
+                      : key === 'sobra'
+                        ? 'bg-[#D97706] text-white border-[#D97706]'
+                        : key === 'ok'
+                          ? 'bg-emerald-700 text-white border-emerald-700'
+                          : 'bg-[#0F2C4C] text-white border-[#0F2C4C]'
+                    : 'bg-white text-[#222] border-[#B8B8B8] hover:bg-slate-100'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="overflow-x-auto max-h-[240px]">
+          <table className="w-full border-collapse text-[11px] min-w-[780px]">
+            <thead className="sticky top-0 bg-[#F6F2E4] border-b border-[#B0B0B0] text-[10px] font-bold">
+              <tr>
+                <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">VIAGEM / PLACA</th>
+                <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">ROTA</th>
+                <th className="px-2 py-1.5 text-right border-r border-[#D6D2C4]">MANIFESTADO</th>
+                <th className="px-2 py-1.5 text-right border-r border-[#D6D2C4]">DESPACHADO</th>
+                <th className="px-2 py-1.5 text-right border-r border-[#D6D2C4]">RECEBIDO</th>
+                <th className="px-2 py-1.5 text-right border-r border-[#D6D2C4]">DIFERENÇA</th>
+                <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">SITUAÇÃO</th>
+                <th className="px-2 py-1.5 text-center">AÇÃO CRM</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#EAEAEA]">
+              {filteredDivergencias.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-5 text-center text-slate-600 text-[11px]">
+                    {divFilter === 'divergentes'
+                      ? 'Nenhuma divergência de volume (falta, sobra ou avaria) encontrada!'
+                      : 'Nenhuma viagem encontrada para este filtro.'}
+                  </td>
+                </tr>
+              ) : (
+                filteredDivergencias.map((item) => (
+                  <tr key={item.manifesto.id} className="hover:bg-[#EBF3FB]">
+                    <td className="px-2 py-1.5 border-r border-[#EAEAEA] whitespace-nowrap">
+                      <span className="font-mono font-bold text-[#1565C0]">{item.manifesto.numero}</span>
+                      <span className="ml-1.5 font-mono text-[10px] text-slate-600">
+                        {item.manifesto.veiculoPlaca}
+                      </span>
+                    </td>
+                    <td className="px-2 py-1.5 border-r border-[#EAEAEA] max-w-[200px] truncate">
+                      {item.manifesto.origem} → {item.manifesto.destino}
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono font-semibold border-r border-[#EAEAEA]">
+                      {item.volManifestado}
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono border-r border-[#EAEAEA]">
+                      {item.volDespachado}
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono font-bold border-r border-[#EAEAEA]">
+                      {item.volRecebido}
+                    </td>
+                    <td
+                      className={`px-2 py-1.5 text-right font-mono font-bold border-r border-[#EAEAEA] ${
+                        !item.hasVehicleReceipt
+                          ? 'text-slate-400'
+                          : item.diff < 0
+                            ? 'text-red-700'
+                            : item.diff > 0
+                              ? 'text-amber-700'
+                              : 'text-emerald-700'
+                      }`}
+                    >
+                      {item.hasVehicleReceipt ? (item.diff > 0 ? `+${item.diff}` : item.diff) : '—'}
+                    </td>
+                    <td className="px-2 py-1.5 text-center border-r border-[#EAEAEA] whitespace-nowrap">
+                      {item.situacao === 'falta' && (
+                        <span className="px-1.5 py-0.5 border border-red-300 bg-red-50 text-red-800 text-[10px] font-bold">
+                          FALTA
+                        </span>
+                      )}
+                      {item.situacao === 'sobra' && (
+                        <span className="px-1.5 py-0.5 border border-amber-400 bg-amber-50 text-amber-900 text-[10px] font-bold">
+                          SOBRA
+                        </span>
+                      )}
+                      {item.situacao === 'avaria' && (
+                        <span className="px-1.5 py-0.5 border border-red-400 bg-red-100 text-red-900 text-[10px] font-bold">
+                          AVARIA / OCOR. ({item.totalOcc})
+                        </span>
+                      )}
+                      {item.situacao === 'ok' && (
+                        <span className="px-1.5 py-0.5 border border-emerald-300 bg-emerald-50 text-emerald-800 text-[10px] font-bold">
+                          CONFERIDO OK
+                        </span>
+                      )}
+                      {item.situacao === 'pendente' && (
+                        <span className="px-1.5 py-0.5 border border-slate-300 bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                          AGUARD. CONF.
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-2 py-1.5 text-center whitespace-nowrap">
+                      {item.docs.length > 0 && item.situacao !== 'ok' ? (
+                        <button
+                          type="button"
+                          onClick={() => openDivergenciaOccModal(item)}
+                          className="px-2 py-0.5 bg-[#B91C1C] hover:bg-red-800 text-white text-[10px] font-bold cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <AlertTriangle className="w-3 h-3" />
+                          Abrir Ocor./CRM
+                        </button>
+                      ) : (
+                        <span className="text-[10px] text-slate-400">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       {/* Filtro do log */}
       <div className="bg-white border border-[#B0B0B0] p-2.5 flex flex-wrap items-center gap-2">
         <div className="relative flex-1 min-w-[200px]">
@@ -1263,6 +1630,87 @@ export function ProcessosVolumesView({
         onClose={() => setShareOpen(false)}
         onNotify={(msg, tone) => onNotify(msg, tone)}
       />
+
+      <ModalShell
+        open={Boolean(occModalTrip)}
+        onClose={() => setOccModalTrip(null)}
+        maxWidth="max-w-md"
+        title={`Abrir Ocorrência / CRM — ${occModalTrip?.manifestoNumero || ''}`}
+        subtitle={`Veículo ${occModalTrip?.veiculoPlaca || ''} · Registrará na conferência e no Kanban de CRM`}
+      >
+        {occModalTrip && (
+          <form onSubmit={handleConfirmDivergenciaOcc} className="space-y-3 text-xs">
+            <div>
+              <label className="block text-[11px] font-bold text-[#0F2C4C] mb-1">Documento (Minuta / CT-e)</label>
+              <select
+                required
+                value={occMinutaId}
+                onChange={(e) => setOccMinutaId(e.target.value)}
+                className={inpCls}
+              >
+                {occModalTrip.docs.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.numero} — {d.destinatario} ({d.volumes} vol)
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] font-bold text-[#0F2C4C] mb-1">Tipo de Divergência</label>
+                <select
+                  value={occTipo}
+                  onChange={(e) => setOccTipo(e.target.value as 'falta' | 'sobra' | 'avaria')}
+                  className={inpCls}
+                >
+                  <option value="falta">04 — Falta de volume</option>
+                  <option value="sobra">19 — Sobra de volume</option>
+                  <option value="avaria">12 — Avaria de volume</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#0F2C4C] mb-1">Qtd. Volumes</label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={occQtd}
+                  onChange={(e) => setOccQtd(e.target.value)}
+                  className={`${inpCls} font-mono`}
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-[#0F2C4C] mb-1">Descrição para o CRM</label>
+              <textarea
+                rows={3}
+                required
+                value={occDesc}
+                onChange={(e) => setOccDesc(e.target.value)}
+                className="w-full bg-white border border-[#B8B8B8] rounded-[2px] px-2 py-1.5 text-[11px] text-[#222] focus:outline-none focus:border-[#0F4C81]"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
+              <button
+                type="button"
+                disabled={occBusy}
+                onClick={() => setOccModalTrip(null)}
+                className={btnSecondaryCls}
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={occBusy}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#B91C1C] hover:bg-red-800 rounded disabled:opacity-50 cursor-pointer"
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                {occBusy ? 'Abrindo...' : 'Abrir Ocorrência no CRM'}
+              </button>
+            </div>
+          </form>
+        )}
+      </ModalShell>
     </div>
   );
 }

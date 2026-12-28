@@ -216,6 +216,7 @@ export function ConfiguracoesScreen({
         activeSection={section}
         brandName={branding.nomeEmpresa || workspace?.companyName || 'Sistema'}
         onSelect={handleSelectSection}
+        onOpenAuditoria={onNavigate ? () => onNavigate('920') : undefined}
       />
 
       <div className="p-2.5 flex-1">

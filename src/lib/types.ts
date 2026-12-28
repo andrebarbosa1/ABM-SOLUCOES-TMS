@@ -28,7 +28,8 @@ export type ScreenCode =
   | '710'
   | '800'
   | '900'
-  | '910';
+  | '910'
+  | '920';
 
 export type ModalType = 'rodoviario' | 'aereo';
 export type FreteType = 'CIF' | 'FOB';

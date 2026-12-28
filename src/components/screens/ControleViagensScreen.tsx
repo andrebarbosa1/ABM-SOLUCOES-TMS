@@ -12,6 +12,7 @@ import {
   ChevronUp,
   ClipboardCheck,
   Clock,
+  DollarSign,
   Download,
   Eraser,
   FileEdit,
@@ -19,6 +20,7 @@ import {
   FileText,
   Filter,
   FolderOpen,
+  Fuel,
   GitFork,
   Layers,
   Lock,
@@ -46,6 +48,7 @@ import {
   TmsDataState,
 } from '../../lib/types';
 import {
+  addDaysISO,
   clampNum,
   clampStr,
   DOC_RECEBIMENTO_META,
@@ -78,7 +81,7 @@ import {
 import { ManifestoPrintModal, VolumeLabelsModal } from '../BarcodeLabelsModal';
 import { EstornarViagemModal } from '../EstornarViagemModal';
 import { TripDocumentsModal } from '../TripDocumentsModal';
-import { TripKmModal } from '../TripKmModal';
+import { TripKmConfirmOptions, TripKmModal } from '../TripKmModal';
 import {
   btnPrimaryCls,
   btnSecondaryCls,
@@ -752,7 +755,87 @@ export function ControleViagensScreen({
     setOptMotoristaStatus('todos');
   };
 
-  const handleConfirmKm = async (km: number) => {
+  const computeTripFinancials = (m: Manifesto) => {
+    const idSet = new Set(m.minutaIds ?? []);
+    const docs = data.minutas.filter((d) => idSet.has(d.id) && d.status !== 'cancelada');
+    const receitaFrete = docs.reduce((s, d) => s + (d.valorFrete || 0), 0);
+    const placaNorm = normalizePlaca(m.veiculoPlaca);
+    const matchingAbast = data.abastecimentos.filter((a) => {
+      if (normalizePlaca(a.veiculoPlaca) !== placaNorm) return false;
+      if (m.dataSaida && a.data && a.data < m.dataSaida) return false;
+      return true;
+    });
+    const combustivelPlaca = matchingAbast.reduce((s, a) => s + (a.valorTotal || 0), 0);
+    const postedEntries = data.financeiro.filter(
+      (f) => f.kind === 'pagar' && f.referencia === m.numero,
+    );
+    const freteTerceiroLancado = postedEntries
+      .filter((f) => f.categoria === 'Frete Terceiro')
+      .reduce((s, f) => s + (f.valor || 0), 0);
+    const pedagioLancado = postedEntries
+      .filter((f) => f.categoria === 'Pedágio / Adiantamento')
+      .reduce((s, f) => s + (f.valor || 0), 0);
+    return {
+      receitaFrete: Number(receitaFrete.toFixed(2)),
+      freteTerceiroInicial: Number((m.freteTerceiro || 0).toFixed(2)),
+      combustivelPlaca: Number(combustivelPlaca.toFixed(2)),
+      abastecimentosCount: matchingAbast.length,
+      alreadyPosted: postedEntries.length > 0,
+      freteTerceiroLancado,
+      pedagioLancado,
+      postedCount: postedEntries.length,
+    };
+  };
+
+  const handlePostTripFinanceiro = async (params: {
+    manifesto: Manifesto;
+    freteTerceiro: number;
+    pedagioAdiantamento: number;
+    obs?: string;
+  }) => {
+    const { manifesto: m, freteTerceiro, pedagioAdiantamento, obs } = params;
+    const fin = computeTripFinancials(m);
+    if (fin.alreadyPosted) return 0;
+    let count = 0;
+    const extraObs = obs ? ` · ${obs}` : '';
+    if (freteTerceiro > 0) {
+      await createRecord('financeiro', generateDocId('FIN'), uid, {
+        numero: generateSeqCode('FRT'),
+        kind: 'pagar',
+        categoria: 'Frete Terceiro',
+        parceiro: clampStr(m.motoristaNome || `Placa ${m.veiculoPlaca}`, 140),
+        descricao: clampStr(
+          `Acerto viagem ${m.numero} (${m.origem} → ${m.destino})${extraObs}`,
+          240,
+        ),
+        referencia: clampStr(m.numero, 40),
+        vencimento: addDaysISO(7),
+        valor: clampNum(freteTerceiro, 100000000),
+        status: 'aberto',
+      });
+      count += 1;
+    }
+    if (pedagioAdiantamento > 0) {
+      await createRecord('financeiro', generateDocId('FIN'), uid, {
+        numero: generateSeqCode('PED'),
+        kind: 'pagar',
+        categoria: 'Pedágio / Adiantamento',
+        parceiro: clampStr(m.motoristaNome || `Placa ${m.veiculoPlaca}`, 140),
+        descricao: clampStr(
+          `Pedágio / Adiantamento viagem ${m.numero} (${m.veiculoPlaca})${extraObs}`,
+          240,
+        ),
+        referencia: clampStr(m.numero, 40),
+        vencimento: addDaysISO(7),
+        valor: clampNum(pedagioAdiantamento, 100000000),
+        status: 'aberto',
+      });
+      count += 1;
+    }
+    return count;
+  };
+
+  const handleConfirmKm = async (km: number, options?: TripKmConfirmOptions) => {
     if (!kmModal) return;
     const { manifesto: m, mode } = kmModal;
     if (mode === 'iniciar') {
@@ -784,12 +867,40 @@ export function ControleViagensScreen({
           status: mode === 'iniciar' ? 'em_viagem' : 'disponivel',
         }).catch(() => {});
       }
+
+      if (mode === 'finalizar' && options?.justificativaPendencia) {
+        const safeOp = (operatorName || 'Operador').trim();
+        await createRecord('conferencias_volumes', generateDocId('CONF'), uid, {
+          tipo: 'recebimento',
+          origem: 'painel_web',
+          conferenteNome: clampStr(safeOp.length >= 2 ? safeOp : 'Operador', 120),
+          doca: 'Finalização',
+          minutaNumero: clampStr(m.numero, 30),
+          volumes: Math.max(0, Math.round(m.volumesTotal || 0)),
+          pesoKg: m.pesoTotalKg || 0,
+          codigoLido: clampStr(m.veiculoPlaca || m.numero, 80),
+          manifestoNumero: clampStr(m.numero, 30),
+          observacao: clampStr(`Finalização c/ pendência: ${options.justificativaPendencia}`, 400),
+          dataHora: new Date().toISOString(),
+        }).catch(() => {});
+      }
+
+      let finCount = 0;
+      if (mode === 'finalizar' && options?.lancarFinanceiro) {
+        finCount = await handlePostTripFinanceiro({
+          manifesto: m,
+          freteTerceiro: options.freteTerceiro ?? m.freteTerceiro ?? 0,
+          pedagioAdiantamento: options.pedagioAdiantamento ?? 0,
+          obs: options.obsAcerto,
+        }).catch(() => 0);
+      }
+
       setKmModal(null);
       await onRefresh();
       onNotify(
         mode === 'iniciar'
           ? `Viagem ${m.numero} em trânsito (${km.toLocaleString('pt-BR')} km). Alerta enviado no App para ${m.motoristaNome} (Placa ${m.veiculoPlaca}).`
-          : `Viagem ${m.numero} finalizada com ${km.toLocaleString('pt-BR')} km.`,
+          : `Viagem ${m.numero} finalizada com ${km.toLocaleString('pt-BR')} km.${finCount > 0 ? ` ${finCount} lançamento(s) criado(s) no Financeiro.` : ''}`,
       );
     } catch {
       onNotify('Erro ao atualizar status/KM da viagem.', 'error');
@@ -2441,6 +2552,89 @@ export function ControleViagensScreen({
                   </div>
                 </div>
 
+                {/* Seção 2b: Acerto & Resultado Financeiro da Viagem */}
+                {(() => {
+                  const fin = computeTripFinancials(selectedViagem);
+                  const ftRef = fin.alreadyPosted ? fin.freteTerceiroLancado : fin.freteTerceiroInicial;
+                  const pedRef = fin.alreadyPosted ? fin.pedagioLancado : 0;
+                  const lucro = fin.receitaFrete - ftRef - pedRef - fin.combustivelPlaca;
+                  return (
+                    <div className="px-2.5 py-2 bg-[#EEF3F8] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                        <span className="font-bold text-[#0F2C4C] inline-flex items-center gap-1">
+                          <DollarSign className="w-3.5 h-3.5 text-[#F26522]" />
+                          Acerto Financeiro:
+                        </span>
+                        <span>
+                          Receita: <strong className="font-mono text-emerald-700">{formatBRL(fin.receitaFrete)}</strong>
+                        </span>
+                        <span>
+                          Frete Terc.: <strong className="font-mono text-slate-800">{formatBRL(ftRef)}</strong>
+                        </span>
+                        {pedRef > 0 && (
+                          <span>
+                            Pedágio/Adiant.: <strong className="font-mono text-slate-800">{formatBRL(pedRef)}</strong>
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1">
+                          <Fuel className="w-3 h-3 text-slate-500" />
+                          Combustível ({fin.abastecimentosCount}):{' '}
+                          <strong className="font-mono text-red-700">{formatBRL(fin.combustivelPlaca)}</strong>
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-mono font-bold ${
+                            lucro >= 0
+                              ? 'bg-emerald-100 text-emerald-900'
+                              : 'bg-red-100 text-red-900'
+                          }`}
+                        >
+                          Lucro Líq.: {formatBRL(lucro)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {fin.alreadyPosted ? (
+                          <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                            Lançado no Financeiro ({fin.postedCount})
+                          </span>
+                        ) : selectedViagem.status === 'encerrado' && fin.freteTerceiroInicial > 0 ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true);
+                              try {
+                                const c = await handlePostTripFinanceiro({
+                                  manifesto: selectedViagem,
+                                  freteTerceiro: fin.freteTerceiroInicial,
+                                  pedagioAdiantamento: 0,
+                                });
+                                await onRefresh();
+                                onNotify(
+                                  c > 0
+                                    ? `Acerto da viagem ${selectedViagem.numero} lançado no Financeiro!`
+                                    : 'Nenhum valor pendente para lançamento.',
+                                );
+                              } catch {
+                                onNotify('Erro ao lançar acerto no Financeiro.', 'error');
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold bg-[#F26522] hover:bg-[#D95314] text-white rounded-sm cursor-pointer disabled:opacity-60"
+                          >
+                            <DollarSign className="w-3 h-3" />
+                            Lançar no Financeiro
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-slate-600">
+                            Lançado automaticamente ao finalizar
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {/* Seção 3: Relação de Carregamento (TODOS os documentos da viagem: CT-e/Minutas + Coletas) */}
                 <div className="bg-[#DCE6F2]">
                   <div className="px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-[#B8C5D3]">
@@ -3123,6 +3317,36 @@ export function ControleViagensScreen({
                   v.placa.replace(/[^A-Z0-9]/gi, '').toUpperCase() ===
                   kmModal.manifesto.veiculoPlaca.replace(/[^A-Z0-9]/gi, '').toUpperCase(),
               ) ?? null
+            : null
+        }
+        pendingDocs={
+          kmModal && kmModal.mode === 'finalizar'
+            ? (() => {
+                const m = kmModal.manifesto;
+                const rState = getViagemRecebimentoState(m, data.conferenciasVolumes);
+                const idSet = new Set(m.minutaIds ?? []);
+                return data.minutas
+                  .filter((d) => idSet.has(d.id))
+                  .map((d) => ({
+                    doc: d,
+                    stage: getDocRecebimentoStage(d, m, rState),
+                  }))
+                  .filter(
+                    (x): x is { doc: Minuta; stage: 'aguardando_recebimento' | 'em_recebimento' } =>
+                      x.stage === 'aguardando_recebimento' || x.stage === 'em_recebimento',
+                  )
+                  .map((x) => ({
+                    id: x.doc.id,
+                    numero: x.doc.numero,
+                    destinatario: x.doc.destinatario,
+                    stageLabel: DOC_RECEBIMENTO_META[x.stage].label,
+                  }));
+              })()
+            : []
+        }
+        financialSummary={
+          kmModal && kmModal.mode === 'finalizar'
+            ? computeTripFinancials(kmModal.manifesto)
             : null
         }
         busy={busy}

@@ -26,6 +26,7 @@ import {
   Rows2,
   Search,
   Settings,
+  ShieldAlert,
   Smartphone,
   Truck,
   UserCog,
@@ -86,6 +87,7 @@ import { AppMotoristaScreen } from './components/screens/AppMotoristaScreen';
 import { AppConferenteScreen } from './components/screens/AppConferenteScreen';
 import { ConfiguracoesScreen } from './components/screens/ConfiguracoesScreen';
 import { UsuariosPermissoesScreen } from './components/screens/UsuariosPermissoesScreen';
+import { AuditoriaDestravamentoScreen } from './components/screens/AuditoriaDestravamentoScreen';
 import { OperacionalHub } from './components/operacional/OperacionalHub';
 import { FrotaHub } from './components/modulos/FrotaHub';
 import { FiscalHub } from './components/modulos/FiscalHub';
@@ -178,6 +180,8 @@ function getScreenIcon(code: ScreenCode, className = 'w-4 h-4') {
       return <Settings className={`${className} text-[#475569]`} />;
     case '910':
       return <UserCog className={`${className} text-[#1565C0]`} />;
+    case '920':
+      return <ShieldAlert className={`${className} text-[#F26522]`} />;
     default:
       return <AppWindow className={`${className} text-[#1565C0]`} />;
   }
@@ -1583,6 +1587,18 @@ function TmsWorkspace() {
             onToggleFavorite={onToggleFav}
           />
         );
+      case '920':
+        return (
+          <AuditoriaDestravamentoScreen
+            uid={effectiveOwnerId}
+            operatorName={operatorDisplayName}
+            data={data}
+            canEditDelivered={canEditDelivered}
+            onRefresh={refreshData}
+            onNotify={notify}
+            onNavigate={handleNavigate}
+          />
+        );
       default:
         return null;
     }
@@ -2339,7 +2355,7 @@ function TmsWorkspace() {
                         ? 'Financeiro'
                         : code === '350'
                           ? 'RH'
-                          : code === '900' || code === '910'
+                          : code === '900' || code === '910' || code === '920'
                             ? 'Sistema'
                             : screen.label;
             return (

@@ -31,6 +31,7 @@ export const ALL_SCREEN_CODES: ScreenCode[] = [
   '800',
   '900',
   '910',
+  '920',
 ];
 
 export const ROLE_META: Record<
