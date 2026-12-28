@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Barcode,
+  Camera,
   CheckCircle2,
   Download,
   ExternalLink,
@@ -39,6 +40,7 @@ import {
 } from '../../lib/tmsUtils';
 import { addMinutaEventAndStatus, updateRecord } from '../../lib/tmsService';
 import { Minuta, ScreenCode, TmsDataState } from '../../lib/types';
+import { BarcodeScannerModal } from '../BarcodeScannerModal';
 import { VolumeLabelsModal } from '../BarcodeLabelsModal';
 import { DactePreviewModal } from '../DactePreviewModal';
 
@@ -870,6 +872,7 @@ export function ExpedicaoDocasView({
   const [doca, setDoca] = useState('Doca 01');
   const [scanFilter, setScanFilter] = useState<DocReadFilter>('todos');
   const [barcode, setBarcode] = useState('');
+  const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
   const [registerEvent, setRegisterEvent] = useState(true);
   const [checkedIds, setCheckedIds] = useState<Record<string, string>>({});
   const [labelsMinuta, setLabelsMinuta] = useState<Minuta | null>(null);
@@ -926,9 +929,8 @@ export function ExpedicaoDocasView({
     }
   };
 
-  const handleScan = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const raw = barcode.trim();
+  const processBarcode = async (rawValue: string) => {
+    const raw = rawValue.trim();
     if (!raw) return;
 
     const result = matchMinutaByBarcodeWithFilter(activeList, raw, scanFilter);
@@ -957,6 +959,11 @@ export function ExpedicaoDocasView({
 
     setBarcode('');
     inputRef.current?.focus();
+  };
+
+  const handleScan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await processBarcode(barcode);
   };
 
   const handleExportConference = () => {
@@ -1074,6 +1081,15 @@ export function ExpedicaoDocasView({
             >
               <Barcode className="w-3.5 h-3.5" />
               Conferir
+            </button>
+            <button
+              type="button"
+              onClick={() => setCameraScannerOpen(true)}
+              title="Abrir leitor de código de barras pela câmera"
+              className="h-[26px] px-2.5 bg-white hover:bg-[#EFF6FF] border border-[#1D4ED8] text-[#1D4ED8] text-[11px] font-bold cursor-pointer inline-flex items-center gap-1 shrink-0"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              Câmera
             </button>
           </form>
         </div>
@@ -1215,6 +1231,16 @@ export function ExpedicaoDocasView({
           onClose={() => setLabelsMinuta(null)}
         />
       )}
+      <BarcodeScannerModal
+        open={cameraScannerOpen}
+        continuous
+        title={`Conferência por Câmera — ${doca}`}
+        subtitle="Bipe Minutas, CT-e ou chaves NF-e em sequência"
+        onScan={(decodedText) => {
+          void processBarcode(decodedText);
+        }}
+        onClose={() => setCameraScannerOpen(false)}
+      />
     </div>
   );
 }

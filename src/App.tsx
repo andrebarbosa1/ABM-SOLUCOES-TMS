@@ -92,6 +92,7 @@ import { GerenciaHub } from './components/modulos/GerenciaHub';
 import { FinanceiroHub } from './components/modulos/FinanceiroHub';
 import { ComercialHub } from './components/modulos/ComercialHub';
 import { CadastrosHub } from './components/modulos/CadastrosHub';
+import { RhHub } from './components/modulos/RhHub';
 import { TorreControleScreen } from './components/screens/TorreControleScreen';
 import { IntegracoesScreen } from './components/screens/IntegracoesScreen';
 
@@ -140,6 +141,8 @@ function getScreenIcon(code: ScreenCode, className = 'w-4 h-4') {
       return <Package className={`${className} text-[#1565C0]`} />;
     case '140':
       return <Radio className={`${className} text-[#0D7A5F]`} />;
+    case '350':
+      return <Users className={`${className} text-[#0F766E]`} />;
     case '382':
       return <Package className={`${className} text-[#D97706]`} />;
     case '210':
@@ -177,7 +180,7 @@ function getScreenIcon(code: ScreenCode, className = 'w-4 h-4') {
 }
 
 const MENUBAR_PRIMARY_CODES = new Set<ScreenCode>([
-  '000', '382', '140', '130', '210', '400', '437', '510', '610', '800', '900',
+  '000', '382', '140', '130', '210', '400', '437', '350', '510', '610', '800', '900',
 ]);
 
 function loadFavoritesLocal(uid: string): ScreenCode[] {
@@ -1440,6 +1443,16 @@ function TmsWorkspace() {
             onToggleFullscreen={() => setDriverFullscreen((v) => !v)}
           />
         );
+      case '350':
+        return (
+          <RhHub
+            uid={effectiveOwnerId}
+            data={data}
+            onRefresh={refreshData}
+            onNotify={notify}
+            onNavigate={handleNavigate}
+          />
+        );
       case '800':
         return (
           <IntegracoesScreen
@@ -1607,15 +1620,17 @@ function TmsWorkspace() {
                         ? (allowedScreenSet.has('400') ? '400' : items[0].code)
                         : mod === 'Frota & Cadastros'
                           ? (allowedScreenSet.has('437') ? '437' : items[0].code)
-                          : mod === 'SAC'
-                            ? (allowedScreenSet.has('510') ? '510' : items[0].code)
-                            : mod === 'Financeiro'
-                              ? (allowedScreenSet.has('610') ? '610' : items[0].code)
-                              : mod === 'Integrações'
-                                ? (allowedScreenSet.has('800') ? '800' : items[0].code)
-                                : mod === 'Sistema'
-                                  ? (allowedScreenSet.has('900') ? '900' : items[0].code)
-                                  : items[0].code;
+                          : mod === 'RH'
+                            ? (allowedScreenSet.has('350') ? '350' : items[0].code)
+                            : mod === 'SAC'
+                              ? (allowedScreenSet.has('510') ? '510' : items[0].code)
+                              : mod === 'Financeiro'
+                                ? (allowedScreenSet.has('610') ? '610' : items[0].code)
+                                : mod === 'Integrações'
+                                  ? (allowedScreenSet.has('800') ? '800' : items[0].code)
+                                  : mod === 'Sistema'
+                                    ? (allowedScreenSet.has('900') ? '900' : items[0].code)
+                                    : items[0].code;
             const displayLabel = mod === 'Frota & Cadastros' ? 'Frota' : mod;
             return (
               <React.Fragment key={mod}>
@@ -1995,6 +2010,8 @@ function TmsWorkspace() {
                             ? (allowedScreenSet.has('400') ? '400' : items[0].code)
                             : mod === 'Frota & Cadastros'
                               ? (allowedScreenSet.has('437') ? '437' : items[0].code)
+                              : mod === 'RH'
+                                ? (allowedScreenSet.has('350') ? '350' : items[0].code)
                             : mod === 'SAC'
                               ? (allowedScreenSet.has('510') ? '510' : items[0].code)
                             : mod === 'Financeiro'
@@ -2145,9 +2162,11 @@ function TmsWorkspace() {
                       ? 'Frota'
                       : code === '610' || code === '620' || code === '630'
                         ? 'Financeiro'
-                        : code === '900' || code === '910'
-                          ? 'Sistema'
-                          : screen.label;
+                        : code === '350'
+                          ? 'RH'
+                          : code === '900' || code === '910'
+                            ? 'Sistema'
+                            : screen.label;
             return (
               <MdiWindow
                 key={`win-${code}`}

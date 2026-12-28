@@ -169,6 +169,14 @@ export const SCREENS: ScreenMeta[] = [
     keywords: 'motorista condutor cnh cpf',
   },
   {
+    code: '350',
+    module: 'RH',
+    label: 'Recursos Humanos (RH)',
+    shortLabel: 'RH',
+    description: 'Gestão de colaboradores, motoristas & CNH, ponto, folha de pagamento e férias/afastamentos.',
+    keywords: 'rh recursos humanos colaboradores funcionarios folha ponto ferias afastamentos salario cnh',
+  },
+  {
     code: '510',
     module: 'SAC',
     label: 'Ocorrências de Entrega',
@@ -241,6 +249,7 @@ export const SCREEN_MODULES = [
   'Comercial',
   'Cadastro',
   'Frota & Cadastros',
+  'RH',
   'SAC',
   'Financeiro',
   'Integrações',

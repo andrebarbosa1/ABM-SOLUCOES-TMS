@@ -6,6 +6,7 @@ import {
   ChevronRight,
   ChevronLeft,
   Barcode,
+  Camera,
   ScanBarcode,
   Search,
   Loader2,
@@ -43,6 +44,7 @@ import {
   ScreenCode,
   TmsDataState,
 } from '../../lib/types';
+import { BarcodeScannerModal } from '../BarcodeScannerModal';
 import { VolumeLabelsModal } from '../BarcodeLabelsModal';
 import { DactePreviewModal } from '../DactePreviewModal';
 import {
@@ -112,6 +114,7 @@ export function EmitirMinutaScreen({
   const [emittedDoc, setEmittedDoc] = useState<Minuta | null>(null);
   const [labelsOpen, setLabelsOpen] = useState(false);
   const [barcodeInput, setBarcodeInput] = useState('');
+  const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
   const [barcodeStatus, setBarcodeStatus] = useState<{
     tone: 'ok' | 'info' | 'err';
     text: string;
@@ -683,6 +686,15 @@ export function EmitirMinutaScreen({
           >
             <ScanBarcode className="w-3.5 h-3.5" />
             Ler e preencher
+          </button>
+          <button
+            type="button"
+            onClick={() => setCameraScannerOpen(true)}
+            title="Abrir câmera para bipar código de barras da NF-e"
+            className={`${btnSecondaryCls} shrink-0 border-[#1565C0]/60 text-[#1565C0] hover:bg-blue-50`}
+          >
+            <Camera className="w-3.5 h-3.5" />
+            Câmera
           </button>
         </div>
 
@@ -1434,6 +1446,17 @@ export function EmitirMinutaScreen({
         onClose={() => setNfeModalData(null)}
         onConfirm={handleConfirmNfeLink}
         onNotify={onNotify}
+      />
+
+      <BarcodeScannerModal
+        open={cameraScannerOpen}
+        title="Bipar NF-e pela Câmera"
+        subtitle="Aponte a câmera para o código de barras da DANFE (44 dígitos)"
+        onScan={(decodedText) => {
+          setBarcodeInput(decodedText);
+          applyNfeBarcode(decodedText);
+        }}
+        onClose={() => setCameraScannerOpen(false)}
       />
     </div>
   );

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Barcode,
+  Camera,
   CheckCircle2,
   ClipboardCheck,
   FileText,
@@ -33,6 +34,7 @@ import {
   MINUTA_STATUS_META,
   OCORRENCIA_STATUS_META,
 } from '../lib/tmsUtils';
+import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { ColetaPickerModal } from './ColetaPickerModal';
 import { btnPrimaryCls, btnSecondaryCls, inputCls, ModalShell } from './UiPrimitives';
 
@@ -113,6 +115,7 @@ export function TripDocumentsModal({
     text: string;
   } | null>(null);
   const [coletaPickerOpen, setColetaPickerOpen] = useState(false);
+  const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
   const [coletaBusyId, setColetaBusyId] = useState<string | null>(null);
   const scanRef = useRef<HTMLInputElement>(null);
 
@@ -469,6 +472,16 @@ export function TripDocumentsModal({
               >
                 <ScanBarcode className="w-3.5 h-3.5" />
                 {scanBusy ? 'Lendo...' : 'Ler documento'}
+              </button>
+              <button
+                type="button"
+                disabled={scanBusy}
+                onClick={() => setCameraScannerOpen(true)}
+                title="Abrir câmera para bipar código de barras"
+                className={`${btnSecondaryCls} shrink-0 border-[#1565C0]/60 text-[#1565C0] hover:bg-blue-50`}
+              >
+                <Camera className="w-3.5 h-3.5" />
+                Câmera
               </button>
               {onAddColeta && (
                 <button
@@ -1093,6 +1106,16 @@ export function TripDocumentsModal({
           onClose={() => setColetaPickerOpen(false)}
         />
       )}
+      <BarcodeScannerModal
+        open={cameraScannerOpen}
+        continuous
+        title={`Bipar na Viagem — ${manifesto.numero}`}
+        subtitle="Aponte a câmera para Minuta, CT-e ou NF-e"
+        onScan={(decodedText) => {
+          void handleScanAdd(decodedText);
+        }}
+        onClose={() => setCameraScannerOpen(false)}
+      />
     </ModalShell>
   );
 }

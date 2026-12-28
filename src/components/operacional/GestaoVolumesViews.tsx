@@ -1,0 +1,1068 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Barcode,
+  Boxes,
+  Camera,
+  CheckCircle2,
+  Download,
+  History,
+  Printer,
+  RefreshCw,
+  Search,
+  Truck,
+} from 'lucide-react';
+import { addMinutaEventAndStatus, listMinutaEventos } from '../../lib/tmsService';
+import {
+  exportToCsv,
+  formatDateBR,
+  formatKg,
+  formatTimestampBR,
+  matchMinutaByBarcodeWithFilter,
+  MINUTA_STATUS_META,
+  parseNfeBarcode,
+  todayISO,
+} from '../../lib/tmsUtils';
+import { Minuta, MinutaEvento, TmsDataState } from '../../lib/types';
+import { BarcodeScannerModal } from '../BarcodeScannerModal';
+import { VolumeLabelsModal } from '../BarcodeLabelsModal';
+import { ModalShell, btnSecondaryCls } from '../UiPrimitives';
+
+export type VolumeOperationMode = 'carregamento' | 'descarga';
+
+interface VolumeLogEntry {
+  id: string;
+  tipo: VolumeOperationMode;
+  minutaId: string;
+  minutaNumero: string;
+  numeroNfe: string;
+  destinatario: string;
+  destino: string;
+  volumes: number;
+  pesoKg: number;
+  doca: string;
+  manifestoNumero?: string;
+  operador: string;
+  codigoLido: string;
+  dataHora: string;
+}
+
+function loadVolumeLogs(uid: string): VolumeLogEntry[] {
+  try {
+    const raw = localStorage.getItem(`tms_volume_logs_${uid}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveVolumeLogs(uid: string, logs: VolumeLogEntry[]) {
+  try {
+    localStorage.setItem(`tms_volume_logs_${uid}`, JSON.stringify(logs.slice(0, 300)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function extractVolumeCode(raw: string): string {
+  return raw.trim().toUpperCase();
+}
+
+function parseLabelMinutaMatch(minutas: Minuta[], rawInput: string): Minuta | null {
+  const clean = extractVolumeCode(rawInput);
+  if (!clean) return null;
+
+  // Suporta etiqueta individual no formato MIN-01001-V01 ou MIN-01001/01
+  const stripped = clean.replace(/[-/](?:V|VOL)?\d{1,3}$/i, '');
+  if (stripped && stripped !== clean) {
+    const byStripped = matchMinutaByBarcodeWithFilter(minutas, stripped, 'todos').doc;
+    if (byStripped) return byStripped;
+  }
+
+  return matchMinutaByBarcodeWithFilter(minutas, clean, 'todos').doc;
+}
+
+const selCls =
+  'h-[26px] w-full bg-white border border-[#B8B8B8] rounded-[2px] px-1.5 text-[11px] text-[#222] outline-none focus:border-[#1D4ED8]';
+const inpCls =
+  'h-[26px] w-full bg-white border border-[#B8B8B8] rounded-[2px] px-2 text-[11px] text-[#222] outline-none focus:border-[#1D4ED8]';
+
+// =============================================================================
+// 1 & 2. CARREGAMENTO / DESCARGA DE VOLUMES
+// =============================================================================
+export function CarregamentoDescargaView({
+  uid,
+  mode,
+  data,
+  operatorName,
+  onRefresh,
+  onNotify,
+}: {
+  uid: string;
+  mode: VolumeOperationMode;
+  data: TmsDataState;
+  operatorName?: string;
+  onRefresh: () => Promise<void>;
+  onNotify: (msg: string, tone?: 'success' | 'error' | 'ok' | 'err') => void;
+}) {
+  const isLoad = mode === 'carregamento';
+  const [selectedManifestoId, setSelectedManifestoId] = useState('');
+  const [doca, setDoca] = useState(isLoad ? 'Doca 01' : 'Doca Descarga 01');
+  const [barcode, setBarcode] = useState('');
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState(isLoad);
+  const [checkedMap, setCheckedMap] = useState<Record<string, { time: string; volCount: number }>>({});
+  const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [labelsMinuta, setLabelsMinuta] = useState<Minuta | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const selectedManifesto = useMemo(
+    () => data.manifestos.find((m) => m.id === selectedManifestoId) ?? null,
+    [data.manifestos, selectedManifestoId],
+  );
+
+  const activeList = useMemo(() => {
+    if (selectedManifesto) {
+      const idSet = new Set(selectedManifesto.minutaIds);
+      return data.minutas.filter((m) => idSet.has(m.id) && m.status !== 'cancelada');
+    }
+    return data.minutas.filter((m) =>
+      isLoad
+        ? m.status === 'emitida' || m.status === 'em_transito' || m.status === 'ocorrencia'
+        : m.status === 'em_transito' || m.status === 'saiu_entrega' || m.status === 'ocorrencia',
+    );
+  }, [data.minutas, selectedManifesto, isLoad]);
+
+  const stats = useMemo(() => {
+    const totalDocs = activeList.length;
+    const totalVol = activeList.reduce((s, m) => s + (m.volumes || 1), 0);
+    const totalPeso = activeList.reduce((s, m) => s + (m.pesoKg || 0), 0);
+    let doneDocs = 0;
+    let doneVol = 0;
+    let donePeso = 0;
+    activeList.forEach((m) => {
+      if (checkedMap[m.id]) {
+        doneDocs += 1;
+        doneVol += checkedMap[m.id].volCount;
+        donePeso += m.pesoKg || 0;
+      }
+    });
+    const pct = totalDocs > 0 ? Math.round((doneDocs / totalDocs) * 100) : 0;
+    return { totalDocs, totalVol, totalPeso, doneDocs, doneVol, donePeso, pct };
+  }, [activeList, checkedMap]);
+
+  const registerVolumeMove = async (m: Minuta, rawCode: string) => {
+    const nowTime = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const volTarget = Math.max(1, m.volumes || 1);
+    const prev = checkedMap[m.id];
+    const nextCount = prev ? Math.min(volTarget, prev.volCount + 1) : volTarget;
+
+    setCheckedMap((cur) => ({
+      ...cur,
+      [m.id]: { time: nowTime, volCount: nextCount },
+    }));
+
+    const entry: VolumeLogEntry = {
+      id: `VL-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+      tipo: mode,
+      minutaId: m.id,
+      minutaNumero: m.numero,
+      numeroNfe: m.numeroNfe,
+      destinatario: m.destinatario,
+      destino: m.destino,
+      volumes: volTarget,
+      pesoKg: m.pesoKg || 0,
+      doca,
+      manifestoNumero: selectedManifesto?.numero,
+      operador: operatorName || 'Operador',
+      codigoLido: rawCode || m.numero,
+      dataHora: new Date().toISOString(),
+    };
+    const logs = loadVolumeLogs(uid);
+    saveVolumeLogs(uid, [entry, ...logs]);
+
+    const nextStatus =
+      isLoad && updateStatus && m.status === 'emitida'
+        ? 'em_transito'
+        : !isLoad && updateStatus && m.status === 'em_transito'
+          ? 'saiu_entrega'
+          : m.status;
+
+    try {
+      await addMinutaEventAndStatus(uid, m.id, nextStatus, {
+        codigo: isLoad ? 'CARG' : 'DESC',
+        titulo: isLoad ? 'Volume carregado' : 'Volume descarregado',
+        local: `${doca}${selectedManifesto ? ` · ${selectedManifesto.numero}` : ''}`,
+        detalhe: `${isLoad ? 'Carregamento' : 'Descarga'} de ${volTarget} volume(s) (${rawCode || m.numero}) por ${operatorName || 'Operador'}.`,
+      });
+      await onRefresh();
+    } catch {
+      onNotify(
+        `${m.numero} marcado na tela, mas houve falha ao gravar histórico no servidor.`,
+        'error',
+      );
+    }
+  };
+
+  const processScan = async (rawValue: string) => {
+    const raw = rawValue.trim();
+    if (!raw) return;
+
+    const match = parseLabelMinutaMatch(activeList, raw);
+    if (!match) {
+      const parsed = parseNfeBarcode(raw);
+      const anyMatch = parseLabelMinutaMatch(data.minutas, raw);
+      const msg = anyMatch
+        ? `${anyMatch.numero} existe, mas não faz parte da fila/viagem selecionada.`
+        : parsed.isChave44
+          ? `NF-e ${parsed.numeroNfe} não localizada para ${isLoad ? 'carregamento' : 'descarga'}.`
+          : `Etiqueta/código "${raw}" não localizado nesta fila.`;
+      setFeedback({ ok: false, msg });
+      onNotify(msg, 'error');
+      setBarcode('');
+      inputRef.current?.focus();
+      return;
+    }
+
+    if (checkedMap[match.id]) {
+      const msg = `${match.numero} já foi bipado às ${checkedMap[match.id].time}.`;
+      setFeedback({ ok: true, msg });
+      onNotify(msg);
+      setBarcode('');
+      inputRef.current?.focus();
+      return;
+    }
+
+    await registerVolumeMove(match, raw);
+    const msg = `${match.numero} (${match.volumes || 1} vol) ${
+      isLoad ? 'CARREGADO' : 'DESCARREGADO'
+    } em ${doca}!`;
+    setFeedback({ ok: true, msg });
+    onNotify(msg);
+    setBarcode('');
+    inputRef.current?.focus();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await processScan(barcode);
+  };
+
+  const handleExport = () => {
+    exportToCsv(
+      `${mode}_${todayISO()}.csv`,
+      ['Processo', 'Doca', 'Manifesto', 'Minuta', 'NF-e', 'Destinatario', 'Destino', 'Volumes', 'PesoKg', 'Status'],
+      activeList.map((m) => [
+        isLoad ? 'CARREGAMENTO' : 'DESCARGA',
+        doca,
+        selectedManifesto?.numero || 'Geral',
+        m.numero,
+        m.numeroNfe,
+        m.destinatario,
+        m.destino,
+        String(m.volumes || 1),
+        String(m.pesoKg || 0),
+        checkedMap[m.id] ? `OK (${checkedMap[m.id].time})` : 'PENDENTE',
+      ]),
+    );
+    onNotify(`Planilha de ${isLoad ? 'carregamento' : 'descarga'} exportada.`);
+  };
+
+  return (
+    <div className="space-y-2.5 text-[#222] max-w-6xl mx-auto">
+      {/* Cabeçalho e controles */}
+      <div className="bg-white border border-[#94ACC7] p-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dotted border-[#94ACC7] pb-2">
+          <div className="flex items-center gap-2">
+            {isLoad ? (
+              <ArrowDownToLine className="w-4 h-4 text-[#0F2C4C]" />
+            ) : (
+              <ArrowUpFromLine className="w-4 h-4 text-[#D97706]" />
+            )}
+            <h2 className="text-[13px] font-bold text-[#0F2C4C]">
+              {isLoad
+                ? '310 - Carregamento de Volumes'
+                : '311 - Descarga de Volumes'}
+            </h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleExport}
+              className="h-[24px] px-2.5 bg-white border border-[#16A34A] text-[#15803D] text-[10px] font-bold cursor-pointer inline-flex items-center gap-1"
+            >
+              <Download className="w-3 h-3" />
+              Exportar CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => void onRefresh()}
+              className="h-[24px] px-2.5 bg-white border border-[#999] text-[#222] text-[10px] font-bold cursor-pointer inline-flex items-center gap-1"
+            >
+              <RefreshCw className="w-3 h-3" />
+              Atualizar
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+          <div className="md:col-span-4">
+            <label className="block text-[10px] font-bold mb-0.5">Manifesto / Viagem</label>
+            <select
+              value={selectedManifestoId}
+              onChange={(e) => {
+                setSelectedManifestoId(e.target.value);
+                setCheckedMap({});
+                setFeedback(null);
+              }}
+              className={selCls}
+            >
+              <option value="">
+                {isLoad ? 'Todos pendentes p/ embarque' : 'Todos em trânsito / chegada'}
+              </option>
+              {data.manifestos
+                .filter((mf) => mf.status !== 'cancelado')
+                .map((mf) => (
+                  <option key={mf.id} value={mf.id}>
+                    {mf.numero} · {mf.veiculoPlaca} ({mf.motoristaNome}) — {mf.minutaIds.length} doc(s)
+                  </option>
+                ))}
+            </select>
+          </div>
+          <div className="md:col-span-2">
+            <label className="block text-[10px] font-bold mb-0.5">Doca / Box</label>
+            <input
+              value={doca}
+              onChange={(e) => setDoca(e.target.value)}
+              className={inpCls}
+              placeholder="Doca 01"
+            />
+          </div>
+          <form onSubmit={(e) => void handleSubmit(e)} className="md:col-span-6 flex gap-1.5 items-end">
+            <div className="flex-1 min-w-0">
+              <label className="block text-[10px] font-bold mb-0.5">
+                Bipar etiqueta, minuta ou NF-e (Enter)
+              </label>
+              <input
+                ref={inputRef}
+                value={barcode}
+                onChange={(e) => setBarcode(e.target.value)}
+                placeholder="Ex.: MIN-01001, MIN-01001-V01 ou 44 díg. NF-e..."
+                className="h-[26px] w-full bg-white border-2 border-[#0F2C4C] rounded-[2px] px-2 text-[11px] font-mono outline-none"
+                autoFocus
+              />
+            </div>
+            <button
+              type="submit"
+              className="h-[26px] px-3 bg-[#0F2C4C] hover:bg-[#163A63] text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1 shrink-0"
+            >
+              <Barcode className="w-3.5 h-3.5" />
+              {isLoad ? 'Carregar' : 'Descarregar'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCameraOpen(true)}
+              className="h-[26px] px-2.5 bg-[#F26522] hover:bg-[#D95316] text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1 shrink-0"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              Câmera
+            </button>
+          </form>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={updateStatus}
+              onChange={(e) => setUpdateStatus(e.target.checked)}
+            />
+            <span>
+              {isLoad
+                ? 'Atualizar status de minutas "Emitidas" para "Em trânsito" ao carregar'
+                : 'Atualizar status de minutas "Em trânsito" para "Saiu p/ entrega" ao descarregar'}
+            </span>
+          </label>
+          {Object.keys(checkedMap).length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setCheckedMap({});
+                setFeedback(null);
+              }}
+              className="text-[10px] font-bold text-[#B91C1C] hover:underline cursor-pointer"
+            >
+              Limpar conferência da sessão
+            </button>
+          )}
+        </div>
+
+        {feedback && (
+          <div
+            className={`px-2.5 py-1.5 border text-[11px] font-semibold flex items-center gap-1.5 ${
+              feedback.ok
+                ? 'bg-emerald-50 border-emerald-500 text-emerald-900'
+                : 'bg-red-50 border-red-400 text-red-900'
+            }`}
+          >
+            {feedback.ok ? (
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>{feedback.msg}</span>
+          </div>
+        )}
+      </div>
+
+      {/* KPIs + barra de progresso */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="bg-white border border-[#94ACC7] p-2.5 border-t-4 border-t-[#0F2C4C]">
+          <div className="text-[10px] font-bold uppercase text-[#45607B]">Documentos</div>
+          <div className="text-lg font-bold font-mono text-[#0F2C4C]">
+            {stats.doneDocs} / {stats.totalDocs}
+          </div>
+        </div>
+        <div className="bg-white border border-[#94ACC7] p-2.5 border-t-4 border-t-[#15803D]">
+          <div className="text-[10px] font-bold uppercase text-[#45607B]">Volumes</div>
+          <div className="text-lg font-bold font-mono text-[#15803D]">
+            {stats.doneVol} / {stats.totalVol}
+          </div>
+        </div>
+        <div className="bg-white border border-[#94ACC7] p-2.5 border-t-4 border-t-[#D97706]">
+          <div className="text-[10px] font-bold uppercase text-[#45607B]">Peso Processado</div>
+          <div className="text-lg font-bold font-mono text-[#B45309]">
+            {formatKg(stats.donePeso)}
+          </div>
+          <div className="text-[10px] text-slate-500">de {formatKg(stats.totalPeso)}</div>
+        </div>
+        <div className="bg-white border border-[#94ACC7] p-2.5 border-t-4 border-t-[#1D4ED8]">
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase text-[#45607B]">
+            <span>Progresso</span>
+            <span className="font-mono text-[#1D4ED8]">{stats.pct}%</span>
+          </div>
+          <div className="h-3 bg-slate-200 rounded-[2px] overflow-hidden mt-2">
+            <div
+              className="h-full bg-[#1D4ED8] transition-all"
+              style={{ width: `${stats.pct}%` }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Tabela */}
+      <div className="bg-white border border-[#B0B0B0] overflow-x-auto">
+        <table className="w-full border-collapse text-[11px] min-w-[820px]">
+          <thead>
+            <tr className="bg-[#F6F2E4] border-b border-[#B0B0B0] text-[10px] font-bold">
+              <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4] w-[125px]">
+                {isLoad ? 'CARREGAMENTO' : 'DESCARGA'}
+              </th>
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">MINUTA</th>
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">NF-e</th>
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">DESTINATÁRIO</th>
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">DESTINO</th>
+              <th className="px-2 py-1.5 text-right border-r border-[#D6D2C4]">VOL</th>
+              <th className="px-2 py-1.5 text-right border-r border-[#D6D2C4]">PESO</th>
+              <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">STATUS</th>
+              <th className="px-2 py-1.5 text-center">AÇÕES</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#EAEAEA]">
+            {activeList.length === 0 ? (
+              <tr>
+                <td colSpan={9} className="py-8 text-center text-[#666]">
+                  Nenhum documento disponível nesta fila de {isLoad ? 'carregamento' : 'descarga'}.
+                </td>
+              </tr>
+            ) : (
+              activeList.map((m) => {
+                const done = checkedMap[m.id];
+                const stMeta = MINUTA_STATUS_META[m.status];
+                return (
+                  <tr
+                    key={m.id}
+                    className={done ? 'bg-emerald-50/70' : 'hover:bg-[#EBF3FB]'}
+                  >
+                    <td className="px-2 py-1.5 text-center border-r border-[#EAEAEA]">
+                      {done ? (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-emerald-100 border border-emerald-400 text-emerald-900 font-bold text-[10px]">
+                          <CheckCircle2 className="w-3 h-3" />
+                          OK {done.time}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void registerVolumeMove(m, m.numero)}
+                          className="px-2 py-0.5 bg-[#0F2C4C] hover:bg-[#163A63] text-white text-[10px] font-bold cursor-pointer"
+                        >
+                          {isLoad ? 'Carregar' : 'Descarregar'}
+                        </button>
+                      )}
+                    </td>
+                    <td className="px-2 py-1.5 font-mono font-bold text-[#1565C0] border-r border-[#EAEAEA]">
+                      {m.numero}
+                    </td>
+                    <td className="px-2 py-1.5 font-mono border-r border-[#EAEAEA] max-w-[140px] truncate" title={m.numeroNfe}>
+                      {m.numeroNfe || '—'}
+                    </td>
+                    <td className="px-2 py-1.5 border-r border-[#EAEAEA] max-w-[200px] truncate" title={m.destinatario}>
+                      {m.destinatario}
+                    </td>
+                    <td className="px-2 py-1.5 border-r border-[#EAEAEA] whitespace-nowrap">
+                      {m.destino}
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono font-bold border-r border-[#EAEAEA]">
+                      {m.volumes || 1}
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono border-r border-[#EAEAEA] whitespace-nowrap">
+                      {formatKg(m.pesoKg)}
+                    </td>
+                    <td className="px-2 py-1.5 text-center border-r border-[#EAEAEA] whitespace-nowrap">
+                      <span className={`text-[10px] font-bold ${stMeta.colorClass}`}>
+                        {stMeta.label}
+                      </span>
+                    </td>
+                    <td className="px-2 py-1.5 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setLabelsMinuta(m)}
+                        className="px-1.5 py-0.5 bg-white border border-[#0F2C4C] text-[#0F2C4C] text-[10px] font-bold cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <Printer className="w-3 h-3" />
+                        Etiquetas
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {labelsMinuta && (
+        <VolumeLabelsModal
+          open
+          minuta={labelsMinuta}
+          workspace={data.workspace}
+          onClose={() => setLabelsMinuta(null)}
+        />
+      )}
+
+      <BarcodeScannerModal
+        open={cameraOpen}
+        continuous
+        title={isLoad ? `Bipar Carregamento — ${doca}` : `Bipar Descarga — ${doca}`}
+        subtitle="Leia as etiquetas de volume ou NF-e em sequência"
+        onScan={(decodedText) => {
+          void processScan(decodedText);
+        }}
+        onClose={() => setCameraOpen(false)}
+      />
+    </div>
+  );
+}
+
+// =============================================================================
+// 4. PESQUISAR ETIQUETAS (Consulta individual por volume + câmera + histórico)
+// =============================================================================
+export function PesquisarEtiquetasView({
+  uid,
+  data,
+  onNotify,
+}: {
+  uid: string;
+  data: TmsDataState;
+  onNotify: (msg: string, tone?: 'success' | 'error' | 'ok' | 'err') => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('TODOS');
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [labelsMinuta, setLabelsMinuta] = useState<Minuta | null>(null);
+  const [historyMinuta, setHistoryMinuta] = useState<Minuta | null>(null);
+  const [events, setEvents] = useState<MinutaEvento[]>([]);
+  const [loadingEvents, setLoadingEvents] = useState(false);
+
+  const manifestoByMinuta = useMemo(() => {
+    const map = new Map<string, string>();
+    data.manifestos.forEach((mf) => {
+      mf.minutaIds.forEach((id) => {
+        if (!map.has(id)) map.set(id, `${mf.numero} (${mf.veiculoPlaca})`);
+      });
+    });
+    return map;
+  }, [data.manifestos]);
+
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list: Array<{
+      key: string;
+      etiqueta: string;
+      volIndex: number;
+      volTotal: number;
+      minuta: Minuta;
+      manifestoLabel: string;
+    }> = [];
+
+    data.minutas.forEach((m) => {
+      if (statusFilter !== 'TODOS' && m.status !== statusFilter) return;
+      const total = Math.max(1, Math.min(200, m.volumes || 1));
+      const mfLabel = manifestoByMinuta.get(m.id) || '—';
+      for (let i = 1; i <= total; i += 1) {
+        const etiqueta = `${m.numero}-V${String(i).padStart(2, '0')}`;
+        if (q) {
+          const hay = `${etiqueta} ${m.numero} ${m.numeroNfe} ${m.awb ?? ''} ${m.remetente} ${m.destinatario} ${m.destino} ${mfLabel}`.toLowerCase();
+          if (!hay.includes(q)) continue;
+        }
+        list.push({
+          key: `${m.id}-${i}`,
+          etiqueta,
+          volIndex: i,
+          volTotal: total,
+          minuta: m,
+          manifestoLabel: mfLabel,
+        });
+      }
+    });
+    return list.slice(0, 300);
+  }, [data.minutas, manifestoByMinuta, query, statusFilter]);
+
+  const openHistory = async (m: Minuta) => {
+    setHistoryMinuta(m);
+    setLoadingEvents(true);
+    try {
+      const evs = await listMinutaEventos(uid, m.id);
+      setEvents(evs);
+    } catch {
+      setEvents([]);
+      onNotify('Não foi possível carregar o histórico da etiqueta.', 'error');
+    } finally {
+      setLoadingEvents(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2.5 text-[#222] max-w-6xl mx-auto">
+      <div className="bg-white border border-[#94ACC7] p-3 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dotted border-[#94ACC7] pb-2">
+          <div className="flex items-center gap-2">
+            <Search className="w-4 h-4 text-[#0F2C4C]" />
+            <h2 className="text-[13px] font-bold text-[#0F2C4C]">
+              312 - Pesquisar Etiquetas de Volumes
+            </h2>
+          </div>
+          <span className="text-[11px] font-mono text-[#555]">
+            {rows.length} etiqueta(s) exibida(s)
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="flex-1 min-w-[220px]">
+            <label className="block text-[10px] font-bold mb-0.5">
+              Etiqueta, Minuta, NF-e, Cliente ou Destino
+            </label>
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Ex.: MIN-01001-V01, 44 dígitos NF-e, cliente..."
+              className={`${inpCls} font-mono`}
+            />
+          </div>
+          <div className="w-[150px] shrink-0">
+            <label className="block text-[10px] font-bold mb-0.5">Situação</label>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className={selCls}
+            >
+              <option value="TODOS">TODAS</option>
+              <option value="emitida">Emitida</option>
+              <option value="em_transito">Em trânsito</option>
+              <option value="saiu_entrega">Saiu p/ entrega</option>
+              <option value="entregue">Entregue</option>
+              <option value="ocorrencia">Ocorrência</option>
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCameraOpen(true)}
+            className="h-[26px] px-3 bg-[#F26522] hover:bg-[#D95316] text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1 shrink-0"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            Bipar Etiqueta
+          </button>
+        </div>
+      </div>
+
+      <div className="bg-white border border-[#B0B0B0] overflow-x-auto">
+        <table className="w-full border-collapse text-[11px] min-w-[820px]">
+          <thead>
+            <tr className="bg-[#F6F2E4] border-b border-[#B0B0B0] text-[10px] font-bold">
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">ETIQUETA</th>
+              <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">VOLUME</th>
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">MINUTA / NF-e</th>
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">DESTINATÁRIO</th>
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">DESTINO</th>
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">MANIFESTO</th>
+              <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">STATUS</th>
+              <th className="px-2 py-1.5 text-center">AÇÕES</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#EAEAEA]">
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={8} className="py-8 text-center text-[#666]">
+                  Nenhuma etiqueta encontrada para o filtro informado.
+                </td>
+              </tr>
+            ) : (
+              rows.map((r) => {
+                const stMeta = MINUTA_STATUS_META[r.minuta.status];
+                return (
+                  <tr key={r.key} className="hover:bg-[#EBF3FB]">
+                    <td className="px-2 py-1.5 font-mono font-bold text-[#0F2C4C] border-r border-[#EAEAEA] whitespace-nowrap">
+                      {r.etiqueta}
+                    </td>
+                    <td className="px-2 py-1.5 text-center font-mono border-r border-[#EAEAEA]">
+                      {r.volIndex}/{r.volTotal}
+                    </td>
+                    <td className="px-2 py-1.5 border-r border-[#EAEAEA]">
+                      <div className="font-mono font-bold text-[#1565C0]">{r.minuta.numero}</div>
+                      <div className="font-mono text-[10px] text-slate-500 truncate max-w-[140px]">
+                        NF {r.minuta.numeroNfe || '—'}
+                      </div>
+                    </td>
+                    <td className="px-2 py-1.5 border-r border-[#EAEAEA] max-w-[180px] truncate" title={r.minuta.destinatario}>
+                      {r.minuta.destinatario}
+                    </td>
+                    <td className="px-2 py-1.5 border-r border-[#EAEAEA] whitespace-nowrap">
+                      {r.minuta.destino}
+                    </td>
+                    <td className="px-2 py-1.5 font-mono text-[10px] border-r border-[#EAEAEA] whitespace-nowrap">
+                      {r.manifestoLabel}
+                    </td>
+                    <td className="px-2 py-1.5 text-center border-r border-[#EAEAEA] whitespace-nowrap">
+                      <span className={`text-[10px] font-bold ${stMeta.colorClass}`}>
+                        {stMeta.label}
+                      </span>
+                    </td>
+                    <td className="px-2 py-1.5 text-center whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void openHistory(r.minuta)}
+                          className="px-1.5 py-0.5 bg-white border border-[#94ACC7] text-[#1E3B59] text-[10px] font-bold cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <History className="w-3 h-3" />
+                          Histórico
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLabelsMinuta(r.minuta)}
+                          className="px-1.5 py-0.5 bg-white border border-[#0F2C4C] text-[#0F2C4C] text-[10px] font-bold cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <Printer className="w-3 h-3" />
+                          Imprimir
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {labelsMinuta && (
+        <VolumeLabelsModal
+          open
+          minuta={labelsMinuta}
+          workspace={data.workspace}
+          onClose={() => setLabelsMinuta(null)}
+        />
+      )}
+
+      <ModalShell
+        open={Boolean(historyMinuta)}
+        title={`Rastreamento de Volumes — ${historyMinuta?.numero || ''}`}
+        subtitle={historyMinuta?.destinatario}
+        onClose={() => setHistoryMinuta(null)}
+        maxWidth="max-w-lg"
+      >
+        {loadingEvents ? (
+          <div className="py-6 text-center text-xs text-slate-600">Carregando eventos...</div>
+        ) : events.length === 0 ? (
+          <div className="py-6 text-center text-xs text-slate-600">
+            Nenhum evento registrado ainda para esta minuta.
+          </div>
+        ) : (
+          <div className="space-y-2 max-h-[60vh] overflow-y-auto">
+            {events.map((ev) => (
+              <div key={ev.id} className="bg-white border border-[#CBD5E1] rounded p-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-[#0F2C4C]">
+                    [{ev.codigo}] {ev.titulo}
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-500">
+                    {formatTimestampBR(ev.createdAt)}
+                  </span>
+                </div>
+                {ev.local && <div className="text-[11px] text-[#1565C0] mt-0.5">{ev.local}</div>}
+                {ev.detalhe && <div className="text-[11px] text-slate-700 mt-0.5">{ev.detalhe}</div>}
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="flex justify-end pt-3">
+          <button type="button" onClick={() => setHistoryMinuta(null)} className={btnSecondaryCls}>
+            Fechar
+          </button>
+        </div>
+      </ModalShell>
+
+      <BarcodeScannerModal
+        open={cameraOpen}
+        title="Pesquisar Etiqueta pela Câmera"
+        subtitle="Bipe a etiqueta de volume, minuta ou DANFE"
+        onScan={(decodedText) => {
+          setQuery(decodedText.trim());
+          onNotify(`Filtro aplicado: ${decodedText.trim()}`);
+        }}
+        onClose={() => setCameraOpen(false)}
+      />
+    </div>
+  );
+}
+
+// =============================================================================
+// 5. PROCESSOS DE VOLUMES (Resumo operacional + log de carregamento/descarga)
+// =============================================================================
+export function ProcessosVolumesView({
+  uid,
+  data,
+  onOpenCarregamento,
+  onOpenDescarga,
+  onNotify,
+}: {
+  uid: string;
+  data: TmsDataState;
+  onOpenCarregamento: () => void;
+  onOpenDescarga: () => void;
+  onNotify: (msg: string, tone?: 'success' | 'error' | 'ok' | 'err') => void;
+}) {
+  const [tipoFilter, setTipoFilter] = useState<'todos' | VolumeOperationMode>('todos');
+  const [search, setSearch] = useState('');
+  const logs = useMemo(() => loadVolumeLogs(uid), [uid, data.minutas]);
+
+  const resumo = useMemo(() => {
+    let volEmitidos = 0;
+    let volTransito = 0;
+    let volEntrega = 0;
+    let volEntregues = 0;
+    let volOcorrencia = 0;
+    data.minutas.forEach((m) => {
+      if (m.status === 'cancelada') return;
+      const v = Math.max(1, m.volumes || 1);
+      if (m.status === 'emitida') volEmitidos += v;
+      else if (m.status === 'em_transito') volTransito += v;
+      else if (m.status === 'saiu_entrega') volEntrega += v;
+      else if (m.status === 'entregue') volEntregues += v;
+      else if (m.status === 'ocorrencia') volOcorrencia += v;
+    });
+    return { volEmitidos, volTransito, volEntrega, volEntregues, volOcorrencia };
+  }, [data.minutas]);
+
+  const filteredLogs = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return logs.filter((l) => {
+      if (tipoFilter !== 'todos' && l.tipo !== tipoFilter) return false;
+      if (!q) return true;
+      return `${l.minutaNumero} ${l.numeroNfe} ${l.destinatario} ${l.doca} ${l.manifestoNumero ?? ''} ${l.operador}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [logs, tipoFilter, search]);
+
+  return (
+    <div className="space-y-2.5 text-[#222] max-w-6xl mx-auto">
+      <div className="bg-white border border-[#94ACC7] p-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Boxes className="w-4 h-4 text-[#0F2C4C]" />
+          <h2 className="text-[13px] font-bold text-[#0F2C4C]">
+            313 - Processos de Gestão de Volumes
+          </h2>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onOpenCarregamento}
+            className="h-[26px] px-2.5 bg-[#0F2C4C] text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+          >
+            <ArrowDownToLine className="w-3.5 h-3.5" />
+            Carregamento
+          </button>
+          <button
+            type="button"
+            onClick={onOpenDescarga}
+            className="h-[26px] px-2.5 bg-[#D97706] text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+          >
+            <ArrowUpFromLine className="w-3.5 h-3.5" />
+            Descarga
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              exportToCsv(
+                `processos_volumes_${todayISO()}.csv`,
+                ['DataHora', 'Processo', 'Doca', 'Manifesto', 'Minuta', 'NF-e', 'Destinatario', 'Volumes', 'PesoKg', 'Operador'],
+                filteredLogs.map((l) => [
+                  formatDateBR(l.dataHora),
+                  l.tipo.toUpperCase(),
+                  l.doca,
+                  l.manifestoNumero || '',
+                  l.minutaNumero,
+                  l.numeroNfe,
+                  l.destinatario,
+                  String(l.volumes),
+                  String(l.pesoKg),
+                  l.operador,
+                ]),
+              );
+              onNotify('Log de processos exportado.');
+            }}
+            className="h-[26px] px-2.5 bg-white border border-[#16A34A] text-[#15803D] text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+          >
+            <Download className="w-3.5 h-3.5" />
+            CSV
+          </button>
+        </div>
+      </div>
+
+      {/* KPIs do ciclo de vida dos volumes */}
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+        <div className="bg-white border border-[#94ACC7] p-2.5 border-l-4 border-l-slate-600">
+          <div className="text-[10px] font-bold uppercase text-slate-600">Aguard. Embarque</div>
+          <div className="text-xl font-bold font-mono text-slate-800">{resumo.volEmitidos}</div>
+        </div>
+        <div className="bg-white border border-[#94ACC7] p-2.5 border-l-4 border-l-[#1D4ED8]">
+          <div className="text-[10px] font-bold uppercase text-[#1D4ED8]">Em Trânsito</div>
+          <div className="text-xl font-bold font-mono text-[#1D4ED8]">{resumo.volTransito}</div>
+        </div>
+        <div className="bg-white border border-[#94ACC7] p-2.5 border-l-4 border-l-[#EA580C]">
+          <div className="text-[10px] font-bold uppercase text-[#EA580C]">Saiu p/ Entrega</div>
+          <div className="text-xl font-bold font-mono text-[#EA580C]">{resumo.volEntrega}</div>
+        </div>
+        <div className="bg-white border border-[#94ACC7] p-2.5 border-l-4 border-l-[#15803D]">
+          <div className="text-[10px] font-bold uppercase text-[#15803D]">Entregues</div>
+          <div className="text-xl font-bold font-mono text-[#15803D]">{resumo.volEntregues}</div>
+        </div>
+        <div className="bg-white border border-[#94ACC7] p-2.5 border-l-4 border-l-[#B91C1C]">
+          <div className="text-[10px] font-bold uppercase text-[#B91C1C]">Com Ocorrência</div>
+          <div className="text-xl font-bold font-mono text-[#B91C1C]">{resumo.volOcorrencia}</div>
+        </div>
+      </div>
+
+      {/* Filtro do log */}
+      <div className="bg-white border border-[#B0B0B0] p-2.5 flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-1/2 -translate-y-1/2" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filtrar por minuta, NF-e, doca, manifesto ou operador..."
+            className={`${inpCls} pl-7`}
+          />
+        </div>
+        <div className="flex items-center gap-1 text-[10px] font-bold">
+          {([
+            ['todos', 'Todos'],
+            ['carregamento', 'Carregamento'],
+            ['descarga', 'Descarga'],
+          ] as const).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setTipoFilter(key)}
+              className={`px-2 py-1 border cursor-pointer ${
+                tipoFilter === key
+                  ? 'bg-[#0F2C4C] text-white border-[#0F2C4C]'
+                  : 'bg-white text-[#222] border-[#B8B8B8] hover:bg-slate-100'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Tabela de movimentações */}
+      <div className="bg-white border border-[#B0B0B0] overflow-x-auto">
+        <table className="w-full border-collapse text-[11px] min-w-[820px]">
+          <thead>
+            <tr className="bg-[#F6F2E4] border-b border-[#B0B0B0] text-[10px] font-bold">
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">DATA / HORA</th>
+              <th className="px-2 py-1.5 text-center border-r border-[#D6D2C4]">PROCESSO</th>
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">DOCA / MANIFESTO</th>
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">MINUTA / NF-e</th>
+              <th className="px-2 py-1.5 text-left border-r border-[#D6D2C4]">DESTINATÁRIO</th>
+              <th className="px-2 py-1.5 text-right border-r border-[#D6D2C4]">VOL</th>
+              <th className="px-2 py-1.5 text-left">OPERADOR</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#EAEAEA]">
+            {filteredLogs.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="py-8 text-center text-[#666]">
+                  <Truck className="w-6 h-6 mx-auto mb-1 text-slate-400" />
+                  Nenhuma movimentação de carregamento ou descarga registrada nesta estação ainda.
+                </td>
+              </tr>
+            ) : (
+              filteredLogs.map((l) => (
+                <tr key={l.id} className="hover:bg-[#EBF3FB]">
+                  <td className="px-2 py-1.5 font-mono text-[10px] border-r border-[#EAEAEA] whitespace-nowrap">
+                    {new Date(l.dataHora).toLocaleString('pt-BR')}
+                  </td>
+                  <td className="px-2 py-1.5 text-center border-r border-[#EAEAEA]">
+                    <span
+                      className={`px-1.5 py-0.5 border text-[10px] font-bold uppercase ${
+                        l.tipo === 'carregamento'
+                          ? 'bg-blue-50 text-[#1565C0] border-blue-300'
+                          : 'bg-amber-50 text-amber-900 border-amber-300'
+                      }`}
+                    >
+                      {l.tipo}
+                    </span>
+                  </td>
+                  <td className="px-2 py-1.5 border-r border-[#EAEAEA]">
+                    <div className="font-semibold">{l.doca}</div>
+                    {l.manifestoNumero && (
+                      <div className="font-mono text-[10px] text-slate-500">{l.manifestoNumero}</div>
+                    )}
+                  </td>
+                  <td className="px-2 py-1.5 border-r border-[#EAEAEA]">
+                    <div className="font-mono font-bold text-[#1565C0]">{l.minutaNumero}</div>
+                    <div className="font-mono text-[10px] text-slate-500">NF {l.numeroNfe || '—'}</div>
+                  </td>
+                  <td className="px-2 py-1.5 border-r border-[#EAEAEA] max-w-[200px] truncate">
+                    {l.destinatario}
+                  </td>
+                  <td className="px-2 py-1.5 text-right font-mono font-bold border-r border-[#EAEAEA]">
+                    {l.volumes}
+                  </td>
+                  <td className="px-2 py-1.5">{l.operador}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

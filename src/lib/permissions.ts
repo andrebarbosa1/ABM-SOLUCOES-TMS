@@ -11,6 +11,7 @@ export const ALL_SCREEN_CODES: ScreenCode[] = [
   '130',
   '131',
   '140',
+  '350',
   '382',
   '210',
   '220',

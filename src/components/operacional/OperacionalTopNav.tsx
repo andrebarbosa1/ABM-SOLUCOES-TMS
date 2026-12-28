@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
+  Boxes,
   FileSpreadsheet,
   FileText,
   Gauge,
@@ -19,6 +20,7 @@ export type OperacionalGroupKey =
   | 'rastreamento'
   | 'manifestos'
   | 'despachos'
+  | 'volumes'
   | 'cte'
   | 'ferramentas'
   | 'dashboard'
@@ -85,6 +87,17 @@ export const OPERACIONAL_MENUS: Array<{
     ],
   },
   {
+    key: 'volumes',
+    label: 'Volumes',
+    items: [
+      { code: '310', label: '310 - Carregamento', group: 'volumes' },
+      { code: '311', label: '311 - Descarga', group: 'volumes' },
+      { code: '104', label: '104 - Etiquetas', group: 'volumes' },
+      { code: '312', label: '312 - Pesquisar Etiquetas', group: 'volumes' },
+      { code: '313', label: '313 - Processos', group: 'volumes' },
+    ],
+  },
+  {
     key: 'cte',
     label: 'CTE',
     items: [
@@ -96,7 +109,6 @@ export const OPERACIONAL_MENUS: Array<{
     key: 'ferramentas',
     label: 'Ferramentas',
     items: [
-      { code: '104', label: '104 - Gerar Etiquetas', group: 'ferramentas' },
       { code: '232', label: '232 - Comprovantes de Entrega (POD)', group: 'ferramentas' },
       { code: '700', label: '700 - App do Motorista (Mobile)', group: 'ferramentas' },
     ],
@@ -116,6 +128,8 @@ function getMenuIcon(key: OperacionalGroupKey) {
       return <Truck className="w-3.5 h-3.5 text-[#666]" />;
     case 'despachos':
       return <Send className="w-3.5 h-3.5 text-[#666]" />;
+    case 'volumes':
+      return <Boxes className="w-3.5 h-3.5 text-[#666]" />;
     case 'cte':
       return <FileSpreadsheet className="w-3.5 h-3.5 text-[#666]" />;
     case 'ferramentas':
@@ -158,7 +172,8 @@ export function OperacionalTopNav({
       {OPERACIONAL_MENUS.map((menu) => {
         const isActive = activeGroup === menu.key;
         const isOpen = openKey === menu.key;
-        const alignRight = menu.key === 'ferramentas' || menu.key === 'cte';
+        const alignRight =
+          menu.key === 'ferramentas' || menu.key === 'cte' || menu.key === 'volumes';
 
         if (!menu.items) {
           return (

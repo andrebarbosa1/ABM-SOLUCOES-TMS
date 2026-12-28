@@ -24,6 +24,11 @@ import {
   PainelOperacionalView,
   RoteirizacaoGpsView,
 } from './OperacionalAvancadoViews';
+import {
+  CarregamentoDescargaView,
+  PesquisarEtiquetasView,
+  ProcessosVolumesView,
+} from './GestaoVolumesViews';
 import { OperacionalGroupKey, OperacionalTopNav } from './OperacionalTopNav';
 
 interface ActiveSubView {
@@ -306,6 +311,47 @@ export function OperacionalHub({
             }
             onNavigate(targetCode);
           }}
+        />
+      );
+    }
+
+    if (group === 'volumes') {
+      if (code === '310' || code === '311') {
+        return (
+          <CarregamentoDescargaView
+            key={code}
+            uid={uid}
+            mode={code === '310' ? 'carregamento' : 'descarga'}
+            data={data}
+            operatorName={operatorName}
+            onRefresh={onRefresh}
+            onNotify={onNotify}
+          />
+        );
+      }
+      if (code === '104') {
+        return <GerarEtiquetasView data={data} onNotify={onNotify} />;
+      }
+      if (code === '312') {
+        return (
+          <PesquisarEtiquetasView
+            uid={uid}
+            data={data}
+            onNotify={onNotify}
+          />
+        );
+      }
+      return (
+        <ProcessosVolumesView
+          uid={uid}
+          data={data}
+          onOpenCarregamento={() =>
+            setActive({ group: 'volumes', code: '310', label: '310 - Carregamento' })
+          }
+          onOpenDescarga={() =>
+            setActive({ group: 'volumes', code: '311', label: '311 - Descarga' })
+          }
+          onNotify={onNotify}
         />
       );
     }

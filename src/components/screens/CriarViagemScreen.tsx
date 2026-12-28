@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Barcode,
+  Camera,
   CheckCircle2,
   ClipboardList,
   Plus,
@@ -48,6 +49,7 @@ import {
   createRecord,
   updateRecord,
 } from '../../lib/tmsService';
+import { BarcodeScannerModal } from '../BarcodeScannerModal';
 import { ManifestoPrintModal } from '../BarcodeLabelsModal';
 import { ColetaPickerModal } from '../ColetaPickerModal';
 import { TripKmModal } from '../TripKmModal';
@@ -128,6 +130,7 @@ export function CriarViagemScreen({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedColetaIds, setSelectedColetaIds] = useState<string[]>([]);
   const [coletaPickerOpen, setColetaPickerOpen] = useState(false);
+  const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
   const today = todayISO();
   const [docSearch, setDocSearch] = useState('');
   const [docDateFrom, setDocDateFrom] = useState('');
@@ -879,10 +882,19 @@ export function CriarViagemScreen({
                 <button
                   type="button"
                   onClick={() => handleScanSubmit()}
-                  className={`${btnPrimaryCls} px-5 py-2.5 text-xs font-bold shrink-0`}
+                  className={`${btnPrimaryCls} px-4 py-2.5 text-xs font-bold shrink-0`}
                 >
                   <ScanBarcode className="w-4 h-4" />
                   Ler / Adicionar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCameraScannerOpen(true)}
+                  title="Abrir leitor de código de barras pela câmera"
+                  className={`${btnSecondaryCls} px-3.5 py-2.5 text-xs font-bold shrink-0 border-[#1565C0]/60 text-[#1565C0] hover:bg-blue-50`}
+                >
+                  <Camera className="w-4 h-4" />
+                  Câmera
                 </button>
                 <button
                   type="button"
@@ -1349,6 +1361,18 @@ export function CriarViagemScreen({
           </Panel>
         </div>
       </div>
+
+      {/* Leitor de código de barras pela câmera (modo contínuo) */}
+      <BarcodeScannerModal
+        open={cameraScannerOpen}
+        continuous
+        title="Bipar Documentos da Viagem"
+        subtitle="Leia vários códigos em sequência (Minuta, CT-e, NF-e ou AWB)"
+        onScan={(decodedText) => {
+          handleScanSubmit(decodedText);
+        }}
+        onClose={() => setCameraScannerOpen(false)}
+      />
 
       {/* Modal: Colar lista em lote */}
       <ModalShell

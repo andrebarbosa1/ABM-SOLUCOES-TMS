@@ -55,6 +55,7 @@ import {
   getSignaturePreviewLocal,
   isOcorrenciaAtiva,
   MANIFESTO_STATUS_META,
+  matchMinutaByBarcodeWithFilter,
   MINUTA_STATUS_META,
   OCORRENCIA_CODIGOS,
   saveCanhotoPreviewLocal,
@@ -62,6 +63,7 @@ import {
   todayISO,
 } from '../../lib/tmsUtils';
 import { addMinutaEventAndStatus, createRecord, loadAllTmsData, updateRecord } from '../../lib/tmsService';
+import { BarcodeScannerModal } from '../BarcodeScannerModal';
 import { TripDocumentsModal } from '../TripDocumentsModal';
 import { DriverAppShareCard, DriverAppShareModal } from '../DriverAppShareCard';
 import { PWAInstallButton } from '../PWAInstallButton';
@@ -252,6 +254,7 @@ export function AppMotoristaScreen({
   const [testingActivation, setTestingActivation] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [scanQuery, setScanQuery] = useState('');
+  const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
   const [deliveryFilter, setDeliveryFilter] = useState<'pendentes' | 'entregues' | 'todas'>('pendentes');
   const [ackingTripId, setAckingTripId] = useState<string | null>(null);
 
@@ -1507,7 +1510,13 @@ export function AppMotoristaScreen({
                   <div className="grid grid-cols-4 gap-2">
                     <button
                       type="button"
-                      onClick={() => setTab('entregas')}
+                      onClick={() => {
+                        if (isRouteUnlocked && entregasPendentes.length > 0) {
+                          setCameraScannerOpen(true);
+                        } else {
+                          setTab('entregas');
+                        }
+                      }}
                       className="bg-white border border-[#DCE5F0] hover:border-[#1565C0] rounded-2xl py-3 px-1.5 flex flex-col items-center justify-start gap-2 shadow-sm cursor-pointer transition"
                     >
                       <div className="w-12 h-12 rounded-full bg-[#E6F0FD] flex items-center justify-center">
@@ -1690,14 +1699,25 @@ export function AppMotoristaScreen({
         {tab === 'entregas' && isRouteUnlocked && (
           <>
             <div className="bg-white border border-[#DCE3EB] rounded-xl p-2.5 space-y-2">
-              <div className="relative">
-                <ScanBarcode className="w-4 h-4 text-[#F26522] absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  value={scanQuery}
-                  onChange={(e) => setScanQuery(e.target.value)}
-                  placeholder="Bipar / buscar minuta, NF-e ou AWB..."
-                  className={`${inputCls} pl-8 font-mono`}
-                />
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <ScanBarcode className="w-4 h-4 text-[#F26522] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    value={scanQuery}
+                    onChange={(e) => setScanQuery(e.target.value)}
+                    placeholder="Bipar / buscar minuta, NF-e ou AWB..."
+                    className={`${inputCls} pl-8 font-mono`}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCameraScannerOpen(true)}
+                  aria-label="Abrir leitor de código de barras pela câmera"
+                  className="h-[34px] px-3 rounded-lg bg-[#F26522] hover:bg-[#D95316] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 shadow-sm cursor-pointer"
+                >
+                  <Camera className="w-4 h-4" />
+                  Bipar
+                </button>
               </div>
               <div className="grid grid-cols-3 gap-1 bg-[#EEF1F4] p-0.5 rounded-lg">
                 {(
@@ -2604,6 +2624,37 @@ export function AppMotoristaScreen({
           setOccGps('');
           setOccDescricao('');
         }}
+      />
+
+      <BarcodeScannerModal
+        open={cameraScannerOpen}
+        title="Bipar Entrega / NF-e"
+        subtitle="Aponte a câmera para o código de barras da DANFE, etiqueta ou Minuta"
+        onScan={(decodedText) => {
+          const clean = decodedText.trim();
+          const { doc } = matchMinutaByBarcodeWithFilter(deliveriesBase, clean, 'todos');
+          if (doc) {
+            if (doc.status === 'entregue') {
+              setTab('entregas');
+              setDeliveryFilter('entregues');
+              setScanQuery(doc.numero);
+              onNotify(`${doc.numero} já foi baixada anteriormente.`);
+            } else if (doc.status === 'cancelada') {
+              onNotify(`${doc.numero} está cancelada e não pode ser baixada.`, 'error');
+            } else {
+              setTab('entregas');
+              setScanQuery('');
+              openPodModal(doc);
+              onNotify(`Documento localizado: ${doc.numero} — pronto para baixa!`);
+            }
+          } else {
+            setTab('entregas');
+            setDeliveryFilter('todas');
+            setScanQuery(clean);
+            onNotify(`Código "${clean.slice(0, 20)}" não encontrado nesta viagem.`, 'error');
+          }
+        }}
+        onClose={() => setCameraScannerOpen(false)}
       />
     </div>
   );
