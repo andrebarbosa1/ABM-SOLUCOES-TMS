@@ -53,6 +53,7 @@ import { BarcodeScannerModal } from '../BarcodeScannerModal';
 import { ManifestoPrintModal } from '../BarcodeLabelsModal';
 import { ColetaPickerModal } from '../ColetaPickerModal';
 import { TripKmModal } from '../TripKmModal';
+import { resolveFilialFields, useFilial } from '../FilialContext';
 import {
   Field,
   ModalShell,
@@ -138,6 +139,7 @@ export function CriarViagemScreen({
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchText, setBatchText] = useState('');
 
+  const { filiais: ctxFiliais, activeFilial } = useFilial();
   const [saving, setSaving] = useState(false);
   const [createdManifesto, setCreatedManifesto] = useState<Manifesto | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
@@ -481,6 +483,7 @@ export function CriarViagemScreen({
         ...(targetStatus === 'em_viagem'
           ? { motoristaCiente: false, motoristaCienteEm: '' }
           : {}),
+        ...resolveFilialFields(activeFilial, ctxFiliais),
       };
 
       await createRecord('manifestos', id, uid, payload);

@@ -838,6 +838,13 @@ export function AppMotoristaScreen({
   };
 
   const handleAddDocToTrip = async (m: Manifesto, doc: Minuta) => {
+    if (m.status !== 'aberto') {
+      onNotify(
+        `A viagem ${m.numero} já está em trânsito e não aceita inclusão de novos documentos.`,
+        'error',
+      );
+      return;
+    }
     const nextIds = Array.from(new Set([...m.minutaIds, doc.id])).slice(0, 50);
     const picked = data.minutas.filter((item) => nextIds.includes(item.id));
     await updateRecord('manifestos', m.id, {
@@ -846,11 +853,7 @@ export function AppMotoristaScreen({
       volumesTotal: picked.reduce((s, p) => s + (p.volumes || 0), 0),
       valorCargaTotal: Number(picked.reduce((s, p) => s + (p.valorNota || 0), 0).toFixed(2)),
     });
-    const nextMinStatus =
-      m.status === 'em_viagem' && (doc.status === 'emitida' || doc.status === 'ocorrencia')
-        ? 'em_transito'
-        : doc.status;
-    await addMinutaEventAndStatus(uid, doc.id, nextMinStatus, {
+    await addMinutaEventAndStatus(uid, doc.id, doc.status, {
       codigo: 'TR',
       titulo: `CT-e lido na viagem ${m.numero} (App Motorista)`,
       local: m.origem,
@@ -861,16 +864,30 @@ export function AppMotoristaScreen({
   };
 
   const handleAddColetaToTrip = async (m: Manifesto, coleta: Coleta) => {
+    if (m.status !== 'aberto') {
+      onNotify(
+        `A viagem ${m.numero} já está em trânsito e não aceita inclusão de novas coletas.`,
+        'error',
+      );
+      return;
+    }
     await updateRecord('coletas', coleta.id, {
       motoristaNome: clampStr(m.motoristaNome, 120),
       veiculoPlaca: clampStr(m.veiculoPlaca.toUpperCase(), 12),
-      status: m.status === 'em_viagem' ? 'em_rota' : 'agendada',
+      status: 'agendada',
     });
     await onRefresh();
     onNotify(`Coleta ${coleta.numero} incluída na viagem ${m.numero}!`);
   };
 
   const handleRemoveColetaFromTrip = async (m: Manifesto, coleta: Coleta) => {
+    if (m.status !== 'aberto') {
+      onNotify(
+        `A viagem ${m.numero} já está em trânsito e não permite desvincular coletas.`,
+        'error',
+      );
+      return;
+    }
     await updateRecord('coletas', coleta.id, {
       motoristaNome: '',
       veiculoPlaca: '',

@@ -1,20 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   BadgeDollarSign,
   CalendarClock,
   CheckCircle2,
   Clock,
   Download,
-  Edit3,
-  Plus,
+  ExternalLink,
+  Lock,
   Search,
-  Trash2,
   Truck,
   UserCheck,
   Users,
 } from 'lucide-react';
-import { createRecord, deleteRecord, updateRecord } from '../../lib/tmsService';
+import { createRecord, updateRecord } from '../../lib/tmsService';
 import {
   clampNum,
   clampStr,
@@ -25,11 +23,10 @@ import {
   generateSeqCode,
   todayISO,
 } from '../../lib/tmsUtils';
-import { CadastroGeral, Driver, ScreenCode, TmsDataState } from '../../lib/types';
+import { CadastroGeral, ScreenCode, TmsDataState } from '../../lib/types';
 import {
   EmptyState,
   Field,
-  ModalShell,
   PageHeader,
   Panel,
   btnPrimaryCls,
@@ -53,15 +50,6 @@ interface PontoRegistro {
 }
 
 const RH_STATUS_OPTIONS = ['Ativo', 'Férias', 'Afastado', 'Desligado'] as const;
-const RH_SETORES = [
-  'Operacional',
-  'Motoristas / Frota',
-  'Comercial / SAC',
-  'Financeiro',
-  'RH / Administrativo',
-  'Expedição / Docas',
-  'TI / Sistemas',
-];
 
 function loadPonto(uid: string): PontoRegistro[] {
   try {
@@ -108,28 +96,14 @@ export function RhHub({
   const [statusFilter, setStatusFilter] = useState('TODOS');
   const [saving, setSaving] = useState(false);
 
-  // Modal Colaborador
-  const [colabOpen, setColabOpen] = useState(false);
-  const [editingColabId, setEditingColabId] = useState<string | null>(null);
-  const [cNome, setCNome] = useState('');
-  const [cCpf, setCCpf] = useState('');
-  const [cCargo, setCCargo] = useState('Analista Operacional');
-  const [cSetor, setCSetor] = useState('Operacional');
-  const [cAdmissao, setCAdmissao] = useState(todayISO());
-  const [cSalario, setCSalario] = useState('2500');
-  const [cTelefone, setCTelefone] = useState('');
-  const [cEmail, setCEmail] = useState('');
-  const [cStatus, setCStatus] = useState<string>('Ativo');
-  const [cObs, setCObs] = useState('');
-  const [deleteTarget, setDeleteTarget] = useState<CadastroGeral | null>(null);
-
-  // Modal Motorista rápido
-  const [drvOpen, setDrvOpen] = useState(false);
-  const [dNome, setDNome] = useState('');
-  const [dCpf, setDCpf] = useState('');
-  const [dCnh, setDCnh] = useState<Driver['cnhCategoria']>('E');
-  const [dTel, setDTel] = useState('');
-  const [dVinculo, setDVinculo] = useState<Driver['vinculo']>('Próprio');
+  const openCadastroFuncionarios = () => {
+    try {
+      sessionStorage.setItem('tms_cadastros_initial_tab', 'funcionarios');
+    } catch {
+      // ignora erro de storage
+    }
+    onNavigate('400');
+  };
 
   // Ponto & Frequência
   const [pontos, setPontos] = useState<PontoRegistro[]>(() => loadPonto(uid));
@@ -189,118 +163,6 @@ export function RhHub({
     const motoristasAtivos = data.drivers.filter((d) => d.status !== 'inativo').length;
     return { totalColabs, ativos, ferias, afastados, folhaEstimada, motoristasAtivos };
   }, [colaboradores, data.drivers]);
-
-  const openNewColab = () => {
-    setEditingColabId(null);
-    setCNome('');
-    setCCpf('');
-    setCCargo('Analista Operacional');
-    setCSetor('Operacional');
-    setCAdmissao(todayISO());
-    setCSalario('2500');
-    setCTelefone('');
-    setCEmail('');
-    setCStatus('Ativo');
-    setCObs('');
-    setColabOpen(true);
-  };
-
-  const openEditColab = (c: CadastroGeral) => {
-    setEditingColabId(c.id);
-    setCNome(c.nome);
-    setCCpf(c.documento || '');
-    setCCargo(c.subtipo || '');
-    setCSetor(c.setor || 'Operacional');
-    setCAdmissao(c.dataRef || todayISO());
-    setCSalario(String(c.valorNum || 0));
-    setCTelefone(c.telefone || '');
-    setCEmail(c.email || '');
-    setCStatus(c.statusLabel || (c.ativo ? 'Ativo' : 'Desligado'));
-    setCObs(c.observacoes || '');
-    setColabOpen(true);
-  };
-
-  const handleSaveColab = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (cNome.trim().length < 2) {
-      onNotify('Informe o nome completo do colaborador.', 'error');
-      return;
-    }
-    setSaving(true);
-    try {
-      const payload = {
-        categoria: 'funcionario' as const,
-        nome: clampStr(cNome, 140),
-        documento: clampStr(cCpf, 30),
-        subtipo: clampStr(cCargo, 60),
-        setor: clampStr(cSetor, 80),
-        dataRef: clampStr(cAdmissao, 20),
-        valorNum: clampNum(cSalario, 10000000),
-        telefone: clampStr(cTelefone, 30),
-        email: clampStr(cEmail, 120),
-        statusLabel: clampStr(cStatus, 30),
-        ativo: cStatus !== 'Desligado',
-        observacoes: clampStr(cObs, 400),
-      };
-      if (editingColabId) {
-        await updateRecord('cadastros_gerais', editingColabId, payload);
-        onNotify(`Colaborador ${payload.nome} atualizado!`);
-      } else {
-        await createRecord('cadastros_gerais', generateDocId('FUNC'), uid, payload);
-        onNotify(`Colaborador ${payload.nome} cadastrado no RH!`);
-      }
-      setColabOpen(false);
-      await onRefresh();
-    } catch {
-      onNotify('Erro ao salvar colaborador.', 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDeleteColab = async () => {
-    if (!deleteTarget) return;
-    setSaving(true);
-    try {
-      await deleteRecord('cadastros_gerais', deleteTarget.id);
-      setDeleteTarget(null);
-      await onRefresh();
-      onNotify('Colaborador excluído.');
-    } catch {
-      onNotify('Erro ao excluir colaborador.', 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleSaveDriver = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (dNome.trim().length < 2 || dCpf.replace(/\D/g, '').length < 11) {
-      onNotify('Informe nome e CPF válido do motorista.', 'error');
-      return;
-    }
-    setSaving(true);
-    try {
-      await createRecord('drivers', generateDocId('MOT'), uid, {
-        nome: clampStr(dNome, 120),
-        cpf: clampStr(dCpf, 20),
-        cnhCategoria: dCnh,
-        telefone: clampStr(dTel, 30),
-        vinculo: dVinculo,
-        status: 'ativo',
-      });
-      setDrvOpen(false);
-      setDNome('');
-      setDCpf('');
-      setDTel('');
-      await onRefresh();
-      onNotify('Motorista cadastrado com sucesso!');
-    } catch {
-      onNotify('Erro ao cadastrar motorista.', 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
 
   const handleAddPonto = (e: React.FormEvent) => {
     e.preventDefault();
@@ -443,9 +305,9 @@ export function RhHub({
               <Download className="w-3.5 h-3.5" />
               Exportar CSV
             </button>
-            <button type="button" onClick={openNewColab} className={btnPrimaryCls}>
-              <Plus className="w-3.5 h-3.5" />
-              Novo Colaborador
+            <button type="button" onClick={openCadastroFuncionarios} className={btnPrimaryCls}>
+              <ExternalLink className="w-3.5 h-3.5" />
+              Cadastro → Funcionários
             </button>
           </>
         }
@@ -548,17 +410,17 @@ export function RhHub({
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <button
                   type="button"
-                  onClick={openNewColab}
+                  onClick={openCadastroFuncionarios}
                   className="p-2.5 bg-[#F8FAFC] hover:bg-[#EAF2FA] border border-[#94ACC7] text-left font-bold text-[#0F2C4C] cursor-pointer"
                 >
-                  + Admitir Colaborador
+                  Abrir Cadastro → Funcionários
                 </button>
                 <button
                   type="button"
-                  onClick={() => setDrvOpen(true)}
+                  onClick={() => onNavigate('450')}
                   className="p-2.5 bg-[#F8FAFC] hover:bg-[#EAF2FA] border border-[#94ACC7] text-left font-bold text-[#0F2C4C] cursor-pointer"
                 >
-                  + Cadastrar Motorista
+                  Ver Cadastro de Motoristas
                 </button>
                 <button
                   type="button"
@@ -574,6 +436,12 @@ export function RhHub({
                 >
                   Ver Contas a Pagar
                 </button>
+              </div>
+              <div className="mt-2 bg-amber-50 border border-amber-300 rounded-[2px] px-2.5 py-2 flex items-start gap-2 text-[11px] text-amber-950">
+                <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+                <span>
+                  O setor RH não possui permissão para criar ou editar usuários e acessos. O cadastro de funcionários e a gestão de logins/permissões são feitos em <strong>Cadastro → Funcionários</strong> (acesso exclusivo de TI, Admin e Gerência).
+                </span>
               </div>
             </Panel>
           </div>
@@ -605,13 +473,30 @@ export function RhHub({
             </select>
           </Panel>
 
+          <div className="bg-amber-50 border border-amber-300 rounded-[2px] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-950">
+            <div className="flex items-center gap-2">
+              <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>
+                <strong>Somente consulta no RH:</strong> criação, edição, exclusão e dados de acesso ao sistema são gerenciados exclusivamente em <strong>Cadastro → Funcionários</strong> (restrito a TI, Admin e Gerência).
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={openCadastroFuncionarios}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-white border border-amber-400 text-amber-950 hover:bg-amber-100 rounded-[2px] cursor-pointer shrink-0"
+            >
+              <ExternalLink className="w-3 h-3" />
+              Ir para Cadastro → Funcionários
+            </button>
+          </div>
+
           <Panel>
             {filteredColabs.length === 0 ? (
               <EmptyState
                 title="Nenhum colaborador encontrado"
-                description="Admita colaboradores aqui — eles ficam sincronizados com Cadastro → Funcionários."
-                actionLabel="Novo Colaborador"
-                onAction={openNewColab}
+                description="O cadastro de funcionários deve ser realizado em Cadastro → Funcionários."
+                actionLabel="Abrir Cadastro → Funcionários"
+                onAction={openCadastroFuncionarios}
               />
             ) : (
               <div className="overflow-x-auto">
@@ -624,7 +509,6 @@ export function RhHub({
                       <th className="py-2 px-3 text-right">Salário Base</th>
                       <th className="py-2 px-3">Contato</th>
                       <th className="py-2 px-3">Status</th>
-                      <th className="py-2 px-3 text-right">Ações</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#EEF2F6]">
@@ -655,24 +539,6 @@ export function RhHub({
                               {st}
                             </span>
                           </td>
-                          <td className="py-2 px-3 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => openEditColab(c)}
-                              className="p-1 text-[#1565C0] hover:bg-blue-50 rounded cursor-pointer mr-1"
-                              title="Editar"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget(c)}
-                              className="p-1 text-red-600 hover:bg-red-50 rounded cursor-pointer"
-                              title="Excluir"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </td>
                         </tr>
                       );
                     })}
@@ -693,11 +559,7 @@ export function RhHub({
             </div>
             <div className="flex items-center gap-2">
               <button type="button" onClick={() => onNavigate('450')} className={btnSecondaryCls}>
-                Abrir Cadastro Completo
-              </button>
-              <button type="button" onClick={() => setDrvOpen(true)} className={btnPrimaryCls}>
-                <Plus className="w-3.5 h-3.5" />
-                Novo Motorista
+                Abrir Cadastro de Motoristas
               </button>
             </div>
           </div>
@@ -705,9 +567,9 @@ export function RhHub({
           {data.drivers.length === 0 ? (
             <EmptyState
               title="Nenhum motorista cadastrado"
-              description="Cadastre motoristas para vincular a viagens e ao App do Motorista."
-              actionLabel="Cadastrar Motorista"
-              onAction={() => setDrvOpen(true)}
+              description="Cadastre motoristas em Cadastro → Motoristas."
+              actionLabel="Abrir Cadastro → Motoristas"
+              onAction={() => onNavigate('450')}
             />
           ) : (
             <div className="overflow-x-auto">
@@ -962,9 +824,9 @@ export function RhHub({
           {colaboradores.length === 0 ? (
             <EmptyState
               title="Nenhum colaborador cadastrado"
-              description="Admita colaboradores para acompanhar férias e afastamentos."
-              actionLabel="Novo Colaborador"
-              onAction={openNewColab}
+              description="Cadastre funcionários em Cadastro → Funcionários para acompanhar férias e afastamentos."
+              actionLabel="Abrir Cadastro → Funcionários"
+              onAction={openCadastroFuncionarios}
             />
           ) : (
             <div className="divide-y divide-[#EEF2F6]">
@@ -1005,142 +867,6 @@ export function RhHub({
         </Panel>
       )}
 
-      {/* Modal: Novo / Editar Colaborador */}
-      <ModalShell
-        open={colabOpen}
-        title={editingColabId ? 'Editar Colaborador' : 'Admitir Novo Colaborador'}
-        onClose={() => setColabOpen(false)}
-        maxWidth="max-w-xl"
-      >
-        <form onSubmit={(e) => void handleSaveColab(e)} className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div className="sm:col-span-2">
-              <Field label="Nome completo" required>
-                <input required value={cNome} onChange={(e) => setCNome(e.target.value)} className={inputCls} />
-              </Field>
-            </div>
-            <Field label="CPF">
-              <input value={cCpf} onChange={(e) => setCCpf(e.target.value)} placeholder="000.000.000-00" className={`${inputCls} font-mono`} />
-            </Field>
-            <Field label="Data de admissão">
-              <input type="date" value={cAdmissao} onChange={(e) => setCAdmissao(e.target.value)} className={inputCls} />
-            </Field>
-            <Field label="Cargo / Função">
-              <input value={cCargo} onChange={(e) => setCCargo(e.target.value)} className={inputCls} />
-            </Field>
-            <Field label="Setor">
-              <select value={cSetor} onChange={(e) => setCSetor(e.target.value)} className={inputCls}>
-                {RH_SETORES.map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Salário base (R$)">
-              <input value={cSalario} onChange={(e) => setCSalario(e.target.value)} className={`${inputCls} font-mono`} />
-            </Field>
-            <Field label="Status">
-              <select value={cStatus} onChange={(e) => setCStatus(e.target.value)} className={inputCls}>
-                {RH_STATUS_OPTIONS.map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Telefone / WhatsApp">
-              <input value={cTelefone} onChange={(e) => setCTelefone(e.target.value)} className={inputCls} />
-            </Field>
-            <Field label="E-mail">
-              <input type="email" value={cEmail} onChange={(e) => setCEmail(e.target.value)} className={inputCls} />
-            </Field>
-            <div className="sm:col-span-2">
-              <Field label="Observações (ASO, exames, NR, horário, banco)">
-                <textarea rows={2} value={cObs} onChange={(e) => setCObs(e.target.value)} className={inputCls} />
-              </Field>
-            </div>
-          </div>
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#D5E1EF]">
-            <button type="button" onClick={() => setColabOpen(false)} className={btnSecondaryCls}>
-              Cancelar
-            </button>
-            <button type="submit" disabled={saving} className={btnPrimaryCls}>
-              {saving ? 'Salvando...' : 'Salvar Colaborador'}
-            </button>
-          </div>
-        </form>
-      </ModalShell>
-
-      {/* Modal: Novo Motorista rápido */}
-      <ModalShell
-        open={drvOpen}
-        title="Cadastrar Motorista (RH / Frota)"
-        onClose={() => setDrvOpen(false)}
-        maxWidth="max-w-md"
-      >
-        <form onSubmit={(e) => void handleSaveDriver(e)} className="space-y-3">
-          <Field label="Nome completo" required>
-            <input required value={dNome} onChange={(e) => setDNome(e.target.value)} className={inputCls} />
-          </Field>
-          <div className="grid grid-cols-2 gap-2">
-            <Field label="CPF" required>
-              <input required value={dCpf} onChange={(e) => setDCpf(e.target.value)} className={`${inputCls} font-mono`} />
-            </Field>
-            <Field label="Categoria CNH">
-              <select value={dCnh} onChange={(e) => setDCnh(e.target.value as Driver['cnhCategoria'])} className={inputCls}>
-                {(['B', 'C', 'D', 'E'] as const).map((cat) => (
-                  <option key={cat} value={cat}>{cat}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Vínculo">
-              <select value={dVinculo} onChange={(e) => setDVinculo(e.target.value as Driver['vinculo'])} className={inputCls}>
-                <option value="Próprio">Próprio</option>
-                <option value="Agregado">Agregado</option>
-                <option value="Terceiro">Terceiro</option>
-              </select>
-            </Field>
-            <Field label="Telefone">
-              <input value={dTel} onChange={(e) => setDTel(e.target.value)} className={inputCls} />
-            </Field>
-          </div>
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#D5E1EF]">
-            <button type="button" onClick={() => setDrvOpen(false)} className={btnSecondaryCls}>
-              Cancelar
-            </button>
-            <button type="submit" disabled={saving} className={btnPrimaryCls}>
-              {saving ? 'Salvando...' : 'Salvar Motorista'}
-            </button>
-          </div>
-        </form>
-      </ModalShell>
-
-      {/* Modal: Confirmação de exclusão */}
-      <ModalShell
-        open={Boolean(deleteTarget)}
-        title="Confirmar exclusão"
-        onClose={() => setDeleteTarget(null)}
-        maxWidth="max-w-sm"
-      >
-        <div className="space-y-3 text-xs">
-          <div className="flex items-start gap-2 text-red-900 bg-red-50 border border-red-300 p-2.5 rounded">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>
-              Deseja excluir o colaborador <strong>{deleteTarget?.nome}</strong>?
-            </span>
-          </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setDeleteTarget(null)} className={btnSecondaryCls}>
-              Cancelar
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void handleDeleteColab()}
-              className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-[2px] cursor-pointer"
-            >
-              Excluir
-            </button>
-          </div>
-        </div>
-      </ModalShell>
     </div>
   );
 }

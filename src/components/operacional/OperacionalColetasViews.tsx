@@ -29,6 +29,7 @@ import { bumpWorkspaceCounter, createRecord, updateRecord } from '../../lib/tmsS
 import { Client, Coleta, Cotacao, TmsDataState } from '../../lib/types';
 import { RomaneioColetaModal } from '../BarcodeLabelsModal';
 import { copyTextToClipboard } from '../coletas/coletaDesktopHelpers';
+import { resolveFilialFields, useFilial } from '../FilialContext';
 
 const reqCls =
   'h-[24px] w-full bg-white border border-[#E05252] rounded-[1px] px-1.5 text-[11px] text-[#222] outline-none focus:border-[#B91C1C]';
@@ -207,6 +208,7 @@ export function EmitirColetaView({
   const [pesoKg, setPesoKg] = useState('0');
   const [observacoes, setObservacoes] = useState('');
 
+  const { filiais: ctxFiliais, activeFilial } = useFilial();
   const [pickerTarget, setPickerTarget] = useState<'coleta' | 'dest' | 'exp' | 'ent' | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -349,7 +351,14 @@ export function EmitirColetaView({
         pesoKg: Math.max(0, clampNum(pesoKg, 500000)),
         chaveNfe: clampStr(chaveNfe.replace(/\D/g, ''), 44),
         servico: clampStr(tipoColeta, 40),
-        filialInclusao: clampStr(data.workspace?.city || 'MATRIZ', 80),
+        ...(() => {
+          const rf = resolveFilialFields(activeFilial, ctxFiliais);
+          return {
+            filialInclusao: clampStr(rf.filialNome || data.workspace?.city || 'MATRIZ', 80),
+            filialId: rf.filialId,
+            filialNome: rf.filialNome,
+          };
+        })(),
         origemCotacaoNumero: clampStr(cotacaoRef, 24),
         status: 'pendente',
         observacoes: clampStr(observacoes, 400),

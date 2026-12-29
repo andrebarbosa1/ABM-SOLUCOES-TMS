@@ -296,6 +296,8 @@ export async function createMinutaWithEvent(
       previsaoEntrega: clampStr(minutaData.previsaoEntrega, 20),
       status: minutaData.status,
       observacoes: clampStr(minutaData.observacoes, 500),
+      filialId: clampStr(minutaData.filialId, 128),
+      filialNome: clampStr(minutaData.filialNome, 140),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

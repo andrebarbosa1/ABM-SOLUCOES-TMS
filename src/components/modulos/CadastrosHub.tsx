@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { TmsDataState } from '../../lib/types';
 import { useModuleSubnavPortal } from '../ModuleSubnavContext';
 import {
@@ -37,38 +37,102 @@ const CADASTRO_TABS: Array<{ key: CadastroTabKey; label: string }> = [
   { key: 'tabelas', label: 'Tabelas de Preço' },
 ];
 
+function readInitialCadastroTab(fallback: CadastroTabKey): CadastroTabKey {
+  try {
+    const raw = sessionStorage.getItem('tms_cadastros_initial_tab') as CadastroTabKey | null;
+    if (raw && CADASTRO_TABS.some((t) => t.key === raw)) {
+      sessionStorage.removeItem('tms_cadastros_initial_tab');
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
 export function CadastrosHub({
   uid,
   data,
   onRefresh,
   onNotify,
   initialTab = 'clientes',
+  canManageUsers = false,
+  currentAuthUid,
+  isAdminOrOwner = false,
 }: {
   uid: string;
   data: TmsDataState;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
   initialTab?: CadastroTabKey;
+  canManageUsers?: boolean;
+  currentAuthUid?: string;
+  isAdminOrOwner?: boolean;
 }) {
-  const [activeTab, setActiveTab] = useState<CadastroTabKey>(initialTab);
+  const [activeTab, setActiveTab] = useState<CadastroTabKey>(() => readInitialCadastroTab(initialTab));
+
+  useEffect(() => {
+    const onSwitchTab = (ev: Event) => {
+      const next = (ev as CustomEvent<CadastroTabKey>).detail;
+      if (next && CADASTRO_TABS.some((t) => t.key === next)) {
+        try {
+          sessionStorage.removeItem('tms_cadastros_initial_tab');
+        } catch {
+          // ignore
+        }
+        setActiveTab(next);
+      }
+    };
+    window.addEventListener('tms:cadastros-tab', onSwitchTab);
+    return () => window.removeEventListener('tms:cadastros-tab', onSwitchTab);
+  }, []);
+
+  const tabCounts = useMemo<Record<CadastroTabKey, number>>(() => {
+    const cg = data.cadastrosGerais ?? [];
+    return {
+      clientes: data.clients.filter((c) => c.tipo !== 'agente').length,
+      fornecedores: cg.filter((c) => c.categoria === 'fornecedor').length,
+      motoristas: data.drivers.length,
+      funcionarios: cg.filter((c) => c.categoria === 'funcionario').length,
+      veiculos: data.vehicles.length,
+      carretas: cg.filter((c) => c.categoria === 'carreta').length,
+      parceiras: data.clients.filter((c) => c.tipo === 'agente').length,
+      filiais: cg.filter((c) => c.categoria === 'filial').length,
+      unidades: cg.filter((c) => c.categoria === 'unidade').length,
+      mercadorias: cg.filter((c) => c.categoria === 'tipo_mercadoria').length,
+      tabelas: data.tabelas.length,
+    };
+  }, [data.cadastrosGerais, data.clients, data.drivers.length, data.vehicles.length, data.tabelas.length]);
 
   // Barra de subpastas idêntica ao anexo, ancorada abaixo do menu principal
   const subnavBar = (
     <div className="bg-[#F4F6F9] border-b border-[#CFD6DF] px-2 sm:px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto brudam-scroll shrink-0 relative z-40">
       {CADASTRO_TABS.map((t) => {
         const active = activeTab === t.key;
+        const count = tabCounts[t.key];
         return (
           <button
             key={t.key}
             type="button"
             onClick={() => setActiveTab(t.key)}
-            className={`px-2.5 py-1.5 text-[11px] sm:text-[12px] rounded-[4px] border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] sm:text-[12px] rounded-[4px] border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               active
                 ? 'bg-[#0B4F9C] border-[#0B4F9C] text-white font-bold shadow-xs'
                 : 'bg-white border-[#CBD5E1] text-[#1E3A5F] font-semibold hover:bg-[#EFF6FF] hover:border-[#93B4DC]'
             }`}
           >
-            {t.label}
+            <span>{t.label}</span>
+            <span
+              className={`inline-flex items-center justify-center min-w-[18px] h-[16px] px-1 rounded-[3px] text-[10px] font-mono tabular-nums leading-none ${
+                active
+                  ? 'bg-white/20 text-white'
+                  : count > 0
+                    ? 'bg-[#E2ECFA] text-[#0B4F9C]'
+                    : 'bg-[#F1F5F9] text-[#64748B]'
+              }`}
+            >
+              {count}
+            </span>
           </button>
         );
       })}
@@ -111,6 +175,9 @@ export function CadastrosHub({
             uid={uid}
             data={data}
             categoria="funcionario"
+            canManageUsers={canManageUsers}
+            currentAuthUid={currentAuthUid}
+            isAdminOrOwner={isAdminOrOwner}
             onRefresh={onRefresh}
             onNotify={onNotify}
           />

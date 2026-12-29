@@ -212,8 +212,7 @@ export function TripDocumentsModal({
       onOpenOcorrencia,
   );
 
-  const canModifyDocs =
-    manifesto.status === 'aberto' || manifesto.status === 'em_viagem';
+  const canModifyDocs = manifesto.status === 'aberto';
   const startLock = getManifestoStartLock(manifesto, minutas);
   const recebState = getViagemRecebimentoState(manifesto, conferenciasVolumes);
 
@@ -440,6 +439,19 @@ export function TripDocumentsModal({
             </div>
           </div>
         </div>
+
+        {/* Aviso de bloqueio quando a viagem já está em trânsito */}
+        {manifesto.status === 'em_viagem' && (
+          <div className="p-2.5 bg-amber-50 border border-amber-300 rounded flex items-start gap-2 text-xs text-amber-950">
+            <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold">Viagem em trânsito — inclusão e remoção de documentos bloqueadas</div>
+              <div className="text-[11px] text-amber-900">
+                Por segurança operacional e fiscal (MDF-e), não é permitido adicionar ou desvincular CT-es, NF-es ou coletas após o início da viagem. Caso precise embarcar novos documentos, crie uma nova viagem ou solicite o estorno para &ldquo;Em Aberto&rdquo; (perfil autorizado).
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Leitor de CT-e / NF-e direto na viagem selecionada */}
         {onAddDocument && canModifyDocs && (
@@ -1167,7 +1179,7 @@ export function TripDocumentsModal({
         </div>
       </div>
 
-      {onAddColeta && (
+      {onAddColeta && canModifyDocs && (
         <ColetaPickerModal
           open={coletaPickerOpen}
           title={`Buscar Pedidos de Coleta — ${manifesto.numero}`}
@@ -1195,16 +1207,18 @@ export function TripDocumentsModal({
           onClose={() => setColetaPickerOpen(false)}
         />
       )}
-      <BarcodeScannerModal
-        open={cameraScannerOpen}
-        continuous
-        title={`Bipar na Viagem — ${manifesto.numero}`}
-        subtitle="Aponte a câmera para Minuta, CT-e ou NF-e"
-        onScan={(decodedText) => {
-          void handleScanAdd(decodedText);
-        }}
-        onClose={() => setCameraScannerOpen(false)}
-      />
+      {canModifyDocs && (
+        <BarcodeScannerModal
+          open={cameraScannerOpen}
+          continuous
+          title={`Bipar na Viagem — ${manifesto.numero}`}
+          subtitle="Aponte a câmera para Minuta, CT-e ou NF-e"
+          onScan={(decodedText) => {
+            void handleScanAdd(decodedText);
+          }}
+          onClose={() => setCameraScannerOpen(false)}
+        />
+      )}
     </ModalShell>
   );
 }

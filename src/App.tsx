@@ -4,7 +4,9 @@ import {
   AlertTriangle,
   AppWindow,
   Bell,
+  Building2,
   Calculator,
+  Check,
   ChevronDown,
   Columns2,
   DollarSign,
@@ -14,6 +16,7 @@ import {
   LayoutDashboard,
   LayoutGrid,
   Layers,
+  Lock,
   LogOut,
   MapPin,
   Menu,
@@ -45,7 +48,22 @@ import {
   normalizeBranding,
   sanitizeHexColor,
 } from './lib/branding';
-import { canAccessGerencia, canModifyDeliveredDoc, getEffectiveScreens, ROLE_META } from './lib/permissions';
+import {
+  canAccessGerencia,
+  canManageUsers,
+  canModifyDeliveredDoc,
+  canSwitchFiliais,
+  getEffectiveScreens,
+  isWorkspaceAdminRole,
+  ROLE_META,
+} from './lib/permissions';
+import {
+  FilialContext,
+  FilialOption,
+  matchesActiveFilial,
+  MATRIZ_FILIAL_ID,
+  TODAS_FILIAIS_ID,
+} from './components/FilialContext';
 import { getMyAppUserProfile } from './lib/userService';
 import {
   createColetaFromCotacao,
@@ -317,6 +335,8 @@ function TmsWorkspace() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [filialMenuOpen, setFilialMenuOpen] = useState(false);
+  const [activeFilialId, setActiveFilialIdState] = useState<string>(TODAS_FILIAIS_ID);
   const [driverFullscreen, setDriverFullscreen] = useState(false);
   const [driverShareModalOpen, setDriverShareModalOpen] = useState(false);
   const [shortcutInput, setShortcutInput] = useState('');
@@ -470,6 +490,175 @@ function TmsWorkspace() {
     allowedByRole.length === 1 &&
     allowedByRole[0] === '700';
   const canEditDelivered = canModifyDeliveredDoc(appUserProfile?.cargo, isWorkspaceOwner);
+  const canManageUsersAccess = canManageUsers(appUserProfile?.cargo, isWorkspaceOwner);
+  const isAdminOrOwner = isWorkspaceAdminRole(appUserProfile?.cargo, isWorkspaceOwner);
+  const canSwitchBranches = canSwitchFiliais(appUserProfile?.cargo, isWorkspaceOwner);
+
+  const filialOptions = useMemo<FilialOption[]>(() => {
+    const matrizName = data.workspace?.companyName || branding.nomeEmpresa || 'Matriz';
+    const base: FilialOption[] = [
+      {
+        id: TODAS_FILIAIS_ID,
+        nome: 'Todas as Filiais',
+        sigla: 'TODAS',
+        isTodas: true,
+      },
+      {
+        id: MATRIZ_FILIAL_ID,
+        nome: matrizName,
+        sigla: 'MATRIZ',
+        cnpj: data.workspace?.cnpj || undefined,
+        ie: data.workspace?.ie || undefined,
+        rntrc: data.workspace?.rntrc || undefined,
+        telefone: data.workspace?.telefone || undefined,
+        cidadeUf: data.workspace?.city
+          ? `${data.workspace.city}${data.workspace.state ? `/${data.workspace.state}` : ''}`
+          : undefined,
+        perfilOperacional: 'Operação Principal (Matriz)',
+        emiteCteProprio: true,
+        isMatriz: true,
+      },
+    ];
+    const registered = (data.cadastrosGerais ?? []).filter(
+      (c) => c.categoria === 'filial' && c.ativo,
+    );
+    for (const f of registered) {
+      base.push({
+        id: f.id,
+        nome: f.nome,
+        sigla: f.codigo || undefined,
+        cnpj: f.documento || undefined,
+        ie: f.ie || undefined,
+        rntrc: f.referencia || undefined,
+        serieCte: f.setor || undefined,
+        serieMdfe: f.valorNum ? String(f.valorNum) : undefined,
+        perfilOperacional: f.statusLabel || undefined,
+        horarioOperacao: f.dataRef || undefined,
+        responsavel: f.contato || undefined,
+        telefone: f.telefone || undefined,
+        email: f.email || undefined,
+        endereco: f.endereco || undefined,
+        cidadeUf: f.cidade ? `${f.cidade}${f.uf ? `/${f.uf}` : ''}` : undefined,
+        emiteCteProprio: Boolean(f.flag1),
+        operacao24h: Boolean(f.flag2),
+        observacoes: f.observacoes || undefined,
+      });
+    }
+    return base;
+  }, [data.workspace, branding.nomeEmpresa, data.cadastrosGerais]);
+
+  // Restore / clamp selected branch according to user permission
+  useEffect(() => {
+    if (!effectiveOwnerId) return;
+    if (!canSwitchBranches) {
+      const assigned = appUserProfile?.unidadePrincipal?.trim().toLowerCase();
+      if (assigned) {
+        const matched = filialOptions.find(
+          (f) =>
+            !f.isTodas &&
+            (f.nome.toLowerCase() === assigned ||
+              (f.sigla && f.sigla.toLowerCase() === assigned)),
+        );
+        if (matched) {
+          setActiveFilialIdState(matched.id);
+          return;
+        }
+      }
+      setActiveFilialIdState(MATRIZ_FILIAL_ID);
+      return;
+    }
+    let stored: string | null = null;
+    try {
+      stored = window.localStorage.getItem(`tms_active_filial_${effectiveOwnerId}`);
+    } catch {
+      // ignore storage errors
+    }
+    if (stored && filialOptions.some((f) => f.id === stored)) {
+      setActiveFilialIdState(stored);
+    } else if (!filialOptions.some((f) => f.id === activeFilialId)) {
+      setActiveFilialIdState(TODAS_FILIAIS_ID);
+    }
+  }, [effectiveOwnerId, canSwitchBranches, appUserProfile?.unidadePrincipal, filialOptions, activeFilialId]);
+
+  const setActiveFilialId = useCallback(
+    (id: string) => {
+      if (!canSwitchBranches) return;
+      const target = filialOptions.find((f) => f.id === id);
+      if (!target) return;
+      setActiveFilialIdState(id);
+      setFilialMenuOpen(false);
+      if (effectiveOwnerId) {
+        try {
+          window.localStorage.setItem(`tms_active_filial_${effectiveOwnerId}`, id);
+        } catch {
+          // ignore
+        }
+      }
+      notify(
+        target.isTodas
+          ? 'Contexto alterado para Todas as Filiais (visão global).'
+          : `Filial ativa alterada para: ${target.nome}${target.sigla ? ` (${target.sigla})` : ''}.`,
+      );
+    },
+    [canSwitchBranches, filialOptions, effectiveOwnerId, notify],
+  );
+
+  const activeFilial = useMemo<FilialOption | null>(
+    () => filialOptions.find((f) => f.id === activeFilialId) ?? filialOptions[0] ?? null,
+    [filialOptions, activeFilialId],
+  );
+
+  const activeFilialLabel = activeFilial?.isTodas
+    ? 'Todas as Filiais'
+    : activeFilial?.nome || data.workspace?.companyName || 'Matriz';
+
+  const filialCtxValue = useMemo(
+    () => ({
+      filiais: filialOptions,
+      activeFilialId,
+      activeFilial,
+      activeFilialLabel,
+      canSwitch: canSwitchBranches,
+      setActiveFilialId,
+    }),
+    [filialOptions, activeFilialId, activeFilial, activeFilialLabel, canSwitchBranches, setActiveFilialId],
+  );
+
+  // Isolamento real de dados operacionais por filial selecionada
+  const scopedData = useMemo<TmsDataState>(() => {
+    if (!activeFilial || activeFilial.isTodas) return data;
+
+    const minutas = data.minutas.filter((m) => matchesActiveFilial(m, activeFilial));
+    const minutaIdSet = new Set(minutas.map((m) => m.id));
+    const minutaNumSet = new Set(minutas.map((m) => m.numero));
+
+    const manifestos = data.manifestos.filter((m) => matchesActiveFilial(m, activeFilial));
+    const manifestoNumSet = new Set(manifestos.map((m) => m.numero));
+
+    const coletas = data.coletas.filter((c) => matchesActiveFilial(c, activeFilial));
+    const cotacoes = data.cotacoes.filter((c) => matchesActiveFilial(c, activeFilial));
+    const financeiro = data.financeiro.filter((f) => matchesActiveFilial(f, activeFilial));
+    const ocorrencias = data.ocorrencias.filter(
+      (o) => matchesActiveFilial(o, activeFilial) || minutaIdSet.has(o.minutaId),
+    );
+    const conferenciasVolumes = data.conferenciasVolumes.filter(
+      (cv) =>
+        (cv.minutaId && minutaIdSet.has(cv.minutaId)) ||
+        (cv.minutaNumero && (minutaNumSet.has(cv.minutaNumero) || manifestoNumSet.has(cv.minutaNumero))) ||
+        (cv.manifestoNumero && manifestoNumSet.has(cv.manifestoNumero)),
+    );
+
+    return {
+      ...data,
+      minutas,
+      manifestos,
+      coletas,
+      cotacoes,
+      financeiro,
+      ocorrencias,
+      conferenciasVolumes,
+    };
+  }, [data, activeFilial]);
 
   const refreshData = useCallback(async () => {
     if (!user || !effectiveOwnerId || (appUserProfile && !appUserProfile.ativo)) return;
@@ -536,6 +725,7 @@ function TmsWorkspace() {
       if (navRef.current && !navRef.current.contains(e.target as Node)) {
         setOpenMenu(null);
         setAlertsOpen(false);
+        setFilialMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onClick);
@@ -711,6 +901,7 @@ function TmsWorkspace() {
       setFiscalFocused(false);
       setOpenMenu(null);
       setAlertsOpen(false);
+      setFilialMenuOpen(false);
       setMobileMenuOpen(false);
     },
     [mdiMode],
@@ -734,6 +925,7 @@ function TmsWorkspace() {
     );
     setOpenMenu(null);
     setAlertsOpen(false);
+    setFilialMenuOpen(false);
     setMobileMenuOpen(false);
   }, [fiscalOpen, mdiMode, openTabs.length]);
 
@@ -741,6 +933,10 @@ function TmsWorkspace() {
     (code: ScreenCode) => {
       if (code === '000' && !canAccessGerencia(appUserProfile?.cargo, isWorkspaceOwner)) {
         notify('Área Gerência restrita a Administradores e Gerentes.', 'error');
+        return;
+      }
+      if (code === '910' && !canManageUsers(appUserProfile?.cargo, isWorkspaceOwner)) {
+        notify('Gestão de usuários restrita a TI, Administrador, Gerente e Proprietário.', 'error');
         return;
       }
       if (!allowedByRoleSet.has(code)) {
@@ -756,11 +952,25 @@ function TmsWorkspace() {
     [allowedByRoleSet, appUserProfile?.cargo, commercialOnlyMode, isWorkspaceOwner, notify, openScreenRaw],
   );
 
+  const handleOpenGerenciarFiliais = useCallback(() => {
+    setFilialMenuOpen(false);
+    setOpenMenu(null);
+    setAlertsOpen(false);
+    try {
+      sessionStorage.setItem('tms_cadastros_initial_tab', 'filiais');
+    } catch {
+      // ignore
+    }
+    window.dispatchEvent(new CustomEvent('tms:cadastros-tab', { detail: 'filiais' }));
+    handleNavigate('400');
+  }, [handleNavigate]);
+
   const handleToggleCommercialMode = useCallback(
     (enabled: boolean) => {
       setCommercialOnlyMode(enabled);
       setOpenMenu(null);
       setAlertsOpen(false);
+      setFilialMenuOpen(false);
       setMobileMenuOpen(false);
       if (enabled) {
         if (!activeScreen || !COMMERCIAL_ALLOWED_CODES.includes(activeScreen)) {
@@ -1242,7 +1452,7 @@ function TmsWorkspace() {
         return (
           <GerenciaHub
             uid={effectiveOwnerId}
-            data={data}
+            data={scopedData}
             seeding={seeding}
             onSeedDemo={handleSeedDemo}
             onNavigate={handleNavigate}
@@ -1256,7 +1466,7 @@ function TmsWorkspace() {
             initialCode="001"
             initialLabel="001 - Emitir Minuta"
             uid={effectiveOwnerId}
-            data={data}
+            data={scopedData}
             prefill={prefill}
             onClearPrefill={() => setPrefill(null)}
             onRefresh={refreshData}
@@ -1271,7 +1481,7 @@ function TmsWorkspace() {
             initialCode="126"
             initialLabel="126 - Rastreamento de Remessas"
             uid={effectiveOwnerId}
-            data={data}
+            data={scopedData}
             canEditDelivered={canEditDelivered}
             operatorName={operatorDisplayName}
             onRefresh={refreshData}
@@ -1283,7 +1493,7 @@ function TmsWorkspace() {
         return (
           <PortalRastreioScreen
             uid={effectiveOwnerId}
-            minutas={data.minutas}
+            minutas={scopedData.minutas}
             onNotify={notify}
             isFavorite={isFav}
             onToggleFavorite={onToggleFav}
@@ -1296,7 +1506,7 @@ function TmsWorkspace() {
             initialCode="186"
             initialLabel="186 - Manifestos > Agentes representantes"
             uid={effectiveOwnerId}
-            data={data}
+            data={scopedData}
             canEditDelivered={canEditDelivered}
             onRefresh={refreshData}
             onNotify={notify}
@@ -1308,7 +1518,7 @@ function TmsWorkspace() {
           <ControleViagensScreen
             uid={effectiveOwnerId}
             operatorName={operatorDisplayName}
-            data={data}
+            data={scopedData}
             canEditDelivered={canEditDelivered}
             onRefresh={refreshData}
             onNotify={notify}
@@ -1321,7 +1531,7 @@ function TmsWorkspace() {
         return (
           <CriarViagemScreen
             uid={effectiveOwnerId}
-            data={data}
+            data={scopedData}
             onRefresh={refreshData}
             onNotify={notify}
             onNavigate={handleNavigate}
@@ -1336,7 +1546,7 @@ function TmsWorkspace() {
             initialCode="138"
             initialLabel="138 - Lista de Coletas"
             uid={effectiveOwnerId}
-            data={data}
+            data={scopedData}
             prefill={prefill}
             onClearPrefill={() => setPrefill(null)}
             onRefresh={refreshData}
@@ -1349,7 +1559,7 @@ function TmsWorkspace() {
           <ComercialHub
             uid={effectiveOwnerId}
             operatorEmail={user.email ?? ''}
-            data={data}
+            data={scopedData}
             activeCrmUser={activeCrmUser}
             commercialOnlyMode={commercialOnlyMode}
             onSelectCrmUser={setActiveCrmUser}
@@ -1368,6 +1578,9 @@ function TmsWorkspace() {
             uid={effectiveOwnerId}
             data={data}
             initialTab="tabelas"
+            canManageUsers={canManageUsersAccess}
+            currentAuthUid={user.uid}
+            isAdminOrOwner={isAdminOrOwner}
             onRefresh={refreshData}
             onNotify={notify}
           />
@@ -1377,7 +1590,7 @@ function TmsWorkspace() {
           <ComercialHub
             uid={effectiveOwnerId}
             operatorEmail={user.email ?? ''}
-            data={data}
+            data={scopedData}
             activeCrmUser={activeCrmUser}
             commercialOnlyMode={commercialOnlyMode}
             onSelectCrmUser={setActiveCrmUser}
@@ -1395,6 +1608,9 @@ function TmsWorkspace() {
           <CadastrosHub
             uid={effectiveOwnerId}
             data={data}
+            canManageUsers={canManageUsersAccess}
+            currentAuthUid={user.uid}
+            isAdminOrOwner={isAdminOrOwner}
             onRefresh={refreshData}
             onNotify={notify}
           />
@@ -1405,6 +1621,9 @@ function TmsWorkspace() {
             uid={effectiveOwnerId}
             data={data}
             initialTab="clientes"
+            canManageUsers={canManageUsersAccess}
+            currentAuthUid={user.uid}
+            isAdminOrOwner={isAdminOrOwner}
             onRefresh={refreshData}
             onNotify={notify}
           />
@@ -1451,6 +1670,9 @@ function TmsWorkspace() {
             uid={effectiveOwnerId}
             data={data}
             initialTab="motoristas"
+            canManageUsers={canManageUsersAccess}
+            currentAuthUid={user.uid}
+            isAdminOrOwner={isAdminOrOwner}
             onRefresh={refreshData}
             onNotify={notify}
           />
@@ -1459,7 +1681,7 @@ function TmsWorkspace() {
         return (
           <OcorrenciasScreen
             uid={effectiveOwnerId}
-            data={data}
+            data={scopedData}
             canEditDelivered={canEditDelivered}
             operatorName={operatorDisplayName}
             onRefresh={refreshData}
@@ -1470,7 +1692,7 @@ function TmsWorkspace() {
         return (
           <FinanceiroHub
             uid={effectiveOwnerId}
-            data={data}
+            data={scopedData}
             initialGroup="notas"
             onRefresh={refreshData}
             onNotify={notify}
@@ -1481,7 +1703,7 @@ function TmsWorkspace() {
         return (
           <FinanceiroHub
             uid={effectiveOwnerId}
-            data={data}
+            data={scopedData}
             initialGroup="lancamentos"
             onRefresh={refreshData}
             onNotify={notify}
@@ -1492,7 +1714,7 @@ function TmsWorkspace() {
         return (
           <FinanceiroHub
             uid={effectiveOwnerId}
-            data={data}
+            data={scopedData}
             initialGroup="contrafatura"
             onRefresh={refreshData}
             onNotify={notify}
@@ -1503,7 +1725,7 @@ function TmsWorkspace() {
         return (
           <TorreControleScreen
             uid={effectiveOwnerId}
-            data={data}
+            data={scopedData}
             onRefresh={refreshData}
             onNavigate={handleNavigate}
             onNotify={notify}
@@ -1578,6 +1800,8 @@ function TmsWorkspace() {
             currentAuthUid={user.uid}
             currentUserName={operatorDisplayName}
             isWorkspaceOwner={isWorkspaceOwner}
+            canManageUsers={canManageUsersAccess}
+            isAdminOrOwner={isAdminOrOwner}
             workspace={data.workspace}
             branding={branding}
             clients={data.clients}
@@ -1605,6 +1829,7 @@ function TmsWorkspace() {
   };
 
   return (
+    <FilialContext.Provider value={filialCtxValue}>
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#B5CBE3] text-[#0F172A] select-none sm:select-auto">
       {/* 1. Native Desktop Top Application Chrome */}
       <header ref={navRef} className="shrink-0 z-40 no-print">
@@ -1894,6 +2119,113 @@ function TmsWorkspace() {
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {/* Seletor de Filiais (Topo) */}
+            <div className="relative hidden sm:block">
+              {canSwitchBranches ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      setAlertsOpen(false);
+                      setFilialMenuOpen((v) => !v);
+                    }}
+                    title={`Filial ativa: ${activeFilialLabel} — clique para alternar`}
+                    className={`inline-flex items-center gap-1 h-[21px] px-1.5 rounded-[2px] border text-[10px] font-semibold cursor-pointer transition-colors max-w-[175px] ${
+                      activeFilial && !activeFilial.isTodas
+                        ? 'bg-[#FFEFC8] border-[#D4A23A] text-[#0E233A]'
+                        : 'brudam-desk-btn text-[#173049]'
+                    }`}
+                  >
+                    <Building2 className="w-3 h-3 text-[#0B4F9C] shrink-0" />
+                    <span className="truncate">
+                      {activeFilial?.isTodas
+                        ? 'Todas as Filiais'
+                        : activeFilial?.sigla || activeFilialLabel}
+                    </span>
+                    <ChevronDown className="w-2.5 h-2.5 opacity-70 shrink-0" />
+                  </button>
+
+                  {filialMenuOpen && (
+                    <div className="absolute right-0 top-full mt-1 w-72 bg-[#F6F9FC] border border-[#7E98B7] rounded-[2px] brudam-window-shadow z-[75] overflow-hidden">
+                      <div className="brudam-titlebar-active px-2.5 py-1 flex items-center justify-between text-[11px] font-bold">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Building2 className="w-3 h-3" />
+                          Trocar Filial Ativa
+                        </span>
+                        <span className="font-mono text-[10px] text-[#173049]">
+                          {Math.max(0, filialOptions.length - 1)} unidade(s)
+                        </span>
+                      </div>
+                      <div className="max-h-72 overflow-y-auto brudam-scroll bg-white divide-y divide-[#E4ECF5]">
+                        {filialOptions.map((opt) => {
+                          const selected = opt.id === activeFilialId;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setActiveFilialId(opt.id)}
+                              className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                                selected
+                                  ? 'bg-[#E7F0FA] text-[#0B4F9C]'
+                                  : 'hover:bg-[#F1F6FC] text-[#0F2438]'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-bold truncate flex items-center gap-1.5">
+                                  <span>{opt.nome}</span>
+                                  {opt.isTodas && (
+                                    <span className="text-[9px] font-mono px-1 py-[1px] rounded-[2px] bg-[#0B4F9C] text-white">
+                                      GLOBAL
+                                    </span>
+                                  )}
+                                  {opt.isMatriz && (
+                                    <span className="text-[9px] font-mono px-1 py-[1px] rounded-[2px] bg-[#E2ECFA] text-[#0B4F9C]">
+                                      MATRIZ
+                                    </span>
+                                  )}
+                                  {!opt.isTodas && !opt.isMatriz && opt.sigla && (
+                                    <span className="text-[9px] font-mono px-1 py-[1px] rounded-[2px] bg-[#F1F5F9] text-[#334155]">
+                                      {opt.sigla}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-[#45607B] truncate">
+                                  {opt.isTodas
+                                    ? 'Visualizar e ajustar viagens e documentos de todas as filiais'
+                                    : [opt.cidadeUf, opt.cnpj].filter(Boolean).join(' • ') ||
+                                      (opt.isMatriz ? 'Unidade principal da empresa' : 'Filial ativa')}
+                                </div>
+                              </div>
+                              {selected && <Check className="w-3.5 h-3.5 text-[#0B4F9C] shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="bg-[#EDF3FA] border-t border-[#C4D3E5] px-2 py-1.5">
+                        <button
+                          type="button"
+                          onClick={handleOpenGerenciarFiliais}
+                          className="w-full flex items-center justify-center gap-1.5 px-2 py-1 text-[11px] font-semibold text-[#0B4F9C] bg-white hover:bg-[#EFF6FF] border border-[#93B4DC] rounded-[2px] cursor-pointer transition-colors"
+                        >
+                          <Building2 className="w-3 h-3" />
+                          <span>Gerenciar Filiais (Cadastro #400)</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div
+                  title={`Unidade vinculada: ${activeFilialLabel} (troca restrita a Admin / TI / Gerência)`}
+                  className="inline-flex items-center gap-1 h-[21px] px-1.5 rounded-[2px] border border-[#A8B9CC] bg-[#E8EEF5] text-[10px] font-semibold text-[#334B66] max-w-[160px]"
+                >
+                  <Lock className="w-2.5 h-2.5 shrink-0 opacity-75" />
+                  <span className="truncate">{activeFilial?.sigla || activeFilialLabel}</span>
+                </div>
+              )}
+            </div>
+
             <form onSubmit={handleShortcutSubmit} className="hidden xl:flex items-center relative">
               <Search className="w-3 h-3 text-[#45607B] absolute left-1.5 pointer-events-none" />
               <input
@@ -1911,6 +2243,7 @@ function TmsWorkspace() {
                 type="button"
                 onClick={() => {
                   setOpenMenu(null);
+                  setFilialMenuOpen(false);
                   setAlertsOpen((v) => !v);
                 }}
                 title="Alertas operacionais e financeiros"
@@ -1980,6 +2313,62 @@ function TmsWorkspace() {
 
         {/* Submenu horizontal do módulo ativo colado logo abaixo do menu principal */}
         <div ref={setSubnavSlot} className="w-full relative z-50 empty:hidden" />
+
+        {/* Faixa de particularidades e isolamento da filial ativa */}
+        {activeFilial && !activeFilial.isTodas && (
+          <div className="bg-[#FFF9E6] border-b border-[#DFC97B] px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-[#4B3800]">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="inline-flex items-center gap-1 font-bold text-[#3A2B00]">
+                <Building2 className="w-3 h-3 text-[#9A6F00]" />
+                {activeFilial.nome}
+                {activeFilial.sigla ? ` (${activeFilial.sigla})` : ''}
+              </span>
+              {activeFilial.cnpj && (
+                <span className="font-mono text-[#614900]">{activeFilial.cnpj}</span>
+              )}
+              {activeFilial.perfilOperacional && (
+                <span className="px-1.5 py-[1px] rounded-[2px] bg-white border border-[#DFC97B] font-semibold text-[#5C4400]">
+                  {activeFilial.perfilOperacional}
+                </span>
+              )}
+              {activeFilial.serieCte && (
+                <span className="px-1.5 py-[1px] rounded-[2px] bg-blue-50 border border-blue-200 font-semibold text-[#0B4F9C]">
+                  {activeFilial.serieCte}
+                </span>
+              )}
+              {activeFilial.rntrc && (
+                <span className="font-mono text-[#614900]">RNTRC {activeFilial.rntrc}</span>
+              )}
+              {activeFilial.horarioOperacao && (
+                <span className="hidden md:inline text-[#614900]">
+                  Horário: {activeFilial.horarioOperacao}
+                </span>
+              )}
+              {activeFilial.emiteCteProprio && (
+                <span className="px-1.5 py-[1px] rounded-[2px] bg-emerald-50 border border-emerald-200 font-semibold text-emerald-800">
+                  CT-e Próprio
+                </span>
+              )}
+              {activeFilial.operacao24h && (
+                <span className="px-1.5 py-[1px] rounded-[2px] bg-purple-50 border border-purple-200 font-semibold text-purple-800">
+                  24h
+                </span>
+              )}
+              <span className="hidden lg:inline text-[#7A5C00] border-l border-[#DFC97B] pl-2 font-mono">
+                {scopedData.manifestos.length} viagem(ns) · {scopedData.minutas.length} doc(s) · {scopedData.coletas.length} coleta(s)
+              </span>
+            </div>
+            {canSwitchBranches && (
+              <button
+                type="button"
+                onClick={() => setActiveFilialId(TODAS_FILIAIS_ID)}
+                className="text-[10px] font-bold text-[#0B4F9C] hover:underline cursor-pointer shrink-0"
+              >
+                Ver Todas as Filiais
+              </button>
+            )}
+          </div>
+        )}
 
         {/* 3. Barra auxiliar exibida apenas no mobile ou quando há atalhos favoritos */}
         <div
@@ -2621,6 +3010,7 @@ function TmsWorkspace() {
 
       <OfflineIndicator />
     </div>
+    </FilialContext.Provider>
   );
 }
 

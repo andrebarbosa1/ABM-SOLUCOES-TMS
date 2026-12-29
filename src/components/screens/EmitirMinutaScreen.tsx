@@ -1,20 +1,31 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CheckCircle2,
-  FileText,
-  Upload,
-  ChevronRight,
-  ChevronLeft,
   Barcode,
-  Camera,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  FilePlus2,
+  FileText,
+  Filter,
+  Link2,
+  Loader2,
+  Minus,
+  Plus,
+  Printer,
+  RefreshCw,
   ScanBarcode,
   Search,
-  Loader2,
-  Link2,
+  Settings,
   Unlink,
+  Upload,
+  X,
 } from 'lucide-react';
 import {
   COMPANHIAS_AEREAS,
+  MINUTA_STATUS_META,
   addDaysISO,
   calculateFreight,
   clampNum,
@@ -27,6 +38,7 @@ import {
   generateSeqCode,
   lookupPartyByDocument,
   parseNfeBarcode,
+  todayISO,
   type ParsedNfeBarcode,
 } from '../../lib/tmsUtils';
 import {
@@ -44,23 +56,51 @@ import {
   ScreenCode,
   TmsDataState,
 } from '../../lib/types';
-import { BarcodeScannerModal } from '../BarcodeScannerModal';
 import { VolumeLabelsModal } from '../BarcodeLabelsModal';
 import { DactePreviewModal } from '../DactePreviewModal';
 import {
   NfeLinkConfirmModal,
   type NfeLinkConfirmResult,
 } from '../NfeLinkConfirmModal';
-import {
-  Field,
-  PageHeader,
-  Panel,
-  btnPrimaryCls,
-  btnSecondaryCls,
-  inputCls,
-} from '../UiPrimitives';
+import { resolveFilialFields, useFilial } from '../FilialContext';
 
-type MinutaTab = 'envolvidos' | 'nfe' | 'cubagem' | 'emissao';
+type OuterTab = 'pesquisar' | 'documento';
+type InnerTab =
+  | 'geral'
+  | 'expedidor'
+  | 'recebedor'
+  | 'doc_anterior'
+  | 'observacoes'
+  | 'itens'
+  | 'cubagem'
+  | 'conteineres'
+  | 'seguros'
+  | 'info_adicionais'
+  | 'docs_associados'
+  | 'prazo';
+
+const INNER_TABS: Array<{ id: InnerTab; label: string }> = [
+  { id: 'geral', label: 'Geral' },
+  { id: 'expedidor', label: 'Expedidor' },
+  { id: 'recebedor', label: 'Recebedor' },
+  { id: 'doc_anterior', label: 'Documento Anterior' },
+  { id: 'observacoes', label: 'Observações' },
+  { id: 'itens', label: 'Itens do Documento' },
+  { id: 'cubagem', label: 'Cubagem' },
+  { id: 'conteineres', label: 'Contêineres' },
+  { id: 'seguros', label: 'Info. Seguros' },
+  { id: 'info_adicionais', label: 'Informações Adicionais' },
+  { id: 'docs_associados', label: 'Documentos Associados' },
+  { id: 'prazo', label: 'Prazo de Entrega' },
+];
+
+const fieldCls =
+  'w-full h-[21px] px-1.5 text-[11px] bg-white border border-[#94A8BF] rounded-[1px] text-[#0F172A] focus:outline-none focus:border-[#2196D9]';
+const labelCls = 'block text-[10px] text-[#1E3A5F] leading-tight mb-[1px] truncate';
+
+function formatMoneyInput(n: number): string {
+  return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
 
 export function EmitirMinutaScreen({
   uid,
@@ -83,7 +123,7 @@ export function EmitirMinutaScreen({
   isFavorite?: boolean;
   onToggleFavorite?: () => void;
 }) {
-  const [activeTab, setActiveTab] = useState<MinutaTab>('envolvidos');
+  // Core Emission State (preserved 100%)
   const [modal, setModal] = useState<ModalType>('rodoviario');
   const [tipoFrete, setTipoFrete] = useState<FreteType>('CIF');
   const [companhiaAerea, setCompanhiaAerea] = useState<string>(COMPANHIAS_AEREAS[0]);
@@ -112,9 +152,9 @@ export function EmitirMinutaScreen({
   const xmlInputRef = useRef<HTMLInputElement>(null);
 
   const [emittedDoc, setEmittedDoc] = useState<Minuta | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<Minuta | null>(null);
   const [labelsOpen, setLabelsOpen] = useState(false);
   const [barcodeInput, setBarcodeInput] = useState('');
-  const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
   const [barcodeStatus, setBarcodeStatus] = useState<{
     tone: 'ok' | 'info' | 'err';
     text: string;
@@ -132,10 +172,95 @@ export function EmitirMinutaScreen({
   const lastRemDigitsRef = useRef('');
   const lastDestDigitsRef = useRef('');
 
+  // Classic UI State (matching image_efc3bd72.png)
+  const [outerTab, setOuterTab] = useState<OuterTab>('documento');
+  const [innerTab, setInnerTab] = useState<InnerTab>('geral');
+  const [nfePopupOpen, setNfePopupOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [headerCollapsed, setHeaderCollapsed] = useState(false);
+  const innerTabsRef = useRef<HTMLDivElement>(null);
+
+  // Classic Header / Document / Tax / Freight extra fields
+  const { filiais: ctxFiliais, activeFilial } = useFilial();
+  const branchOptions = useMemo(
+    () => ctxFiliais.filter((f) => !f.isTodas),
+    [ctxFiliais],
+  );
+  const [filial, setFilial] = useState(
+    activeFilial && !activeFilial.isTodas
+      ? activeFilial.nome
+      : data.workspace?.companyName || 'Matriz - CAW',
+  );
+  useEffect(() => {
+    if (activeFilial && !activeFilial.isTodas) {
+      setFilial(activeFilial.nome);
+    }
+  }, [activeFilial]);
+  const [docTipo, setDocTipo] = useState<'NF-e' | 'CT-e' | 'AWB' | 'Declaração'>('NF-e');
+  const [outrosHeader, setOutrosHeader] = useState('');
+  const [filtrarColetaDe, setFiltrarColetaDe] = useState(todayISO());
+  const [filtrarVeiculo, setFiltrarVeiculo] = useState('');
+  const [cotacaoRef, setCotacaoRef] = useState('');
+  const [agendamento, setAgendamento] = useState('');
+  const [agrupador, setAgrupador] = useState('');
+
+  const [tipoOperacao, setTipoOperacao] = useState<'1 - Saída' | '0 - Entrada'>('1 - Saída');
+  const [dataEmissao, setDataEmissao] = useState(todayISO());
+  const [serie, setSerie] = useState('1');
+  const [especie, setEspecie] = useState('VOLUMES');
+  const [unidadePeso, setUnidadePeso] = useState('KG');
+  const [pesoBalanca, setPesoBalanca] = useState('');
+  const [pedido, setPedido] = useState('');
+  const [doca, setDoca] = useState('');
+  const [usarCubagem, setUsarCubagem] = useState(true);
+  const [variasNaturezas, setVariasNaturezas] = useState(false);
+  const [freteCombinado, setFreteCombinado] = useState('0,00');
+
+  const [aliquotaIcms, setAliquotaIcms] = useState('12');
+  const [naturezaFiscal, setNaturezaFiscal] = useState('5353 - Prest. Serv. Transporte');
+  const [pinSuframa, setPinSuframa] = useState('');
+  const [consumidorFinal, setConsumidorFinal] = useState(false);
+
+  const [contrato, setContrato] = useState('');
+  const [negociacao, setNegociacao] = useState('');
+  const [operacaoTransporte, setOperacaoTransporte] = useState('Normal');
+  const [fobDirigido, setFobDirigido] = useState(false);
+  const [tipoLotacao, setTipoLotacao] = useState('Fracionado');
+  const [tipoVeiculo, setTipoVeiculo] = useState('');
+  const [subtipoVeiculo, setSubtipoVeiculo] = useState('');
+  const [percurso, setPercurso] = useState('');
+  const [trajeto, setTrajeto] = useState('');
+  const [tipoDocGerar, setTipoDocGerar] = useState('CT-e');
+
+  // Extra inner tabs fields
+  const [expedidorNome, setExpedidorNome] = useState('');
+  const [recebedorNome, setRecebedorNome] = useState('');
+  const [docAnteriorChave, setDocAnteriorChave] = useState('');
+  const [seguroApolice, setSeguroApolice] = useState('');
+  const [seguroAverbacao, setSeguroAverbacao] = useState('');
+  const [conteinerNumero, setConteinerNumero] = useState('');
+  const [infoAdicionais, setInfoAdicionais] = useState('');
+
+  // Pesquisar tab filters
+  const [searchQ, setSearchQ] = useState('');
+  const [searchStatus, setSearchStatus] = useState('');
+  const [selectedMinutaId, setSelectedMinutaId] = useState<string | null>(null);
+
   const availableColetas = useMemo(
     () => data.coletas.filter((c) => c.status !== 'cancelada'),
     [data.coletas],
   );
+
+  const filteredMinutas = useMemo(() => {
+    const q = searchQ.trim().toLowerCase();
+    return data.minutas.filter((m) => {
+      if (searchStatus && m.status !== searchStatus) return false;
+      if (!q) return true;
+      return `${m.numero} ${m.numeroNfe ?? ''} ${m.remetente} ${m.destinatario} ${m.origem} ${m.destino}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [data.minutas, searchQ, searchStatus]);
 
   const handleLookupRemetente = async (rawDoc?: string, silentToast = false) => {
     const val = rawDoc ?? remetenteDoc;
@@ -238,7 +363,7 @@ export function EmitirMinutaScreen({
     if (c.chaveNfe && !numeroNfe) setNumeroNfe(c.chaveNfe.slice(0, 44));
     setBarcodeStatus({
       tone: 'ok',
-      text: `Coleta ${c.numero} vinculada manualmente ao CT-e! Confira os dados e clique em Emitir.`,
+      text: `Coleta ${c.numero} vinculada manualmente ao CT-e! Confira os dados e confirme a emissão.`,
     });
     onNotify(`Coleta ${c.numero} vinculada ao CT-e.`);
   };
@@ -256,14 +381,12 @@ export function EmitirMinutaScreen({
     }
     const parsed = parseNfeBarcode(val);
 
-    // Ao bipar ou clicar em "Ler e preencher", abre o modal de confirmação de vínculo
-    // (permite confirmar cliente cadastrado, cadastrar cliente novo e vincular/gerar coleta)
     if (!silent) {
+      setNfePopupOpen(false);
       setNfeModalData({ parsed, raw: val });
       return;
     }
 
-    // Modo silencioso (prefill vindo de coleta já vinculada)
     const keyToSave = (parsed.chave44 || val).slice(0, 44);
     setNumeroNfe(keyToSave);
     if (parsed.cnpjDigits && !remetenteDoc) {
@@ -346,6 +469,8 @@ export function EmitirMinutaScreen({
 
   useEffect(() => {
     if (!prefill) return;
+    setOuterTab('documento');
+    setInnerTab('geral');
     if (prefill.modal) setModal(prefill.modal);
     if (prefill.remetente) setRemetente(prefill.remetente);
     if (prefill.remetenteDoc) setRemetenteDoc(prefill.remetenteDoc);
@@ -360,6 +485,9 @@ export function EmitirMinutaScreen({
     if (prefill.cubagemM3 != null) setCubagemM3(String(prefill.cubagemM3));
     if (prefill.valorNota != null) setValorNota(String(prefill.valorNota));
     if (prefill.observacoes) setObservacoes(prefill.observacoes);
+    if (prefill.sourceType === 'cotacao') {
+      setCotacaoRef(prefill.sourceNumero || prefill.sourceId || '');
+    }
     if (prefill.sourceType === 'coleta' && prefill.sourceId) {
       const col = data.coletas.find((c) => c.id === prefill.sourceId);
       setLinkedColetaId(prefill.sourceId);
@@ -386,18 +514,21 @@ export function EmitirMinutaScreen({
       calculateFreight({
         modal,
         pesoKg: Number(String(pesoKg).replace(',', '.')) || 0,
-        cubagemM3: Number(String(cubagemM3).replace(',', '.')) || 0,
+        cubagemM3: usarCubagem ? Number(String(cubagemM3).replace(',', '.')) || 0 : 0,
         valorNota: Number(String(valorNota).replace(',', '.')) || 0,
         tabela: selectedTabela,
       }),
-    [modal, pesoKg, cubagemM3, valorNota, selectedTabela],
+    [modal, pesoKg, cubagemM3, usarCubagem, valorNota, selectedTabela],
   );
+
+  const icmsAliqNum = Math.max(0, Number(String(aliquotaIcms).replace(',', '.')) || 0);
+  const icmsBase = calc.total;
+  const icmsValor = Number(((icmsBase * icmsAliqNum) / 100).toFixed(2));
 
   useEffect(() => {
     setPrevisaoEntrega(addDaysISO(calc.prazoDias));
   }, [calc.prazoDias]);
 
-  // Importação real de arquivo XML de NF-e no navegador (assinatura da Tela 001 do Brudam)
   const handleImportXml = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -453,7 +584,9 @@ export function EmitirMinutaScreen({
         if (qVol) setVolumes(qVol);
         if (pesoB) setPesoKg(pesoB);
       }
-      onNotify(`XML ${file.name} importado para a minuta.`);
+      setOuterTab('documento');
+      setInnerTab('geral');
+      onNotify(`XML ${file.name} importado para o documento.`);
     } catch {
       onNotify('Não foi possível ler o arquivo XML de NF-e.', 'error');
     } finally {
@@ -471,11 +604,37 @@ export function EmitirMinutaScreen({
     onNotify(`Cubagem calculada: ${totalM3} m³.`);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const resetDraft = () => {
+    setNumeroNfe('');
+    setAwb('');
+    setObservacoes('');
+    setLinkedColetaId(null);
+    setLinkedColetaNumero('');
+    setManualColetaSelectId('');
+    setSuggestedColetas([]);
+    setRemetente('');
+    setRemetenteDoc('');
+    setRemetenteEndereco('');
+    setDestinatario('');
+    setDestinatarioDoc('');
+    setDestinatarioEndereco('');
+    setPedido('');
+    setDoca('');
+    setPesoBalanca('');
+    setCotacaoRef('');
+    lastRemDigitsRef.current = '';
+    lastDestDigitsRef.current = '';
+    setBarcodeStatus(null);
+    setOuterTab('documento');
+    setInnerTab('geral');
+  };
+
+  const handleSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (!numeroNfe.trim() || !remetente.trim() || !destinatario.trim()) {
-      onNotify('Preencha NF-e, remetente e destinatário antes de emitir.', 'error');
-      setActiveTab(!remetente.trim() || !destinatario.trim() ? 'envolvidos' : 'nfe');
+      onNotify('Preencha Chave/Número NF-e, Remetente e Destinatário antes de emitir.', 'error');
+      setOuterTab('documento');
+      setInnerTab('geral');
       return;
     }
 
@@ -485,7 +644,22 @@ export function EmitirMinutaScreen({
       const numero = generateSeqCode('MIN', seqMin);
       const resolvedColetaId = linkedColetaId || (prefill?.sourceType === 'coleta' ? prefill.sourceId : '');
       const resolvedColetaObj = resolvedColetaId ? data.coletas.find((c) => c.id === resolvedColetaId) : undefined;
-      const resolvedColetaNumero = linkedColetaNumero || resolvedColetaObj?.numero || (prefill?.sourceType === 'coleta' ? prefill.sourceNumero : '') || '';
+      const resolvedColetaNumero =
+        linkedColetaNumero ||
+        resolvedColetaObj?.numero ||
+        (prefill?.sourceType === 'coleta' ? prefill.sourceNumero : '') ||
+        '';
+
+      const obsFull = [
+        observacoes.trim(),
+        pedido ? `Pedido: ${pedido}` : '',
+        doca ? `Doca: ${doca}` : '',
+        expedidorNome ? `Expedidor: ${expedidorNome}` : '',
+        recebedorNome ? `Recebedor: ${recebedorNome}` : '',
+        infoAdicionais ? `Info: ${infoAdicionais}` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
 
       const minutaPayload = {
         numero,
@@ -516,7 +690,8 @@ export function EmitirMinutaScreen({
         valorFrete: calc.total,
         previsaoEntrega: clampStr(previsaoEntrega, 20),
         status: 'emitida' as const,
-        observacoes: clampStr(observacoes, 500),
+        observacoes: clampStr(obsFull, 500),
+        ...resolveFilialFields(activeFilial, ctxFiliais, filial),
       };
 
       const createdId = await createMinutaWithEvent(uid, minutaPayload, {
@@ -543,6 +718,8 @@ export function EmitirMinutaScreen({
           vencimento: addDaysISO(15),
           valor: calc.total,
           status: 'aberto',
+          filialId: minutaPayload.filialId,
+          filialNome: minutaPayload.filialNome,
         });
         await bumpWorkspaceCounter(uid, 'proximoFatura', seqFat + 1).catch(() => {});
       }
@@ -561,500 +738,799 @@ export function EmitirMinutaScreen({
         ...minutaPayload,
       });
 
-      setNumeroNfe('');
-      setAwb('');
-      setObservacoes('');
-      setLinkedColetaId(null);
-      setLinkedColetaNumero('');
-      setManualColetaSelectId('');
-      setSuggestedColetas([]);
-      setRemetenteDoc('');
-      setRemetenteEndereco('');
-      setDestinatarioDoc('');
-      setDestinatarioEndereco('');
-      lastRemDigitsRef.current = '';
-      lastDestDigitsRef.current = '';
-      setBarcodeStatus(null);
-      setActiveTab('envolvidos');
+      resetDraft();
       await onRefresh();
       onNotify(`CT-e / Minuta ${numero} emitida com sucesso.`);
     } catch {
-      onNotify('Erro ao emitir a minuta. Verifique os campos e tente novamente.', 'error');
+      onNotify('Erro ao emitir o documento. Verifique os campos e tente novamente.', 'error');
     } finally {
       setSaving(false);
     }
   };
 
-  const tabs: Array<{ id: MinutaTab; label: string }> = [
-    { id: 'envolvidos', label: '1. Remetente / Destinatário' },
-    { id: 'nfe', label: '2. Notas Fiscais (XML / NF-e)' },
-    { id: 'cubagem', label: '3. Serviço & Cubagem' },
-    { id: 'emissao', label: '4. Seguro & Emissão' },
-  ];
+  const scrollInnerTabs = (dir: 'left' | 'right') => {
+    innerTabsRef.current?.scrollBy({ left: dir === 'left' ? -180 : 180, behavior: 'smooth' });
+  };
 
-  const tabIndex = tabs.findIndex((t) => t.id === activeTab);
+  const nfeDigitsNumber = useMemo(() => {
+    const d = numeroNfe.replace(/\D/g, '');
+    if (d.length === 44) return String(Number(d.slice(25, 34)));
+    return numeroNfe;
+  }, [numeroNfe]);
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        code="001"
-        moduleName="Operacional"
-        title="Emitir Minuta / CT-e"
-        description="Emissão padronizada por abas com importação de XML de NF-e, cubagem e cálculo automático."
-        isFavorite={isFavorite}
-        onToggleFavorite={onToggleFavorite}
-        actions={
-          <>
-            <input
-              ref={xmlInputRef}
-              type="file"
-              accept=".xml,text/xml"
-              onChange={(e) => void handleImportXml(e)}
-              className="hidden"
-            />
+    <div className="bg-[#DCE6F2] border border-[#7F9DB9] rounded-[2px] shadow-sm overflow-hidden text-[#0F172A] relative">
+      <input
+        ref={xmlInputRef}
+        type="file"
+        accept=".xml,text/xml"
+        onChange={(e) => void handleImportXml(e)}
+        className="hidden"
+      />
+      <datalist id="clients-datalist">
+        {data.clients.map((c) => (
+          <option key={c.id} value={c.razaoSocial} />
+        ))}
+      </datalist>
+
+      {/* Barra de Título Clássica */}
+      <div className="bg-gradient-to-b from-[#E6EEF8] to-[#CBD9EC] border-b border-[#8FA5BF] px-2.5 py-1 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <span className="w-4 h-4 rounded-full bg-[#D93848] text-white text-[10px] font-black inline-flex items-center justify-center leading-none">
+            b
+          </span>
+          <span className="text-[11px] font-semibold text-[#1E3A5F]">
+            Gestão Operacional - Documentos
+          </span>
+          {onToggleFavorite && (
             <button
               type="button"
-              onClick={() => xmlInputRef.current?.click()}
-              className={btnSecondaryCls}
+              onClick={onToggleFavorite}
+              className="text-[10px] text-amber-600 hover:text-amber-700 ml-1 cursor-pointer"
+              title="Favoritar tela 001"
             >
-              <Upload className="w-3.5 h-3.5" />
-              Importar XML NF-e
+              {isFavorite ? '★' : '☆'}
             </button>
-            <button type="button" onClick={() => onNavigate('126')} className={btnSecondaryCls}>
-              Rastreamento (#126)
-            </button>
+          )}
+        </div>
+        {linkedColetaId && linkedColetaNumero && (
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] bg-emerald-50 border border-emerald-400 text-emerald-900 font-mono font-bold text-[10px]">
+            <Link2 className="w-3 h-3 text-emerald-700" />
+            Coleta vinculada: {linkedColetaNumero}
             <button
-              type="submit"
-              form="emitir-minuta-form"
-              disabled={saving}
-              className={btnPrimaryCls}
+              type="button"
+              onClick={() => {
+                setLinkedColetaId(null);
+                setLinkedColetaNumero('');
+                setManualColetaSelectId('');
+              }}
+              className="text-red-700 hover:text-red-900 cursor-pointer"
+              title="Desvincular coleta"
             >
-              <FileText className="w-3.5 h-3.5" />
-              {saving ? 'Emitindo...' : 'Emitir Minuta / CT-e'}
+              <Unlink className="w-3 h-3" />
             </button>
-          </>
-        }
-      />
+          </span>
+        )}
+      </div>
 
-      {prefill && (
-        <Panel className="px-4 py-2.5 bg-[#FFF7F3] border-[#F6C4A9] flex items-center justify-between gap-4">
-          <div className="text-xs text-[#232E36]">
-            Dados importados de{' '}
-            <strong>{prefill.sourceType === 'coleta' ? 'Coleta (#382)' : 'Cotação (#210)'}</strong>.
-            Confira os dados preenchidos e clique em Emitir Minuta / CT-e.
-          </div>
+      {/* Barra de Ferramentas Superior (+, -, ^, ✓, ✗) */}
+      <div className="bg-[#C9D8EC] border-b border-[#8FA5BF] px-2 py-1 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1 relative">
+          <button
+            type="button"
+            onClick={() => setOuterTab('pesquisar')}
+            title="Pesquisar documentos emitidos"
+            className="p-1 bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#1565C0] cursor-pointer"
+          >
+            <Search className="w-3.5 h-3.5" />
+          </button>
           <button
             type="button"
             onClick={() => {
-              setLinkedColetaId(null);
-              onClearPrefill();
+              setSearchQ('');
+              setSearchStatus('');
             }}
-            className="text-xs font-semibold text-[#F26522] hover:underline cursor-pointer shrink-0"
+            title="Limpar filtros"
+            className="p-1 bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#B45309] cursor-pointer"
           >
-            Desvincular
+            <Filter className="w-3.5 h-3.5" />
           </button>
-        </Panel>
-      )}
-
-      {/* Leitor de Código de Barras da NF-e + Vínculo Manual de Coleta (#382) */}
-      <Panel className="p-3.5 bg-[#F8FAFC] border-[#94A3B8] space-y-2.5">
-        <div className="flex flex-col md:flex-row md:items-center gap-2.5">
-          <div className="flex items-center gap-2 shrink-0 text-xs font-bold text-[#232E36]">
-            <ScanBarcode className="w-4 h-4 text-[#F26522]" />
-            <span>Ler código de barras da NF-e:</span>
-          </div>
-          <div className="relative flex-1">
-            <Barcode className="w-4 h-4 text-[#F26522] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={barcodeInput}
-              onChange={(e) => setBarcodeInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  applyNfeBarcode(barcodeInput);
-                }
-              }}
-              placeholder="Bipe a chave de 44 dígitos da NF-e da coleta ou cole aqui + Enter (mostra a coleta para vincular)"
-              className={`${inputCls} pl-8 font-mono font-semibold`}
-            />
-          </div>
           <button
             type="button"
-            onClick={() => applyNfeBarcode(barcodeInput)}
-            className={`${btnPrimaryCls} shrink-0`}
+            onClick={() => xmlInputRef.current?.click()}
+            title="Importar XML NF-e"
+            className="p-1 bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#1D4ED8] cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setNfePopupOpen((v) => !v)}
+            title="Leitura rápida de Chave NF-e (bipagem)"
+            className="p-1 bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#F26522] cursor-pointer"
           >
             <ScanBarcode className="w-3.5 h-3.5" />
-            Ler e preencher
           </button>
           <button
             type="button"
-            onClick={() => setCameraScannerOpen(true)}
-            title="Abrir câmera para bipar código de barras da NF-e"
-            className={`${btnSecondaryCls} shrink-0 border-[#1565C0]/60 text-[#1565C0] hover:bg-blue-50`}
+            onClick={() => window.print()}
+            title="Imprimir"
+            className="p-1 bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#232E36] cursor-pointer"
           >
-            <Camera className="w-3.5 h-3.5" />
-            Câmera
+            <Printer className="w-3.5 h-3.5" />
           </button>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setOptionsOpen((v) => !v)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#1E293B] cursor-pointer"
+            >
+              <Settings className="w-3 h-3 text-slate-600" />
+              Opções <ChevronDown className="w-3 h-3" />
+            </button>
+            {optionsOpen && (
+              <div className="absolute left-0 top-full mt-0.5 z-40 w-52 bg-white border border-[#7F9DB9] shadow-md rounded-[2px] py-1 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOptionsOpen(false);
+                    xmlInputRef.current?.click();
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[#EBF3FB] flex items-center gap-2 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5 text-[#1D4ED8]" /> Importar XML NF-e
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOptionsOpen(false);
+                    setNfePopupOpen(true);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[#EBF3FB] flex items-center gap-2 cursor-pointer"
+                >
+                  <Barcode className="w-3.5 h-3.5 text-[#F26522]" /> Leitura Rápida Chave NF-e
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOptionsOpen(false);
+                    onNavigate('126');
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[#EBF3FB] flex items-center gap-2 cursor-pointer border-t border-slate-200 mt-0.5 pt-1.5"
+                >
+                  <FileText className="w-3.5 h-3.5 text-slate-600" /> Ir para Rastreamento (#126)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOptionsOpen(false);
+                    void onRefresh();
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[#EBF3FB] flex items-center gap-2 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-slate-600" /> Atualizar dados
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Vínculo Manual de Coleta (#382) */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 pt-2 border-t border-[#CBD5E1]">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Link2 className="w-3.5 h-3.5 text-[#1E3B59] shrink-0" />
-            <span className="font-bold text-[#1E3B59]">Coleta vinculada (#382):</span>
-            {linkedColetaId && linkedColetaNumero ? (
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[2px] bg-emerald-50 border border-emerald-400 text-emerald-900 font-mono font-bold text-[11px]">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
-                {linkedColetaNumero}
+        {/* Botões direitos clássicos: +, -, ^, ✓, ✗ */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={resetDraft}
+            title="Novo documento"
+            className="w-7 h-6 inline-flex items-center justify-center bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#334155] cursor-pointer"
+          >
+            <Plus className="w-4 h-4 stroke-[2.5]" />
+          </button>
+          <button
+            type="button"
+            onClick={resetDraft}
+            title="Limpar rascunho"
+            className="w-7 h-6 inline-flex items-center justify-center bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#64748B] cursor-pointer"
+          >
+            <Minus className="w-4 h-4 stroke-[2.5]" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setHeaderCollapsed((v) => !v)}
+            title={headerCollapsed ? 'Expandir cabeçalho' : 'Recolher cabeçalho'}
+            className="w-7 h-6 inline-flex items-center justify-center bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#334155] cursor-pointer"
+          >
+            {headerCollapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleSubmit()}
+            title="Confirmar e Emitir CT-e / Minuta"
+            className="w-7 h-6 inline-flex items-center justify-center bg-[#E8F5E9] hover:bg-[#C8E6C9] border border-[#66BB6A] rounded-[2px] text-[#2E7D32] disabled:opacity-50 cursor-pointer"
+          >
+            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-4 h-4 stroke-[3]" />}
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => {
+              resetDraft();
+              setOuterTab('pesquisar');
+            }}
+            title="Cancelar e voltar para pesquisa"
+            className="w-7 h-6 inline-flex items-center justify-center bg-[#FFEBEE] hover:bg-[#FFCDD2] border border-[#EF5350] rounded-[2px] text-[#C62828] disabled:opacity-50 cursor-pointer"
+          >
+            <X className="w-4 h-4 stroke-[3]" />
+          </button>
+        </div>
+      </div>
+
+      {/* Abas superiores: Pesquisar | Documento */}
+      <div className="bg-[#CFDCEB] border-b border-[#94A8BF] px-2 pt-1 flex items-end gap-0.5">
+        <button
+          type="button"
+          onClick={() => setOuterTab('pesquisar')}
+          className={`px-3 py-1 text-[11px] rounded-t-[2px] border border-b-0 cursor-pointer ${
+            outerTab === 'pesquisar'
+              ? 'bg-[#FFF5CC] border-[#D4B85A] font-bold text-[#1E293B]'
+              : 'bg-[#E8EFF7] border-[#94A8BF] text-[#334155] hover:bg-white'
+          }`}
+        >
+          Pesquisar ({data.minutas.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setOuterTab('documento')}
+          className={`px-3 py-1 text-[11px] rounded-t-[2px] border border-b-0 cursor-pointer ${
+            outerTab === 'documento'
+              ? 'bg-[#FFF5CC] border-[#D4B85A] font-bold text-[#1E293B]'
+              : 'bg-[#E8EFF7] border-[#94A8BF] text-[#334155] hover:bg-white'
+          }`}
+        >
+          Documento
+        </button>
+      </div>
+
+      {/* ABA EXTERNA: PESQUISAR */}
+      {outerTab === 'pesquisar' && (
+        <div className="bg-[#DCE6F2] p-2 space-y-2">
+          <div className="flex flex-wrap items-end gap-2 bg-[#DCE6F2] border border-[#94A8BF] p-2">
+            <div className="flex-1 min-w-[200px]">
+              <label className={labelCls}>Buscar por número, NF-e, remetente, destinatário ou rota:</label>
+              <input
+                value={searchQ}
+                onChange={(e) => setSearchQ(e.target.value)}
+                placeholder="Digite para filtrar documentos..."
+                className={fieldCls}
+              />
+            </div>
+            <div className="w-44">
+              <label className={labelCls}>Status:</label>
+              <select
+                value={searchStatus}
+                onChange={(e) => setSearchStatus(e.target.value)}
+                className={fieldCls}
+              >
+                <option value="">Todos...</option>
+                <option value="emitida">Emitida</option>
+                <option value="em_coleta">Em Coleta</option>
+                <option value="em_transito">Em Trânsito</option>
+                <option value="ocorrencia">Em Ocorrência</option>
+                <option value="entregue">Entregue</option>
+                <option value="cancelada">Cancelada</option>
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                resetDraft();
+                setOuterTab('documento');
+              }}
+              className="h-[22px] px-2.5 bg-[#E8F5E9] hover:bg-[#C8E6C9] border border-[#66BB6A] text-[#1B5E20] text-[10px] font-bold inline-flex items-center gap-1 rounded-[2px] cursor-pointer"
+            >
+              <FilePlus2 className="w-3 h-3" /> Novo Documento
+            </button>
+          </div>
+
+          <div className="bg-white border border-[#94A8BF] overflow-x-auto min-h-[340px]">
+            <table className="w-full border-collapse text-[11px] min-w-[920px]">
+              <thead>
+                <tr className="bg-[#EEF3F9] border-b border-[#B9C8DA] text-[10px] font-semibold text-[#1E293B]">
+                  <th className="py-1 px-2 text-left border-r border-[#CBD5E1]">Número</th>
+                  <th className="py-1 px-2 text-left border-r border-[#CBD5E1]">Status</th>
+                  <th className="py-1 px-2 text-left border-r border-[#CBD5E1]">Modal</th>
+                  <th className="py-1 px-2 text-left border-r border-[#CBD5E1]">NF-e</th>
+                  <th className="py-1 px-2 text-left border-r border-[#CBD5E1]">Remetente</th>
+                  <th className="py-1 px-2 text-left border-r border-[#CBD5E1]">Destinatário</th>
+                  <th className="py-1 px-2 text-left border-r border-[#CBD5E1]">Origem → Destino</th>
+                  <th className="py-1 px-2 text-right border-r border-[#CBD5E1]">Peso (kg)</th>
+                  <th className="py-1 px-2 text-right">Frete (R$)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EEF2F6]">
+                {filteredMinutas.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-20 text-center text-[#94A3B8]">
+                      &lt;Nada para exibir &gt;
+                    </td>
+                  </tr>
+                ) : (
+                  filteredMinutas.map((m) => {
+                    const isSel = selectedMinutaId === m.id;
+                    const st = MINUTA_STATUS_META[m.status];
+                    return (
+                      <tr
+                        key={m.id}
+                        onClick={() => setSelectedMinutaId(m.id)}
+                        onDoubleClick={() => setPreviewDoc(m)}
+                        className={`cursor-pointer select-none ${
+                          isSel ? 'bg-[#0078D7] text-white' : 'hover:bg-[#EBF4FD]'
+                        }`}
+                      >
+                        <td className={`py-1 px-2 border-r border-[#E2E8F0] font-mono font-bold ${isSel ? 'text-white' : 'text-[#D95312]'}`}>
+                          {m.numero}
+                        </td>
+                        <td className="py-1 px-2 border-r border-[#E2E8F0] whitespace-nowrap">
+                          <span className={`text-[10px] font-semibold ${isSel ? 'text-white' : st.colorClass}`}>
+                            {st.label}
+                          </span>
+                        </td>
+                        <td className="py-1 px-2 border-r border-[#E2E8F0] uppercase text-[10px]">
+                          {m.modal === 'aereo' ? 'Aéreo' : 'Rodo'}
+                        </td>
+                        <td className="py-1 px-2 border-r border-[#E2E8F0] font-mono max-w-[140px] truncate">
+                          {m.numeroNfe || '—'}
+                        </td>
+                        <td className="py-1 px-2 border-r border-[#E2E8F0] max-w-[170px] truncate">
+                          {m.remetente}
+                        </td>
+                        <td className="py-1 px-2 border-r border-[#E2E8F0] max-w-[170px] truncate">
+                          {m.destinatario}
+                        </td>
+                        <td className="py-1 px-2 border-r border-[#E2E8F0] max-w-[180px] truncate">
+                          {m.origem} → {m.destino}
+                        </td>
+                        <td className="py-1 px-2 border-r border-[#E2E8F0] text-right font-mono tabular-nums">
+                          {formatKg(m.pesoKg)}
+                        </td>
+                        <td className="py-1 px-2 text-right font-mono font-bold tabular-nums">
+                          {formatBRL(m.valorFrete)}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex items-center justify-between text-[10px] text-[#1E3A5F]">
+            <span>Total exibido: <strong>{filteredMinutas.length}</strong> documento(s)</span>
+            <span>Dê duplo clique em uma linha para visualizar o DACTE / CT-e.</span>
+          </div>
+        </div>
+      )}
+
+      {/* ABA EXTERNA: DOCUMENTO (igual à image_efc3bd72.png) */}
+      {outerTab === 'documento' && (
+        <form id="emitir-minuta-form" onSubmit={handleSubmit} className="p-2 space-y-2 relative">
+          {/* Alerta de pré-preenchimento / status NF-e */}
+          {(prefill || barcodeStatus) && (
+            <div
+              className={`px-2.5 py-1 text-[10px] rounded-[2px] border flex items-center justify-between gap-2 ${
+                barcodeStatus?.tone === 'err'
+                  ? 'bg-red-50 border-red-300 text-red-800'
+                  : 'bg-[#FFF7ED] border-[#FDBA74] text-[#9A3412]'
+              }`}
+            >
+              <span className="flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                {barcodeStatus?.text ||
+                  `Dados importados de ${prefill?.sourceType === 'coleta' ? 'Coleta (#382)' : 'Cotação (#210)'}. Confira os campos e clique no ✓ verde para emitir.`}
+              </span>
+              {prefill && (
                 <button
                   type="button"
                   onClick={() => {
                     setLinkedColetaId(null);
                     setLinkedColetaNumero('');
-                    setManualColetaSelectId('');
+                    onClearPrefill();
                   }}
-                  className="ml-1 text-red-700 hover:text-red-900 cursor-pointer"
-                  title="Desvincular coleta"
-                  aria-label="Desvincular coleta"
+                  className="font-bold underline cursor-pointer shrink-0"
                 >
-                  <Unlink className="w-3 h-3" />
+                  Desvincular
                 </button>
-              </span>
-            ) : (
-              <span className="text-[11px] text-slate-700">Nenhuma coleta vinculada</span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <select
-              value={manualColetaSelectId}
-              onChange={(e) => setManualColetaSelectId(e.target.value)}
-              className="px-2 py-1 text-[11px] text-[#0F172A] bg-white border border-[#8EA4BE] rounded-[2px] focus:outline-none focus:ring-1 focus:ring-[#F26522] focus:border-[#F26522] min-w-[220px] max-w-[340px] shrink-0"
-              aria-label="Selecionar coleta para vincular manualmente"
-            >
-              <option value="">Selecionar coleta manualmente...</option>
-              {availableColetas.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.numero} · {c.solicitante} ({c.volumes} vol / {formatKg(c.pesoKg)})
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              disabled={!manualColetaSelectId}
-              onClick={() => {
-                const target = data.coletas.find((c) => c.id === manualColetaSelectId);
-                if (target) linkColetaManually(target);
-              }}
-              className={`${btnSecondaryCls} shrink-0`}
-            >
-              <Link2 className="w-3.5 h-3.5" />
-              Vincular
-            </button>
-          </div>
-        </div>
-
-        {/* Sugestões de Coleta encontradas pela NF-e para Vínculo Manual */}
-        {suggestedColetas.length > 0 && !linkedColetaId && (
-          <div className="p-2.5 bg-[#FFF7ED] border border-[#FDBA74] rounded-[2px] space-y-1.5">
-            <div className="text-[11px] font-bold text-[#9A3412]">
-              Coleta(s) localizada(s) para esta NF-e — clique para vincular manualmente ao CT-e:
+              )}
             </div>
+          )}
+
+          {/* Cabeçalho do Documento (Filial, Status, Tipo de Documento, Coleta, etc.) */}
+          {!headerCollapsed && (
             <div className="space-y-1.5">
-              {suggestedColetas.map((c) => (
-                <div
-                  key={c.id}
-                  className="flex flex-wrap items-center justify-between gap-2 bg-white border border-[#FED7AA] px-2.5 py-1.5 rounded-[2px] text-xs"
-                >
-                  <div className="min-w-0">
-                    <span className="font-mono font-bold text-[#D95312] mr-2">{c.numero}</span>
-                    <span className="font-semibold text-[#0F172A]">{c.solicitante}</span>
-                    <span className="text-slate-700 ml-2">
-                      {c.cidadeUf}{c.destino ? ` → ${c.destino}` : ''} · {c.volumes} vol · {formatKg(c.pesoKg)}
-                    </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-1.5">
+                <div className="lg:col-span-3">
+                  <label className={labelCls}>Filial:</label>
+                  <select value={filial} onChange={(e) => setFilial(e.target.value)} className={fieldCls}>
+                    {branchOptions.length > 0 ? (
+                      branchOptions.map((b) => (
+                        <option key={b.id} value={b.nome}>
+                          {b.sigla ? `${b.nome} - ${b.sigla}` : b.nome}
+                        </option>
+                      ))
+                    ) : (
+                      <option value={data.workspace?.companyName || 'Matriz - CAW'}>
+                        {data.workspace?.companyName || 'Matriz - CAW'}
+                      </option>
+                    )}
+                    {branchOptions.length > 0 &&
+                      !branchOptions.some((b) => b.nome === filial) && (
+                        <option value={filial}>{filial}</option>
+                      )}
+                  </select>
+                </div>
+                <div className="lg:col-span-3">
+                  <label className={labelCls}>Status:</label>
+                  <input
+                    readOnly
+                    value="Em Elaboração"
+                    className={`${fieldCls} bg-[#EBF2FA] font-semibold text-[#1E3A5F]`}
+                  />
+                </div>
+                <div className="lg:col-span-2">
+                  <label className={labelCls}>Tipo de Documento:</label>
+                  <select
+                    value={docTipo}
+                    onChange={(e) => {
+                      const v = e.target.value as typeof docTipo;
+                      setDocTipo(v);
+                      if (v === 'AWB') setModal('aereo');
+                    }}
+                    className={fieldCls}
+                  >
+                    <option value="NF-e">NF-e</option>
+                    <option value="CT-e">CT-e</option>
+                    <option value="AWB">AWB (Aéreo)</option>
+                    <option value="Declaração">Declaração</option>
+                  </select>
+                </div>
+                <div className="lg:col-span-2">
+                  <label className={labelCls}>Outros:</label>
+                  <div className="flex items-center gap-0.5">
+                    <input
+                      value={outrosHeader}
+                      onChange={(e) => setOutrosHeader(e.target.value)}
+                      className={fieldCls}
+                    />
+                    {outrosHeader && (
+                      <button
+                        type="button"
+                        onClick={() => setOutrosHeader('')}
+                        className="h-[21px] px-1 bg-[#E8EFF7] border border-[#94A8BF] text-[10px] cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    )}
                   </div>
+                </div>
+                <div className="lg:col-span-2">
+                  <label className={labelCls}>Tipo de Serviço Frete:</label>
+                  <select
+                    value={modal}
+                    onChange={(e) => setModal(e.target.value as ModalType)}
+                    className={fieldCls}
+                  >
+                    <option value="rodoviario">Rodoviário</option>
+                    <option value="aereo">Aéreo (AWB)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-1.5">
+                <div className="lg:col-span-3">
+                  <label className={labelCls}>Pedido Coleta:</label>
+                  <div className="flex items-center gap-0.5">
+                    <select
+                      value={manualColetaSelectId}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        setManualColetaSelectId(id);
+                        const target = availableColetas.find((c) => c.id === id);
+                        if (target) linkColetaManually(target);
+                      }}
+                      className={fieldCls}
+                    >
+                      <option value="">Selecionar coleta...</option>
+                      {availableColetas.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.numero} · {c.solicitante}
+                        </option>
+                      ))}
+                    </select>
+                    {manualColetaSelectId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLinkedColetaId(null);
+                          setLinkedColetaNumero('');
+                          setManualColetaSelectId('');
+                        }}
+                        className="h-[21px] px-1 bg-[#E8EFF7] border border-[#94A8BF] text-[10px] text-red-700 cursor-pointer"
+                        title="Desvincular coleta"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="lg:col-span-2">
+                  <label className={labelCls}>Filtrar Coletas a partir de:</label>
+                  <input
+                    type="date"
+                    value={filtrarColetaDe}
+                    onChange={(e) => setFiltrarColetaDe(e.target.value)}
+                    className={`${fieldCls} font-mono text-[10px]`}
+                  />
+                </div>
+                <div className="lg:col-span-2">
+                  <label className={labelCls}>Filtrar Coletas com o Veículo:</label>
+                  <input
+                    value={filtrarVeiculo}
+                    onChange={(e) => setFiltrarVeiculo(e.target.value)}
+                    placeholder="Placa..."
+                    className={`${fieldCls} uppercase font-mono`}
+                  />
+                </div>
+                <div className="lg:col-span-2">
+                  <label className={labelCls}>Cotação:</label>
+                  <input
+                    value={cotacaoRef}
+                    onChange={(e) => setCotacaoRef(e.target.value)}
+                    className={`${fieldCls} font-mono`}
+                  />
+                </div>
+                <div className="lg:col-span-2">
+                  <label className={labelCls}>Agendamento:</label>
+                  <input
+                    value={agendamento}
+                    onChange={(e) => setAgendamento(e.target.value)}
+                    className={fieldCls}
+                  />
+                </div>
+                <div className="lg:col-span-1">
+                  <label className={labelCls}>Agrupador:</label>
+                  <input
+                    value={agrupador}
+                    onChange={(e) => setAgrupador(e.target.value)}
+                    className={fieldCls}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Sugestões de coleta se houver */}
+          {suggestedColetas.length > 0 && !linkedColetaId && (
+            <div className="p-2 bg-[#FFF7ED] border border-[#FDBA74] rounded-[2px] text-[10px] space-y-1">
+              <div className="font-bold text-[#9A3412]">
+                Coleta(s) encontrada(s) para esta NF-e — clique para vincular:
+              </div>
+              {suggestedColetas.map((c) => (
+                <div key={c.id} className="flex items-center justify-between gap-2 bg-white border border-[#FED7AA] px-2 py-1">
+                  <span>
+                    <strong className="font-mono text-[#D95312] mr-1">{c.numero}</strong>
+                    {c.solicitante} · {c.volumes} vol / {formatKg(c.pesoKg)}
+                  </span>
                   <button
                     type="button"
                     onClick={() => linkColetaManually(c)}
-                    className={`${btnPrimaryCls} py-1 px-2.5 text-[11px] shrink-0`}
+                    className="px-2 py-0.5 bg-[#F26522] text-white font-bold rounded-[2px] cursor-pointer"
                   >
-                    <Link2 className="w-3 h-3" />
-                    Vincular {c.numero}
+                    Vincular
                   </button>
                 </div>
               ))}
             </div>
-          </div>
-        )}
+          )}
 
-        {barcodeStatus && (
-          <div
-            className={`px-3 py-1.5 rounded-[2px] border text-xs font-medium flex items-center gap-2 ${
-              barcodeStatus.tone === 'ok'
-                ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                : barcodeStatus.tone === 'err'
-                  ? 'bg-red-50 border-red-300 text-red-800'
-                  : 'bg-blue-50 border-blue-300 text-[#1565C0]'
-            }`}
-          >
-            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-            <span>{barcodeStatus.text}</span>
-          </div>
-        )}
-      </Panel>
-
-      <form
-        id="emitir-minuta-form"
-        onSubmit={handleSubmit}
-        className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start pb-14 lg:pb-0"
-      >
-        <div className="lg:col-span-8">
-          <Panel className="overflow-hidden">
-            {/* Authentic Brudam Tab Strip */}
-            <div className="flex items-center overflow-x-auto brudam-scroll bg-[#F8FAFC] border-b border-[#D4DCE4]">
-              {tabs.map((tab) => {
-                const active = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`px-4 py-2.5 text-xs whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
-                      active
-                        ? 'border-[#F26522] bg-white text-[#232E36] font-bold'
-                        : 'border-transparent text-slate-600 hover:text-[#232E36] font-medium'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
+          {/* 12 Abas Internas (Geral .. Prazo de Entrega) */}
+          <div className="flex items-end border-b border-[#94A8BF]">
+            <div
+              ref={innerTabsRef}
+              className="flex items-end gap-0.5 overflow-x-auto no-scrollbar flex-1"
+            >
+              {INNER_TABS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setInnerTab(t.id)}
+                  className={`px-2 py-[3px] text-[10px] rounded-t-[2px] border border-b-0 whitespace-nowrap cursor-pointer ${
+                    innerTab === t.id
+                      ? 'bg-[#FFF5CC] border-[#D4B85A] font-bold text-[#1E293B]'
+                      : 'bg-[#E8EFF7] border-[#94A8BF] text-[#334155] hover:bg-white'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
             </div>
+            <div className="flex items-center gap-0.5 pl-1 pb-[1px] shrink-0">
+              <button
+                type="button"
+                onClick={() => scrollInnerTabs('left')}
+                className="w-4 h-4 inline-flex items-center justify-center bg-[#E8EFF7] hover:bg-white border border-[#94A8BF] rounded-[1px] cursor-pointer"
+              >
+                <ChevronLeft className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollInnerTabs('right')}
+                className="w-4 h-4 inline-flex items-center justify-center bg-[#E8EFF7] hover:bg-white border border-[#94A8BF] rounded-[1px] cursor-pointer"
+              >
+                <ChevronRight className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
 
-            <div className="p-5">
-              {activeTab === 'envolvidos' && (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#EEF1F4]">
-                    <span className="text-xs font-bold text-[#232E36]">
-                      Trecho e envolvidos da carga
-                    </span>
-                    <div className="inline-flex bg-[#EEF1F4] p-0.5 rounded">
-                      <button
-                        type="button"
-                        onClick={() => setModal('rodoviario')}
-                        className={`px-3 py-1 text-[11px] font-semibold rounded cursor-pointer ${
-                          modal === 'rodoviario'
-                            ? 'bg-[#232E36] text-white'
-                            : 'text-slate-600 hover:text-[#232E36]'
-                        }`}
-                      >
-                        Rodoviário
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setModal('aereo')}
-                        className={`px-3 py-1 text-[11px] font-semibold rounded cursor-pointer ${
-                          modal === 'aereo'
-                            ? 'bg-[#F26522] text-white'
-                            : 'text-slate-600 hover:text-[#232E36]'
-                        }`}
-                      >
-                        Aéreo (AWB)
-                      </button>
-                    </div>
-                  </div>
+          {/* Conteúdo das Abas Internas */}
+          {innerTab === 'geral' && (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-2 relative">
+              {/* Esquerda: Remetente / Destinatário / Tomador Serviço */}
+              <fieldset className="xl:col-span-5 border border-[#94A8BF] bg-[#DCE6F2] px-2 pb-2 pt-1 space-y-1.5">
+                <legend className="px-1 text-[10px] font-semibold text-[#1E3A5F]">
+                  Remetente / Destinatário / Tomador Serviço
+                </legend>
 
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-                    {/* Remetente */}
-                    <div className="p-3 bg-[#F8FAFC] border border-[#B0C4D9] rounded-[2px] space-y-2.5">
-                      <div className="text-[11px] font-bold uppercase tracking-wide text-[#1E3B59]">
-                        Remetente / Embarcador
-                      </div>
-                      <Field label="CPF / CNPJ do Remetente">
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            maxLength={18}
-                            value={remetenteDoc}
-                            onChange={(e) => handleRemDocChange(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                void handleLookupRemetente();
-                              }
-                            }}
-                            placeholder="CPF ou CNPJ"
-                            className={`${inputCls} font-mono flex-1 min-w-0`}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => void handleLookupRemetente()}
-                            disabled={loadingRemDoc}
-                            className={`${btnSecondaryCls} shrink-0 px-2.5`}
-                            title="Buscar remetente por CPF/CNPJ"
-                            aria-label="Buscar remetente por CPF/CNPJ"
-                          >
-                            {loadingRemDoc ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-                          </button>
-                        </div>
-                      </Field>
-                      <Field label="Remetente (Razão Social)" required>
-                        <input
-                          type="text"
-                          required
-                          maxLength={140}
-                          list="clients-datalist"
-                          value={remetente}
-                          onChange={(e) => setRemetente(e.target.value)}
-                          placeholder="Digite ou selecione do cadastro #410"
-                          className={`${inputCls} text-[#111827] placeholder:text-slate-600 font-medium`}
-                        />
-                      </Field>
-                      <Field label="Endereço do Remetente">
-                        <input
-                          type="text"
-                          maxLength={200}
-                          value={remetenteEndereco}
-                          onChange={(e) => setRemetenteEndereco(e.target.value)}
-                          placeholder="Rua, número, bairro"
-                          className={inputCls}
-                        />
-                      </Field>
-                      <Field label="Cidade / UF Origem" required>
-                        <input
-                          type="text"
-                          required
-                          maxLength={90}
-                          value={origem}
-                          onChange={(e) => setOrigem(e.target.value)}
-                          className={inputCls}
-                        />
-                      </Field>
-                    </div>
-
-                    {/* Destinatário */}
-                    <div className="p-3 bg-[#F8FAFC] border border-[#B0C4D9] rounded-[2px] space-y-2.5">
-                      <div className="text-[11px] font-bold uppercase tracking-wide text-[#1E3B59]">
-                        Destinatário / Entrega
-                      </div>
-                      <Field label="CPF / CNPJ do Destinatário">
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            maxLength={18}
-                            value={destinatarioDoc}
-                            onChange={(e) => handleDestDocChange(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                void handleLookupDestinatario();
-                              }
-                            }}
-                            placeholder="CPF ou CNPJ"
-                            className={`${inputCls} font-mono flex-1 min-w-0`}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => void handleLookupDestinatario()}
-                            disabled={loadingDestDoc}
-                            className={`${btnSecondaryCls} shrink-0 px-2.5`}
-                            title="Buscar destinatário por CPF/CNPJ"
-                            aria-label="Buscar destinatário por CPF/CNPJ"
-                          >
-                            {loadingDestDoc ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-                          </button>
-                        </div>
-                      </Field>
-                      <Field label="Destinatário (Razão Social)" required>
-                        <input
-                          type="text"
-                          required
-                          maxLength={140}
-                          list="clients-datalist"
-                          value={destinatario}
-                          onChange={(e) => setDestinatario(e.target.value)}
-                          placeholder="Digite ou selecione do cadastro #410"
-                          className={`${inputCls} text-[#111827] placeholder:text-slate-600 font-medium`}
-                        />
-                      </Field>
-                      <Field label="Endereço do Destinatário">
-                        <input
-                          type="text"
-                          maxLength={200}
-                          value={destinatarioEndereco}
-                          onChange={(e) => setDestinatarioEndereco(e.target.value)}
-                          placeholder="Rua, número, bairro"
-                          className={inputCls}
-                        />
-                      </Field>
-                      <Field label="Cidade / UF Destino" required>
-                        <input
-                          type="text"
-                          required
-                          maxLength={90}
-                          value={destino}
-                          onChange={(e) => setDestino(e.target.value)}
-                          className={inputCls}
-                        />
-                      </Field>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <Field label="Responsável pelo frete">
-                      <select
-                        value={tipoFrete}
-                        onChange={(e) => setTipoFrete(e.target.value as FreteType)}
-                        className={inputCls}
-                      >
-                        <option value="CIF">CIF (Pago pelo remetente)</option>
-                        <option value="FOB">FOB (Pago pelo destinatário)</option>
-                      </select>
-                    </Field>
-                    <Field label="Tabela de frete (#220)">
-                      <select
-                        value={tabelaId}
-                        onChange={(e) => setTabelaId(e.target.value)}
-                        className={inputCls}
-                      >
-                        <option value="">
-                          Padrão ({modal === 'aereo' ? 'Aéreo' : 'Rodoviário'})
-                        </option>
-                        {data.tabelas
-                          .filter((t) => t.modal === modal)
-                          .map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.nome} ({t.ufOrigem}→{t.ufDestino})
-                            </option>
-                          ))}
-                      </select>
-                    </Field>
-                  </div>
-                </div>
-              )}
-
-              {activeTab === 'nfe' && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between pb-3 border-b border-[#EEF1F4]">
-                    <span className="text-xs font-bold text-[#232E36]">
-                      Documento fiscal / Mercadoria
-                    </span>
+                {/* Remetente */}
+                <div className="space-y-1">
+                  <label className={labelCls}>Remetente:</label>
+                  <div className="flex items-center gap-0.5">
+                    <input
+                      value={remetenteDoc}
+                      onChange={(e) => handleRemDocChange(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleLookupRemetente();
+                        }
+                      }}
+                      placeholder="CPF / CNPJ (auto-preenche)"
+                      className={`${fieldCls} font-mono`}
+                    />
                     <button
                       type="button"
-                      onClick={() => xmlInputRef.current?.click()}
-                      className="text-xs font-semibold text-[#F26522] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      onClick={() => void handleLookupRemetente()}
+                      disabled={loadingRemDoc}
+                      title="Buscar remetente por CPF/CNPJ"
+                      className="h-[21px] px-1.5 bg-[#E8EFF7] hover:bg-white border border-[#94A8BF] rounded-[1px] cursor-pointer shrink-0"
                     >
-                      <Upload className="w-3.5 h-3.5" />
-                      Carregar arquivo XML
+                      {loadingRemDoc ? <Loader2 className="w-3 h-3 animate-spin" /> : <Search className="w-3 h-3 text-[#1565C0]" />}
                     </button>
                   </div>
+                  <input
+                    required
+                    list="clients-datalist"
+                    value={remetente}
+                    onChange={(e) => setRemetente(e.target.value)}
+                    placeholder="Razão Social do Remetente"
+                    className={`${fieldCls} font-medium`}
+                  />
+                  <label className={labelCls}>Endereço Origem:</label>
+                  <div className="grid grid-cols-3 gap-1">
+                    <input
+                      value={remetenteEndereco}
+                      onChange={(e) => setRemetenteEndereco(e.target.value)}
+                      placeholder="Rua, nº, bairro"
+                      className={`${fieldCls} col-span-2`}
+                    />
+                    <input
+                      required
+                      value={origem}
+                      onChange={(e) => setOrigem(e.target.value)}
+                      placeholder="Cidade / UF"
+                      className={fieldCls}
+                    />
+                  </div>
+                </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* Destinatário */}
+                <div className="space-y-1 pt-1 border-t border-[#B9C8DA]">
+                  <label className={labelCls}>Destinatário:</label>
+                  <div className="flex items-center gap-0.5">
+                    <input
+                      value={destinatarioDoc}
+                      onChange={(e) => handleDestDocChange(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleLookupDestinatario();
+                        }
+                      }}
+                      placeholder="CPF / CNPJ (auto-preenche)"
+                      className={`${fieldCls} font-mono`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleLookupDestinatario()}
+                      disabled={loadingDestDoc}
+                      title="Buscar destinatário por CPF/CNPJ"
+                      className="h-[21px] px-1.5 bg-[#E8EFF7] hover:bg-white border border-[#94A8BF] rounded-[1px] cursor-pointer shrink-0"
+                    >
+                      {loadingDestDoc ? <Loader2 className="w-3 h-3 animate-spin" /> : <Search className="w-3 h-3 text-[#1565C0]" />}
+                    </button>
+                  </div>
+                  <input
+                    required
+                    list="clients-datalist"
+                    value={destinatario}
+                    onChange={(e) => setDestinatario(e.target.value)}
+                    placeholder="Razão Social do Destinatário"
+                    className={`${fieldCls} font-medium`}
+                  />
+                  <label className={labelCls}>Endereço Destino:</label>
+                  <div className="grid grid-cols-3 gap-1">
+                    <input
+                      value={destinatarioEndereco}
+                      onChange={(e) => setDestinatarioEndereco(e.target.value)}
+                      placeholder="Rua, nº, bairro"
+                      className={`${fieldCls} col-span-2`}
+                    />
+                    <input
+                      required
+                      value={destino}
+                      onChange={(e) => setDestino(e.target.value)}
+                      placeholder="Cidade / UF"
+                      className={fieldCls}
+                    />
+                  </div>
+                </div>
+
+                {/* Tomador Serviço / Outros */}
+                <div className="space-y-1 pt-1 border-t border-[#B9C8DA]">
+                  <label className={labelCls}>Tomador Serviço / Outros:</label>
+                  <select
+                    value={tipoFrete}
+                    onChange={(e) => setTipoFrete(e.target.value as FreteType)}
+                    className={fieldCls}
+                  >
+                    <option value="CIF">CIF — Pago pelo Remetente</option>
+                    <option value="FOB">FOB — Pago pelo Destinatário</option>
+                  </select>
+                  <textarea
+                    readOnly
+                    rows={2}
+                    value={
+                      tipoFrete === 'CIF'
+                        ? `${remetente || '(Remetente)'} ${remetenteDoc ? `· ${remetenteDoc}` : ''}\n${origem}`
+                        : `${destinatario || '(Destinatário)'} ${destinatarioDoc ? `· ${destinatarioDoc}` : ''}\n${destino}`
+                    }
+                    className="w-full px-1.5 py-1 text-[10px] bg-[#F4F7FA] border border-[#94A8BF] rounded-[1px] text-[#334155] resize-none"
+                  />
+                </div>
+              </fieldset>
+
+              {/* Direita: Dados do Documento + Dados Imposto */}
+              <div className="xl:col-span-7 space-y-2">
+                <fieldset className="border border-[#94A8BF] bg-[#DCE6F2] px-2 pb-2 pt-1 space-y-1.5">
+                  <legend className="px-1 text-[10px] font-semibold text-[#1E3A5F]">
+                    Dados do Documento
+                  </legend>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-12 gap-1.5">
                     <div className="sm:col-span-2">
-                      <Field label="Chave de Acesso ou Número NF-e" required>
+                      <label className={labelCls}>Tipo Operação:</label>
+                      <select
+                        value={tipoOperacao}
+                        onChange={(e) => setTipoOperacao(e.target.value as typeof tipoOperacao)}
+                        className={fieldCls}
+                      >
+                        <option value="1 - Saída">1 - Saída</option>
+                        <option value="0 - Entrada">0 - Entrada</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-7">
+                      <label className={labelCls}>Chave da NF-e:</label>
+                      <div className="flex items-center gap-0.5">
                         <input
-                          type="text"
                           required
                           maxLength={44}
                           value={numeroNfe}
@@ -1065,12 +1541,49 @@ export function EmitirMinutaScreen({
                               applyNfeBarcode(numeroNfe);
                             }
                           }}
-                          placeholder="Bipe a chave de 44 dígitos ou digite o número da NF-e"
-                          className={`${inputCls} font-mono`}
+                          placeholder="Bipe a chave de 44 dígitos ou digite o nº NF-e"
+                          className={`${fieldCls} font-mono`}
                         />
-                      </Field>
+                        <button
+                          type="button"
+                          onClick={() => setNfePopupOpen(true)}
+                          title="Abrir janela rápida Chave NF-e"
+                          className="h-[21px] px-1.5 bg-[#E8EFF7] hover:bg-white border border-[#94A8BF] rounded-[1px] cursor-pointer shrink-0"
+                        >
+                          <Barcode className="w-3 h-3 text-[#F26522]" />
+                        </button>
+                      </div>
                     </div>
-                    <Field label="Valor total da mercadoria (R$)" required>
+                    <div className="sm:col-span-3">
+                      <label className={labelCls}>Data de Emissão:</label>
+                      <input
+                        type="date"
+                        value={dataEmissao}
+                        onChange={(e) => setDataEmissao(e.target.value)}
+                        className={`${fieldCls} font-mono text-[10px]`}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-12 gap-1.5">
+                    <div className="sm:col-span-2">
+                      <label className={labelCls}>Número:</label>
+                      <input
+                        value={nfeDigitsNumber}
+                        onChange={(e) => setNumeroNfe(e.target.value)}
+                        className={`${fieldCls} font-mono`}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className={labelCls}>Série:</label>
+                      <input
+                        value={serie}
+                        onChange={(e) => setSerie(e.target.value)}
+                        className={`${fieldCls} font-mono`}
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className={labelCls}>Valor Total (R$):</label>
                       <input
                         type="number"
                         min={0}
@@ -1078,10 +1591,11 @@ export function EmitirMinutaScreen({
                         required
                         value={valorNota}
                         onChange={(e) => setValorNota(e.target.value)}
-                        className={`${inputCls} font-mono tabular-nums`}
+                        className={`${fieldCls} font-mono text-right`}
                       />
-                    </Field>
-                    <Field label="Quantidade de volumes" required>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className={labelCls}>Qtd. Volumes:</label>
                       <input
                         type="number"
                         min={1}
@@ -1089,343 +1603,641 @@ export function EmitirMinutaScreen({
                         required
                         value={volumes}
                         onChange={(e) => setVolumes(e.target.value)}
-                        className={`${inputCls} font-mono tabular-nums`}
+                        className={`${fieldCls} font-mono text-right`}
                       />
-                    </Field>
-                    {modal === 'aereo' && (
-                      <>
-                        <Field label="Companhia aérea">
-                          <select
-                            value={companhiaAerea}
-                            onChange={(e) => setCompanhiaAerea(e.target.value)}
-                            className={inputCls}
-                          >
-                            {COMPANHIAS_AEREAS.map((cia) => (
-                              <option key={cia} value={cia}>
-                                {cia}
-                              </option>
-                            ))}
-                          </select>
-                        </Field>
-                        <Field label="Número AWB">
-                          <input
-                            type="text"
-                            maxLength={30}
-                            value={awb}
-                            onChange={(e) => setAwb(e.target.value)}
-                            placeholder="Ex: 957-48102934"
-                            className={`${inputCls} font-mono`}
-                          />
-                        </Field>
-                      </>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {activeTab === 'cubagem' && (
-                <div className="space-y-4">
-                  <div className="pb-3 border-b border-[#EEF1F4] text-xs font-bold text-[#232E36]">
-                    Pesos e calculadora de cubagem ({modal === 'aereo' ? 'fator 166,7' : 'fator 300'} kg/m³)
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <Field label="Peso real (kg)" required>
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className={labelCls}>Espécie:</label>
                       <input
-                        type="number"
-                        min={0.1}
-                        step={0.1}
-                        required
-                        value={pesoKg}
-                        onChange={(e) => setPesoKg(e.target.value)}
-                        className={`${inputCls} font-mono tabular-nums`}
+                        value={especie}
+                        onChange={(e) => setEspecie(e.target.value)}
+                        className={fieldCls}
                       />
-                    </Field>
-                    <Field label="Cubagem total (m³)">
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-12 gap-1.5">
+                    <div className="sm:col-span-2">
+                      <label className={labelCls}>Peso Bruto:</label>
                       <input
                         type="number"
                         min={0}
                         step={0.01}
+                        required
+                        value={pesoKg}
+                        onChange={(e) => setPesoKg(e.target.value)}
+                        className={`${fieldCls} font-mono text-right`}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className={labelCls}>Unidade Medida:</label>
+                      <select
+                        value={unidadePeso}
+                        onChange={(e) => setUnidadePeso(e.target.value)}
+                        className={fieldCls}
+                      >
+                        <option value="KG">KG</option>
+                        <option value="TON">TON</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className={labelCls}>Peso Balança:</label>
+                      <input
+                        value={pesoBalanca}
+                        onChange={(e) => setPesoBalanca(e.target.value)}
+                        className={`${fieldCls} font-mono text-right`}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className={labelCls}>Cubagem (m³):</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.001}
                         value={cubagemM3}
                         onChange={(e) => setCubagemM3(e.target.value)}
-                        className={`${inputCls} font-mono tabular-nums`}
+                        className={`${fieldCls} font-mono text-right`}
                       />
-                    </Field>
-                    <Field label="Previsão de entrega" required>
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className={labelCls}>Pedido:</label>
                       <input
-                        type="date"
-                        required
-                        value={previsaoEntrega}
-                        onChange={(e) => setPrevisaoEntrega(e.target.value)}
-                        className={`${inputCls} font-mono tabular-nums`}
+                        value={pedido}
+                        onChange={(e) => setPedido(e.target.value)}
+                        className={`${fieldCls} font-mono`}
                       />
-                    </Field>
+                    </div>
                   </div>
 
-                  <div className="p-3.5 bg-[#F8FAFC] border border-[#D4DCE4] rounded space-y-3">
-                    <div className="text-[11px] font-semibold text-[#232E36]">
-                      Calcular cubagem por dimensões unitárias (A × L × C × {volumes} vol)
+                  <div className="grid grid-cols-2 sm:grid-cols-12 gap-1.5 items-end">
+                    <div className="sm:col-span-2">
+                      <label className={labelCls}>Doca:</label>
+                      <input
+                        value={doca}
+                        onChange={(e) => setDoca(e.target.value)}
+                        className={fieldCls}
+                      />
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-end">
-                      <Field label="Altura (m)">
+                    <div className="sm:col-span-3">
+                      <label className={labelCls}>Peso Taxado (kg):</label>
+                      <input
+                        readOnly
+                        value={formatKg(calc.pesoTaxado)}
+                        className={`${fieldCls} bg-[#EBF2FA] font-mono font-bold text-right`}
+                      />
+                    </div>
+                    <div className="sm:col-span-2 pb-0.5">
+                      <label className="inline-flex items-center gap-1 text-[10px] text-[#1E3A5F] cursor-pointer">
                         <input
-                          type="number"
-                          min={0}
-                          step={0.01}
-                          value={dimAlt}
-                          onChange={(e) => setDimAlt(e.target.value)}
-                          className={`${inputCls} font-mono tabular-nums`}
+                          type="checkbox"
+                          checked={usarCubagem}
+                          onChange={(e) => setUsarCubagem(e.target.checked)}
+                          className="accent-[#1565C0]"
                         />
-                      </Field>
-                      <Field label="Largura (m)">
+                        Cubagem
+                      </label>
+                    </div>
+                    <div className="sm:col-span-3 pb-0.5">
+                      <label className="inline-flex items-center gap-1 text-[10px] text-[#1E3A5F] cursor-pointer">
                         <input
-                          type="number"
-                          min={0}
-                          step={0.01}
-                          value={dimLarg}
-                          onChange={(e) => setDimLarg(e.target.value)}
-                          className={`${inputCls} font-mono tabular-nums`}
+                          type="checkbox"
+                          checked={variasNaturezas}
+                          onChange={(e) => setVariasNaturezas(e.target.checked)}
+                          className="accent-[#1565C0]"
                         />
-                      </Field>
-                      <Field label="Comprimento (m)">
+                        Várias Naturezas Produtos
+                      </label>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className={labelCls}>Valor Frete Combinado:</label>
+                      <input
+                        value={freteCombinado}
+                        onChange={(e) => setFreteCombinado(e.target.value)}
+                        className={`${fieldCls} font-mono text-right`}
+                      />
+                    </div>
+                  </div>
+
+                  {modal === 'aereo' && (
+                    <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-[#B9C8DA]">
+                      <div>
+                        <label className={labelCls}>Companhia Aérea:</label>
+                        <select
+                          value={companhiaAerea}
+                          onChange={(e) => setCompanhiaAerea(e.target.value)}
+                          className={fieldCls}
+                        >
+                          {COMPANHIAS_AEREAS.map((cia) => (
+                            <option key={cia} value={cia}>
+                              {cia}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className={labelCls}>AWB:</label>
                         <input
-                          type="number"
-                          min={0}
-                          step={0.01}
-                          value={dimComp}
-                          onChange={(e) => setDimComp(e.target.value)}
-                          className={`${inputCls} font-mono tabular-nums`}
+                          value={awb}
+                          onChange={(e) => setAwb(e.target.value)}
+                          placeholder="000-00000000"
+                          className={`${fieldCls} font-mono`}
                         />
-                      </Field>
-                      <button
-                        type="button"
-                        onClick={applyDimCubagem}
-                        className={`${btnSecondaryCls} w-full`}
-                      >
-                        Aplicar m³
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {activeTab === 'emissao' && (
-                <div className="space-y-4">
-                  <div className="pb-3 border-b border-[#EEF1F4] text-xs font-bold text-[#232E36]">
-                    Observações, faturamento e conferência final
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 bg-[#F8FAFC] border border-[#D4DCE4] rounded text-xs">
-                    <div>
-                      <div className="text-[10px] text-slate-500">Modal</div>
-                      <div className="font-semibold text-[#232E36]">
-                        {modal === 'aereo' ? 'Aéreo' : 'Rodoviário'} · {tipoFrete}
                       </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-500">NF-e</div>
-                      <div className="font-mono truncate">{numeroNfe || 'Não informada'}</div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-500">Trecho</div>
-                      <div className="truncate">
-                        {origem} → {destino}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-500">Volumes / Peso</div>
-                      <div className="font-mono tabular-nums">
-                        {volumes} vol · {formatKg(calc.pesoTaxado)}
-                      </div>
-                    </div>
-                  </div>
-
-                  {(data.workspace?.seguradoraPadrao || data.workspace?.apolicePadrao) && (
-                    <div className="px-3 py-2 bg-slate-50 border border-[#CBD5E1] rounded text-[11px] text-slate-700 flex flex-wrap gap-x-4 gap-y-1">
-                      <span>
-                        <strong>Seguradora (#900):</strong> {data.workspace?.seguradoraPadrao || '—'}
-                      </span>
-                      <span>
-                        <strong>Apólice RCTR-C:</strong>{' '}
-                        <span className="font-mono">{data.workspace?.apolicePadrao || '—'}</span>
-                      </span>
                     </div>
                   )}
+                </fieldset>
 
-                  <Field label="Observações operacionais / Averbação">
-                    <textarea
-                      rows={3}
-                      maxLength={500}
-                      value={observacoes}
-                      onChange={(e) => setObservacoes(e.target.value)}
-                      placeholder="Instruções de descarga, horário de recebimento, apólice de seguro..."
-                      className={inputCls}
-                    />
-                  </Field>
+                {/* Dados Imposto */}
+                <fieldset className="border border-[#94A8BF] bg-[#DCE6F2] px-2 pb-2 pt-1 space-y-1.5">
+                  <legend className="px-1 text-[10px] font-semibold text-[#1E3A5F]">
+                    Dados Imposto
+                  </legend>
+                  <div className="grid grid-cols-2 sm:grid-cols-12 gap-1.5">
+                    <div className="sm:col-span-3">
+                      <label className={labelCls}>Base de cálculo do ICMS:</label>
+                      <input
+                        readOnly
+                        value={formatMoneyInput(icmsBase)}
+                        className={`${fieldCls} bg-[#F4F7FA] font-mono text-right`}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className={labelCls}>Alíq. (%):</label>
+                      <input
+                        value={aliquotaIcms}
+                        onChange={(e) => setAliquotaIcms(e.target.value)}
+                        className={`${fieldCls} font-mono text-right`}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className={labelCls}>Valor do ICMS:</label>
+                      <input
+                        readOnly
+                        value={formatMoneyInput(icmsValor)}
+                        className={`${fieldCls} bg-[#F4F7FA] font-mono text-right`}
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className={labelCls}>Base cálculo ICMS ST:</label>
+                      <input readOnly value="0,00" className={`${fieldCls} bg-[#F4F7FA] font-mono text-right`} />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className={labelCls}>Valor ICMS ST:</label>
+                      <input readOnly value="0,00" className={`${fieldCls} bg-[#F4F7FA] font-mono text-right`} />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-end">
+                    <div className="sm:col-span-7">
+                      <label className={labelCls}>Natureza Fiscal:</label>
+                      <input
+                        value={naturezaFiscal}
+                        onChange={(e) => setNaturezaFiscal(e.target.value)}
+                        className={fieldCls}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className={labelCls}>PIN/Suframa:</label>
+                      <input
+                        value={pinSuframa}
+                        onChange={(e) => setPinSuframa(e.target.value)}
+                        className={`${fieldCls} font-mono`}
+                      />
+                    </div>
+                    <div className="sm:col-span-3 pb-0.5">
+                      <label className="inline-flex items-center gap-1 text-[10px] text-[#1E3A5F] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={consumidorFinal}
+                          onChange={(e) => setConsumidorFinal(e.target.checked)}
+                          className="accent-[#1565C0]"
+                        />
+                        Consumidor Final
+                      </label>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    <div>
+                      <label className={labelCls}>Base de cálculo IBS/CBS:</label>
+                      <input readOnly value="0,00" className={`${fieldCls} bg-[#F4F7FA] font-mono text-right`} />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Valor IBS Mun:</label>
+                      <input readOnly value="0,00" className={`${fieldCls} bg-[#F4F7FA] font-mono text-right`} />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Valor IBS UF:</label>
+                      <input readOnly value="0,00" className={`${fieldCls} bg-[#F4F7FA] font-mono text-right`} />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Valor CBS:</label>
+                      <input readOnly value="0,00" className={`${fieldCls} bg-[#F4F7FA] font-mono text-right`} />
+                    </div>
+                  </div>
+                </fieldset>
+              </div>
+            </div>
+          )}
 
-                  <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer pt-1">
-                    <input
-                      type="checkbox"
-                      checked={gerarFatura}
-                      onChange={(e) => setGerarFatura(e.target.checked)}
-                      className="mt-0.5 rounded border-slate-300 text-[#F26522] focus:ring-[#F26522]"
-                    />
-                    <span>
-                      Gerar título automático em <strong>Contas a Receber (#610)</strong> com
-                      vencimento em 15 dias.
-                    </span>
-                  </label>
+          {innerTab === 'expedidor' && (
+            <div className="border border-[#94A8BF] bg-[#E8EFF7] p-3 text-[11px] space-y-2">
+              <div className="font-bold text-[#1E3A5F]">Dados do Expedidor (opcional)</div>
+              <input
+                value={expedidorNome}
+                onChange={(e) => setExpedidorNome(e.target.value)}
+                placeholder="Nome / Razão Social do expedidor diferente do remetente"
+                className={fieldCls}
+              />
+            </div>
+          )}
+
+          {innerTab === 'recebedor' && (
+            <div className="border border-[#94A8BF] bg-[#E8EFF7] p-3 text-[11px] space-y-2">
+              <div className="font-bold text-[#1E3A5F]">Dados do Recebedor (opcional)</div>
+              <input
+                value={recebedorNome}
+                onChange={(e) => setRecebedorNome(e.target.value)}
+                placeholder="Nome / Razão Social do recebedor diferente do destinatário"
+                className={fieldCls}
+              />
+            </div>
+          )}
+
+          {innerTab === 'doc_anterior' && (
+            <div className="border border-[#94A8BF] bg-[#E8EFF7] p-3 text-[11px] space-y-2">
+              <div className="font-bold text-[#1E3A5F]">Documento de Transporte Anterior</div>
+              <input
+                value={docAnteriorChave}
+                onChange={(e) => setDocAnteriorChave(e.target.value)}
+                placeholder="Chave CT-e / AWB anterior para redespacho ou subcontratação"
+                className={`${fieldCls} font-mono`}
+              />
+            </div>
+          )}
+
+          {innerTab === 'observacoes' && (
+            <div className="border border-[#94A8BF] bg-[#E8EFF7] p-3 text-[11px] space-y-2">
+              <div className="font-bold text-[#1E3A5F]">Observações do Documento</div>
+              <textarea
+                rows={4}
+                maxLength={500}
+                value={observacoes}
+                onChange={(e) => setObservacoes(e.target.value)}
+                placeholder="Instruções de entrega, agendamento, restrição de veículo..."
+                className="w-full p-2 text-[11px] bg-white border border-[#94A8BF] rounded-[1px]"
+              />
+            </div>
+          )}
+
+          {innerTab === 'itens' && (
+            <div className="border border-[#94A8BF] bg-[#E8EFF7] p-3 text-[11px] space-y-2">
+              <div className="font-bold text-[#1E3A5F]">Resumo da Mercadoria / Volumes</div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <label className={labelCls}>Volumes:</label>
+                  <input value={volumes} onChange={(e) => setVolumes(e.target.value)} className={`${fieldCls} font-mono`} />
                 </div>
-              )}
+                <div>
+                  <label className={labelCls}>Espécie:</label>
+                  <input value={especie} onChange={(e) => setEspecie(e.target.value)} className={fieldCls} />
+                </div>
+                <div>
+                  <label className={labelCls}>Valor Mercadoria (R$):</label>
+                  <input value={valorNota} onChange={(e) => setValorNota(e.target.value)} className={`${fieldCls} font-mono`} />
+                </div>
+              </div>
+            </div>
+          )}
 
-              {/* Tab Navigation Footer */}
-              <div className="flex items-center justify-between pt-4 mt-5 border-t border-[#EEF1F4]">
+          {innerTab === 'cubagem' && (
+            <div className="border border-[#94A8BF] bg-[#E8EFF7] p-3 text-[11px] space-y-2">
+              <div className="font-bold text-[#1E3A5F]">Cálculo de Cubagem por Dimensões</div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
+                <div>
+                  <label className={labelCls}>Altura (m):</label>
+                  <input value={dimAlt} onChange={(e) => setDimAlt(e.target.value)} className={`${fieldCls} font-mono`} />
+                </div>
+                <div>
+                  <label className={labelCls}>Largura (m):</label>
+                  <input value={dimLarg} onChange={(e) => setDimLarg(e.target.value)} className={`${fieldCls} font-mono`} />
+                </div>
+                <div>
+                  <label className={labelCls}>Comprimento (m):</label>
+                  <input value={dimComp} onChange={(e) => setDimComp(e.target.value)} className={`${fieldCls} font-mono`} />
+                </div>
+                <div>
+                  <label className={labelCls}>Cubagem Total (m³):</label>
+                  <input value={cubagemM3} onChange={(e) => setCubagemM3(e.target.value)} className={`${fieldCls} font-mono font-bold`} />
+                </div>
                 <button
                   type="button"
-                  disabled={tabIndex === 0}
-                  onClick={() => setActiveTab(tabs[Math.max(0, tabIndex - 1)].id)}
-                  className={btnSecondaryCls}
+                  onClick={applyDimCubagem}
+                  className="h-[22px] px-2 bg-[#1565C0] hover:bg-[#0D47A1] text-white text-[10px] font-bold rounded-[2px] cursor-pointer"
                 >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                  Anterior
+                  Calcular Cubagem
                 </button>
-                {tabIndex < tabs.length - 1 ? (
+              </div>
+            </div>
+          )}
+
+          {innerTab === 'conteineres' && (
+            <div className="border border-[#94A8BF] bg-[#E8EFF7] p-3 text-[11px] space-y-2">
+              <div className="font-bold text-[#1E3A5F]">Identificação de Contêiner</div>
+              <input
+                value={conteinerNumero}
+                onChange={(e) => setConteinerNumero(e.target.value)}
+                placeholder="Número do contêiner / lacre (opcional)"
+                className={`${fieldCls} font-mono`}
+              />
+            </div>
+          )}
+
+          {innerTab === 'seguros' && (
+            <div className="border border-[#94A8BF] bg-[#E8EFF7] p-3 text-[11px] grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label className={labelCls}>Número da Apólice:</label>
+                <input value={seguroApolice} onChange={(e) => setSeguroApolice(e.target.value)} className={`${fieldCls} font-mono`} />
+              </div>
+              <div>
+                <label className={labelCls}>Averbação:</label>
+                <input value={seguroAverbacao} onChange={(e) => setSeguroAverbacao(e.target.value)} className={`${fieldCls} font-mono`} />
+              </div>
+            </div>
+          )}
+
+          {innerTab === 'info_adicionais' && (
+            <div className="border border-[#94A8BF] bg-[#E8EFF7] p-3 text-[11px] space-y-2">
+              <div className="font-bold text-[#1E3A5F]">Informações Adicionais ao Fisco / Contribuinte</div>
+              <textarea
+                rows={3}
+                value={infoAdicionais}
+                onChange={(e) => setInfoAdicionais(e.target.value)}
+                placeholder="Observações fiscais adicionais..."
+                className="w-full p-2 text-[11px] bg-white border border-[#94A8BF] rounded-[1px]"
+              />
+            </div>
+          )}
+
+          {innerTab === 'docs_associados' && (
+            <div className="border border-[#94A8BF] bg-[#E8EFF7] p-3 text-[11px] space-y-1.5">
+              <div className="font-bold text-[#1E3A5F]">Documentos Associados</div>
+              <div>NF-e vinculada: <strong className="font-mono">{numeroNfe || '—'}</strong></div>
+              <div>Coleta (#382): <strong className="font-mono">{linkedColetaNumero || 'Nenhuma'}</strong></div>
+              <div>Cotação (#210): <strong className="font-mono">{cotacaoRef || 'Nenhuma'}</strong></div>
+              <label className="inline-flex items-center gap-1.5 pt-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={gerarFatura}
+                  onChange={(e) => setGerarFatura(e.target.checked)}
+                  className="accent-[#1565C0]"
+                />
+                Gerar fatura automática no Financeiro (Contas a Receber #610) ao emitir
+              </label>
+            </div>
+          )}
+
+          {innerTab === 'prazo' && (
+            <div className="border border-[#94A8BF] bg-[#E8EFF7] p-3 text-[11px] grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label className={labelCls}>Prazo estimado (dias úteis):</label>
+                <input readOnly value={`${calc.prazoDias} dia(s) úteis`} className={`${fieldCls} bg-[#F4F7FA]`} />
+              </div>
+              <div>
+                <label className={labelCls}>Previsão de Entrega:</label>
+                <input
+                  type="date"
+                  value={previsaoEntrega}
+                  onChange={(e) => setPrevisaoEntrega(e.target.value)}
+                  className={`${fieldCls} font-mono`}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Popup flutuante Chave NF-e (idêntico ao overlay da image_efc3bd72.png) */}
+          {nfePopupOpen && (
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/20 p-4">
+              <div className="bg-[#DCE6F2] border-2 border-[#7F9DB9] shadow-xl rounded-[2px] p-3 w-full max-w-[440px]">
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="w-28">
+                    <label className={labelCls}>Tipo Operação:</label>
+                    <select
+                      value={tipoOperacao}
+                      onChange={(e) => setTipoOperacao(e.target.value as typeof tipoOperacao)}
+                      className={fieldCls}
+                    >
+                      <option value="1 - Saída">1 - Saída</option>
+                      <option value="0 - Entrada">0 - Entrada</option>
+                    </select>
+                  </div>
+                  <div className="flex-1 min-w-[180px]">
+                    <label className="block text-[11px] font-bold text-[#0F172A] mb-[1px]">
+                      Chave NF-e:
+                    </label>
+                    <input
+                      autoFocus
+                      value={barcodeInput}
+                      onChange={(e) => setBarcodeInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          applyNfeBarcode(barcodeInput);
+                        } else if (e.key === 'Escape') {
+                          setNfePopupOpen(false);
+                        }
+                      }}
+                      placeholder="Bipe ou digite os 44 dígitos..."
+                      className={`${fieldCls} font-mono`}
+                    />
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setActiveTab(tabs[Math.min(tabs.length - 1, tabIndex + 1)].id)}
-                    className={btnSecondaryCls}
+                    onClick={() => applyNfeBarcode(barcodeInput)}
+                    title="Confirmar leitura da NF-e"
+                    className="h-[22px] w-7 inline-flex items-center justify-center bg-[#E8F5E9] hover:bg-[#C8E6C9] border border-[#66BB6A] rounded-[2px] text-[#2E7D32] cursor-pointer"
                   >
-                    Próxima aba
-                    <ChevronRight className="w-3.5 h-3.5" />
+                    <Check className="w-4 h-4 stroke-[3]" />
                   </button>
-                ) : (
-                  <button type="submit" disabled={saving} className={btnPrimaryCls}>
-                    <FileText className="w-3.5 h-3.5" />
-                    {saving ? 'Emitindo...' : 'Salvar e Emitir Minuta'}
+                  <button
+                    type="button"
+                    onClick={() => setNfePopupOpen(false)}
+                    title="Fechar"
+                    className="h-[22px] w-7 inline-flex items-center justify-center bg-[#FFEBEE] hover:bg-[#FFCDD2] border border-[#EF5350] rounded-[2px] text-[#C62828] cursor-pointer"
+                  >
+                    <X className="w-4 h-4 stroke-[3]" />
                   </button>
-                )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Rodapé: Dados do Frete (igual à image_efc3bd72.png) */}
+          <fieldset className="border border-[#94A8BF] bg-[#DCE6F2] px-2 pb-2 pt-1 space-y-1.5">
+            <legend className="px-1 text-[10px] font-semibold text-[#1E3A5F]">
+              Dados do Frete
+            </legend>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-1.5 items-end">
+              <div className="lg:col-span-2">
+                <label className={labelCls}>Tomador do Serviço:</label>
+                <select
+                  value={tipoFrete}
+                  onChange={(e) => setTipoFrete(e.target.value as FreteType)}
+                  className={fieldCls}
+                >
+                  <option value="CIF">CIF (Remetente)</option>
+                  <option value="FOB">FOB (Destinatário)</option>
+                </select>
+              </div>
+              <div className="lg:col-span-2">
+                <label className={labelCls}>Contrato:</label>
+                <input value={contrato} onChange={(e) => setContrato(e.target.value)} className={fieldCls} />
+              </div>
+              <div className="lg:col-span-2">
+                <label className={labelCls}>Negociação:</label>
+                <input value={negociacao} onChange={(e) => setNegociacao(e.target.value)} className={fieldCls} />
+              </div>
+              <div className="lg:col-span-3">
+                <label className={labelCls}>Tabela de Preço (#220):</label>
+                <select
+                  value={tabelaId}
+                  onChange={(e) => setTabelaId(e.target.value)}
+                  className={fieldCls}
+                >
+                  <option value="">Padrão ({modal === 'aereo' ? 'Aéreo' : 'Rodoviário'})</option>
+                  {data.tabelas
+                    .filter((t) => t.modal === modal)
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.nome} ({t.ufOrigem}→{t.ufDestino})
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="lg:col-span-2">
+                <label className={labelCls}>Operação de Transporte:</label>
+                <select
+                  value={operacaoTransporte}
+                  onChange={(e) => setOperacaoTransporte(e.target.value)}
+                  className={fieldCls}
+                >
+                  <option value="Normal">Normal</option>
+                  <option value="Subcontratação">Subcontratação</option>
+                  <option value="Redespacho">Redespacho</option>
+                </select>
+              </div>
+              <div className="lg:col-span-1 pb-0.5">
+                <label className="inline-flex items-center gap-1 text-[10px] text-[#1E3A5F] cursor-pointer whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    checked={fobDirigido}
+                    onChange={(e) => setFobDirigido(e.target.checked)}
+                    className="accent-[#1565C0]"
+                  />
+                  FOB dirig.
+                </label>
               </div>
             </div>
 
-            <datalist id="clients-datalist">
-              {data.clients.map((c) => (
-                <option key={c.id} value={c.razaoSocial} />
-              ))}
-            </datalist>
-          </Panel>
-        </div>
-
-        {/* Fixed Right Composição de Frete */}
-        <div className="lg:col-span-4 lg:sticky lg:top-[136px]">
-          <Panel className="overflow-hidden shadow-sm">
-            <div className="px-4 py-2.5 bg-[#232E36] text-white text-xs font-bold flex items-center justify-between">
-              <span>Composição do Frete</span>
-              <span className="font-mono text-[#F26522]">
-                {modal === 'aereo' ? 'AÉREO' : 'RODO'}
-              </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-1.5 items-end">
+              <div className="lg:col-span-2">
+                <label className={labelCls}>Tipo Lotação:</label>
+                <select
+                  value={tipoLotacao}
+                  onChange={(e) => setTipoLotacao(e.target.value)}
+                  className={fieldCls}
+                >
+                  <option value="Fracionado">Fracionado</option>
+                  <option value="Lotação">Lotação</option>
+                </select>
+              </div>
+              <div className="lg:col-span-2">
+                <label className={labelCls}>Tipo de Veículo:</label>
+                <input value={tipoVeiculo} onChange={(e) => setTipoVeiculo(e.target.value)} className={fieldCls} />
+              </div>
+              <div className="lg:col-span-2">
+                <label className={labelCls}>Subtipo de Veículo:</label>
+                <input value={subtipoVeiculo} onChange={(e) => setSubtipoVeiculo(e.target.value)} className={fieldCls} />
+              </div>
+              <div className="lg:col-span-2">
+                <label className={labelCls}>Percurso:</label>
+                <input value={percurso} onChange={(e) => setPercurso(e.target.value)} className={fieldCls} />
+              </div>
+              <div className="lg:col-span-2">
+                <label className={labelCls}>Trajeto:</label>
+                <input value={trajeto} onChange={(e) => setTrajeto(e.target.value)} className={fieldCls} />
+              </div>
+              <div className="lg:col-span-2">
+                <label className={labelCls}>Tipo de Documento a Gerar:</label>
+                <select
+                  value={tipoDocGerar}
+                  onChange={(e) => setTipoDocGerar(e.target.value)}
+                  className={fieldCls}
+                >
+                  <option value="CT-e">CT-e</option>
+                  <option value="Minuta">Minuta</option>
+                  <option value="NFSe">NFSe</option>
+                </select>
+              </div>
             </div>
 
-            <div className="p-4 space-y-2 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-700 font-medium">Peso real</span>
-                <span className="font-mono tabular-nums font-semibold text-[#111827]">
-                  {formatKg(Number(pesoKg) || 0)}
+            {/* Faixa resumo de cálculo + botão Emitir */}
+            <div className="mt-1.5 pt-1.5 border-t border-[#94A8BF] flex flex-wrap items-center justify-between gap-2 text-[10px]">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#1E3A5F]">
+                <span>Peso Taxado: <strong className="font-mono">{formatKg(calc.pesoTaxado)}</strong></span>
+                <span>Frete Peso: <strong className="font-mono">{formatBRL(calc.fretePeso)}</strong></span>
+                <span>Ad Valorem: <strong className="font-mono">{formatBRL(calc.adValorem)}</strong></span>
+                <span>GRIS: <strong className="font-mono">{formatBRL(calc.gris)}</strong></span>
+                <span>Pedágio: <strong className="font-mono">{formatBRL(calc.pedagio)}</strong></span>
+                <span>Prazo: <strong>{calc.prazoDias}d</strong> ({formatDateBR(previsaoEntrega)})</span>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="text-[11px] font-bold text-[#1E293B]">
+                  Total:{' '}
+                  <span className="text-[14px] font-mono text-[#F26522]">
+                    {formatBRL(calc.total)}
+                  </span>
                 </span>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#F26522] hover:bg-[#D95312] text-white text-[11px] font-bold rounded-[2px] disabled:opacity-50 cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  {saving ? 'Emitindo...' : 'Emitir CT-e / Minuta'}
+                </button>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-700 font-medium">Peso cubado</span>
-                <span className="font-mono tabular-nums font-semibold text-[#111827]">
-                  {formatKg(calc.pesoCubado)}
-                </span>
-              </div>
-              <div className="flex justify-between font-bold text-[#111827] pt-1">
-                <span>Peso taxado</span>
-                <span className="font-mono tabular-nums">{formatKg(calc.pesoTaxado)}</span>
-              </div>
-
-              <div className="pt-2.5 mt-2 border-t border-[#CBD5E1] space-y-1.5">
-                <div className="flex justify-between">
-                  <span className="text-slate-700 font-medium">Frete Peso</span>
-                  <span className="font-mono tabular-nums font-semibold text-[#111827]">
-                    {formatBRL(calc.fretePeso)}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-700 font-medium">Frete Valor (Ad Valorem)</span>
-                  <span className="font-mono tabular-nums font-semibold text-[#111827]">
-                    {formatBRL(calc.adValorem)}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-700 font-medium">GRIS (Gerenc. Risco)</span>
-                  <span className="font-mono tabular-nums font-semibold text-[#111827]">
-                    {formatBRL(calc.gris)}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-700 font-medium">Pedágio</span>
-                  <span className="font-mono tabular-nums font-semibold text-[#111827]">
-                    {formatBRL(calc.pedagio)}
-                  </span>
-                </div>
-              </div>
-
-              <div className="pt-3 mt-2 border-t border-[#94A3B8] flex items-baseline justify-between">
-                <span className="text-xs font-bold text-[#111827]">Total do Frete</span>
-                <span className="text-xl font-bold font-mono tabular-nums text-[#F26522]">
-                  {formatBRL(calc.total)}
-                </span>
-              </div>
-              <div className="text-[11px] text-slate-700">
-                Prazo: {calc.prazoDias} {calc.prazoDias === 1 ? 'dia útil' : 'dias úteis'} · Previsão{' '}
-                {formatDateBR(previsaoEntrega)}
-              </div>
-
-              <button type="submit" disabled={saving} className={`${btnPrimaryCls} w-full mt-3 py-2.5 text-xs font-bold`}>
-                <FileText className="w-4 h-4" />
-                {saving ? 'Emitindo minuta...' : 'Emitir Minuta / CT-e'}
-              </button>
             </div>
-          </Panel>
-        </div>
+          </fieldset>
+        </form>
+      )}
 
-        {/* Barra fixa inferior para garantir o botão laranja sempre visível em telas menores */}
-        <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#CBD5E1] px-4 py-2.5 flex items-center justify-between gap-3 shadow-lg no-print">
-          <div>
-            <div className="text-[10px] font-semibold text-slate-700">Total do Frete</div>
-            <div className="text-base font-bold font-mono text-[#F26522] leading-tight">
-              {formatBRL(calc.total)}
-            </div>
-          </div>
-          <button type="submit" disabled={saving} className={`${btnPrimaryCls} px-5 py-2`}>
-            <FileText className="w-4 h-4" />
-            {saving ? 'Emitindo...' : 'Emitir Minuta / CT-e'}
-          </button>
-        </div>
-      </form>
-
-      {/* DACTE / CT-e Completo Pós-Emissão */}
+      {/* DACTE / CT-e Completo Pós-Emissão ou Visualização da aba Pesquisar */}
       <DactePreviewModal
-        open={Boolean(emittedDoc)}
-        minuta={emittedDoc}
+        open={Boolean(emittedDoc || previewDoc)}
+        minuta={emittedDoc || previewDoc}
         workspace={data.workspace}
-        onClose={() => setEmittedDoc(null)}
+        onClose={() => {
+          setEmittedDoc(null);
+          setPreviewDoc(null);
+        }}
         onNotify={onNotify}
-        showSuccessBanner
+        showSuccessBanner={Boolean(emittedDoc)}
         onOpenLabels={() => setLabelsOpen(true)}
         onGoToTracking={() => {
           setEmittedDoc(null);
+          setPreviewDoc(null);
           onNavigate('126');
         }}
         onGoToTripRead={() => {
           setEmittedDoc(null);
+          setPreviewDoc(null);
           onNavigate('131');
         }}
       />
 
       <VolumeLabelsModal
         open={labelsOpen}
-        minuta={emittedDoc}
+        minuta={emittedDoc || previewDoc}
         workspace={data.workspace}
         onClose={() => setLabelsOpen(false)}
       />
@@ -1446,17 +2258,6 @@ export function EmitirMinutaScreen({
         onClose={() => setNfeModalData(null)}
         onConfirm={handleConfirmNfeLink}
         onNotify={onNotify}
-      />
-
-      <BarcodeScannerModal
-        open={cameraScannerOpen}
-        title="Bipar NF-e pela Câmera"
-        subtitle="Aponte a câmera para o código de barras da DANFE (44 dígitos)"
-        onScan={(decodedText) => {
-          setBarcodeInput(decodedText);
-          applyNfeBarcode(decodedText);
-        }}
-        onClose={() => setCameraScannerOpen(false)}
       />
     </div>
   );

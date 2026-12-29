@@ -41,6 +41,7 @@ import { CotacaoApprovalModal } from '../CotacaoApprovalModal';
 import { ClientesScreen } from '../screens/CadastrosScreens';
 import { CotacoesScreen, TabelasScreen } from '../screens/ComercialScreens';
 import { CrmComercialScreen } from '../screens/CrmComercialScreen';
+import { CotacaoFreteClassic } from '../comercial/CotacaoFreteClassic';
 import { ModuleMenuTab, ModuleTopNav } from './ModuleTopNav';
 
 const COMERCIAL_TABS: ModuleMenuTab[] = [
@@ -1327,36 +1328,30 @@ export function ComercialHub({
   const renderContent = () => {
     if (active.group === 'cotacoes' && (active.code === '026' || active.code === 'cotacoes')) {
       return (
-        <IncluirCotacao026View
+        <CotacaoFreteClassic
+          key="cotacao-nova"
           uid={uid}
           data={data}
+          initialMode="nova"
           onRefresh={onRefresh}
-          onNotify={onNotify}
-          onOpenList={() => setActive({ group: 'cotacoes', code: '027' })}
+          onNotify={(m, t) => onNotify(m, t)}
+          onConvertToMinuta={onConvertToMinuta}
           onNavigate={onNavigate}
         />
       );
     }
     if (active.group === 'cotacoes' && (active.code === '027' || active.code === 'lista')) {
       return (
-        <div className="space-y-2">
-          <button
-            type="button"
-            onClick={() => setActive({ group: 'cotacoes', code: '026' })}
-            className="h-[26px] px-3 bg-white border border-[#9E8B45] text-[#6B5B1E] text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            026 - Criar Cotação
-          </button>
-          <CotacoesScreen
-            uid={uid}
-            data={data}
-            onRefresh={onRefresh}
-            onNotify={(m, t) => onNotify(m, t)}
-            onConvertToMinuta={onConvertToMinuta}
-            onNavigate={onNavigate}
-          />
-        </div>
+        <CotacaoFreteClassic
+          key="cotacao-pesquisar"
+          uid={uid}
+          data={data}
+          initialMode="pesquisar"
+          onRefresh={onRefresh}
+          onNotify={(m, t) => onNotify(m, t)}
+          onConvertToMinuta={onConvertToMinuta}
+          onNavigate={onNavigate}
+        />
       );
     }
     if (active.group === 'cotacoes' && active.code === '366') {

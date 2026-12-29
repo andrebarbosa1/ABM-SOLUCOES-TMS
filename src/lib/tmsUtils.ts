@@ -180,10 +180,10 @@ export const SCREENS: ScreenMeta[] = [
   {
     code: '510',
     module: 'SAC',
-    label: 'Ocorrências de Entrega',
-    shortLabel: 'Ocorrências',
-    description: 'Registro de anomalias, recusas, avarias e tratativas de SAC.',
-    keywords: 'ocorrencia sac sinistro avaria atraso recusa',
+    label: 'Gestão de Pendências',
+    shortLabel: 'Pendências',
+    description: 'Gestão de pendências, ocorrências, (re)entrega, devolução, liberação e estornos.',
+    keywords: 'pendencia gestao pendencias ocorrencia sac sinistro avaria atraso recusa reentrega devolucao liberar',
   },
   {
     code: '610',

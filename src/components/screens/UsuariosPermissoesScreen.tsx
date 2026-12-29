@@ -59,6 +59,8 @@ interface UsuariosPermissoesScreenProps {
   currentAuthUid: string;
   currentUserName: string;
   isWorkspaceOwner: boolean;
+  canManageUsers?: boolean;
+  isAdminOrOwner?: boolean;
   workspace?: Workspace | null;
   branding?: BrandingConfig;
   clients?: Client[];
@@ -88,6 +90,8 @@ export function UsuariosPermissoesScreen({
   currentAuthUid,
   currentUserName,
   isWorkspaceOwner,
+  canManageUsers = true,
+  isAdminOrOwner,
   workspace = null,
   branding,
   clients = [],
@@ -96,6 +100,11 @@ export function UsuariosPermissoesScreen({
   isFavorite,
   onToggleFavorite,
 }: UsuariosPermissoesScreenProps) {
+  const effectiveIsAdminOrOwner = isAdminOrOwner ?? isWorkspaceOwner;
+  const assignableRoles = useMemo(
+    () => (effectiveIsAdminOrOwner ? ROLE_ORDER : ROLE_ORDER.filter((r) => r !== 'admin')),
+    [effectiveIsAdminOrOwner],
+  );
   const [section, setSection] = useState<SistemaSection>(() => readInitialSection());
   const [users, setUsers] = useState<AppUser[]>([]);
   const [loading, setLoading] = useState(true);
@@ -385,6 +394,20 @@ export function UsuariosPermissoesScreen({
     setSection(next);
   };
 
+  if (!canManageUsers) {
+    return (
+      <div className="p-6 bg-[#E2E2E2] min-h-full">
+        <Panel className="max-w-lg mx-auto p-6 text-center space-y-2">
+          <Lock className="w-8 h-8 text-red-600 mx-auto" />
+          <h2 className="text-sm font-bold text-[#0F2C4C]">Acesso Restrito — Dados de Usuários</h2>
+          <p className="text-xs text-slate-600">
+            Apenas usuários com perfil <strong>TI</strong>, <strong>Administrador</strong>, <strong>Gerente</strong> ou <strong>Proprietário</strong> podem visualizar, criar ou editar acessos ao sistema.
+          </p>
+        </Panel>
+      </div>
+    );
+  }
+
   return (
     <div className="bg-[#E2E2E2] min-h-full flex flex-col">
       <SistemaTopNav
@@ -642,16 +665,19 @@ export function UsuariosPermissoesScreen({
                       <td className="px-3 py-2.5 align-middle">
                         <select
                           value={u.cargo}
-                          disabled={busy || isSelf}
+                          disabled={busy || isSelf || (u.cargo === 'admin' && !effectiveIsAdminOrOwner)}
                           onChange={(e) => void handleRoleChange(u, e.target.value as AppUserRole)}
                           className="px-2 py-1 text-[11px] font-semibold text-[#0F172A] bg-white border border-[#8EA4BE] rounded-[2px] focus:outline-none focus:ring-1 focus:ring-[#F26522] focus:border-[#F26522] min-w-[148px] shrink-0 disabled:opacity-60"
                           title={isSelf ? 'Você não pode alterar seu próprio cargo' : 'Alterar cargo base do usuário'}
                         >
-                          {ROLE_ORDER.map((r) => (
+                          {assignableRoles.map((r) => (
                             <option key={r} value={r}>
                               {ROLE_META[r].label}
                             </option>
                           ))}
+                          {!assignableRoles.includes(u.cargo) && (
+                            <option value={u.cargo}>{ROLE_META[u.cargo].label}</option>
+                          )}
                         </select>
                       </td>
 
@@ -716,16 +742,18 @@ export function UsuariosPermissoesScreen({
                             <Shield className="w-3.5 h-3.5 text-[#1565C0]" />
                             Permissões
                           </button>
-                          <button
-                            type="button"
-                            disabled={isSelf}
-                            onClick={() => setDeleteTarget(u)}
-                            title={isSelf ? 'Você não pode excluir a própria conta' : 'Remover usuário'}
-                            aria-label={`Remover ${u.nome}`}
-                            className="p-1.5 rounded-[2px] border border-transparent text-slate-500 hover:text-red-700 hover:bg-red-50 hover:border-red-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {effectiveIsAdminOrOwner && (
+                            <button
+                              type="button"
+                              disabled={isSelf}
+                              onClick={() => setDeleteTarget(u)}
+                              title={isSelf ? 'Você não pode excluir a própria conta' : 'Remover usuário'}
+                              aria-label={`Remover ${u.nome}`}
+                              className="p-1.5 rounded-[2px] border border-transparent text-slate-500 hover:text-red-700 hover:bg-red-50 hover:border-red-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

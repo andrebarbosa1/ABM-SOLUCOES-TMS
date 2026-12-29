@@ -167,6 +167,8 @@
         "coletaNumero": { "type": "string", "maxLength": 24 },
         "aprovadoPorCanal": { "type": "string", "enum": ["whatsapp", "email", "manual", ""] },
         "observacoes": { "type": "string", "maxLength": 400 },
+        "filialId": { "type": "string", "maxLength": 128 },
+        "filialNome": { "type": "string", "maxLength": 140 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -235,6 +237,8 @@
         "participanteNome": { "type": "string", "maxLength": 140 },
         "participanteEndereco": { "type": "string", "maxLength": 200 },
         "rota": { "type": "string", "maxLength": 120 },
+        "filialId": { "type": "string", "maxLength": 128 },
+        "filialNome": { "type": "string", "maxLength": 140 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -279,6 +283,8 @@
         "recebedorDoc": { "type": "string", "maxLength": 30 },
         "dataEntrega": { "type": "string", "maxLength": 30 },
         "comprovanteNome": { "type": "string", "maxLength": 120 },
+        "filialId": { "type": "string", "maxLength": 128 },
+        "filialNome": { "type": "string", "maxLength": 140 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -323,6 +329,8 @@
         "status": { "type": "string", "enum": ["aberto", "em_viagem", "encerrado", "cancelado"] },
         "motoristaCiente": { "type": "boolean" },
         "motoristaCienteEm": { "type": "string", "maxLength": 40 },
+        "filialId": { "type": "string", "maxLength": 128 },
+        "filialNome": { "type": "string", "maxLength": 140 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -351,6 +359,8 @@
         "estornadaMotivo": { "type": "string", "maxLength": 300 },
         "estornadaPor": { "type": "string", "maxLength": 100 },
         "estornadaEm": { "type": "string", "maxLength": 40 },
+        "filialId": { "type": "string", "maxLength": 128 },
+        "filialNome": { "type": "string", "maxLength": 140 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -402,6 +412,8 @@
         "vencimento": { "type": "string", "minLength": 4, "maxLength": 20 },
         "valor": { "type": "number" },
         "status": { "type": "string", "enum": ["aberto", "pago", "vencido", "cancelado"] },
+        "filialId": { "type": "string", "maxLength": 128 },
+        "filialNome": { "type": "string", "maxLength": 140 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

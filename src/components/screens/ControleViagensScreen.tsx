@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   Ban,
   Check,
   CheckCircle2,
@@ -13,26 +14,28 @@ import {
   ClipboardCheck,
   Clock,
   DollarSign,
-  Download,
   Eraser,
   FileEdit,
+  FilePlus2,
   FileSpreadsheet,
   FileText,
-  Filter,
   FolderOpen,
   Fuel,
   GitFork,
+  Globe,
+  Hourglass,
   Layers,
   Lock,
+  Minus,
   Package,
   Paperclip,
   Plus,
   Printer,
+  Puzzle,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
-  SlidersHorizontal,
   Star,
   Tag,
   Truck,
@@ -47,6 +50,7 @@ import {
   ScreenCode,
   TmsDataState,
 } from '../../lib/types';
+import { resolveFilialFields, useFilial } from '../FilialContext';
 import {
   addDaysISO,
   clampNum,
@@ -85,19 +89,41 @@ import { TripKmConfirmOptions, TripKmModal } from '../TripKmModal';
 import {
   btnPrimaryCls,
   btnSecondaryCls,
-  Field,
-  inputCls,
   ModalShell,
 } from '../UiPrimitives';
+
+import {
+  NovaViagemClassicForm,
+  NovaViagemDraftPayload,
+} from '../viagens/NovaViagemClassicForm';
+import {
+  CampoClienteTab,
+  CarregamentoTab,
+  ChecklistTab,
+  ContratosFreteTab,
+  DetalhesTab,
+  loadViagemExtras,
+  PlanoRiscosTab,
+  RecursosTab,
+  saveViagemExtras,
+  ViagemExtraData,
+} from '../viagens/ViagemExtraTabs';
 
 type ViagemTab =
   | 'pesquisar'
   | 'viagem'
+  | 'carregamento'
+  | 'plano_riscos'
+  | 'checklist'
+  | 'recursos'
+  | 'contratos_frete'
+  | 'detalhes'
   | 'auditoria'
   | 'servicos'
   | 'anexos'
   | 'ciot'
-  | 'documentos';
+  | 'documentos'
+  | 'campo_cliente';
 
 type TipoViagemOption = 'Coleta' | 'Entrega' | 'Mista' | 'Transferência' | 'Vazia';
 type SmpStatus = 'aprovada' | 'aguardando' | 'pendente' | 'recusada';
@@ -199,11 +225,18 @@ function renderSmpIcon(smp: SmpStatus) {
 const CLASSIC_TABS: Array<{ id: ViagemTab; label: string }> = [
   { id: 'pesquisar', label: 'Pesquisar' },
   { id: 'viagem', label: 'Viagem' },
+  { id: 'carregamento', label: 'Carregamento' },
+  { id: 'plano_riscos', label: 'Plano de Riscos' },
+  { id: 'checklist', label: 'Check-list' },
+  { id: 'recursos', label: 'Recursos' },
+  { id: 'contratos_frete', label: 'Contratos de Frete' },
+  { id: 'detalhes', label: 'Detalhes' },
   { id: 'auditoria', label: 'Auditoria' },
   { id: 'servicos', label: 'Serviços' },
   { id: 'anexos', label: 'Anexos' },
   { id: 'ciot', label: 'CIOT Frota Própria' },
-  { id: 'documentos', label: 'Documentos Agrupados' },
+  { id: 'documentos', label: 'Documentos Agrupados Carrinho' },
+  { id: 'campo_cliente', label: 'Campo Cliente' },
 ];
 
 export function ControleViagensScreen({
@@ -227,18 +260,101 @@ export function ControleViagensScreen({
   onToggleFavorite?: () => void;
   canEditDelivered?: boolean;
 }) {
-  const [activeTab, setActiveTab] = useState<ViagemTab>('pesquisar');
+  const { filiais: ctxFiliais, activeFilial } = useFilial();
+  const [isCreatingDraft, setIsCreatingDraft] = useState<boolean>(() => {
+    try {
+      const flag = sessionStorage.getItem('tms_viagens_open_draft');
+      if (flag === '1') {
+        sessionStorage.removeItem('tms_viagens_open_draft');
+        return true;
+      }
+    } catch {
+      // ignore storage error
+    }
+    return false;
+  });
+  const [activeTab, setActiveTab] = useState<ViagemTab>(() => {
+    try {
+      return isCreatingDraft ? 'viagem' : 'pesquisar';
+    } catch {
+      return 'pesquisar';
+    }
+  });
   const [selectedId, setSelectedId] = useState<string | null>(data.manifestos[0]?.id ?? null);
   const [detailsOpen, setDetailsOpen] = useState(true);
-  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
+
+  // Extras das novas abas (Plano de Riscos, Check-list, Recursos, Contratos, Detalhes, Campo Cliente)
+  const [extrasMap, setExtrasMap] = useState<Record<string, ViagemExtraData>>(() => loadViagemExtras(uid));
+  const updateExtra = (tripId: string, patch: Partial<ViagemExtraData>, notifyMsg?: string) => {
+    setExtrasMap((prev) => {
+      const next = { ...prev, [tripId]: { ...(prev[tripId] ?? {}), ...patch } };
+      saveViagemExtras(uid, next);
+      return next;
+    });
+    if (notifyMsg) onNotify(notifyMsg);
+  };
+
+  // Campos extras do painel clássico de Filtros (imagem 1)
+  const [filialAtualFilter, setFilialAtualFilter] = useState('');
+  const [pagadorFilter, setPagadorFilter] = useState('');
+  const [redespachadorFilter, setRedespachadorFilter] = useState('');
+  const [rotaFilter, setRotaFilter] = useState('');
+  const [linhaFilter, setLinhaFilter] = useState('');
+  const [usuarioFilter, setUsuarioFilter] = useState('');
+  const [tipoParticipanteFilter, setTipoParticipanteFilter] = useState('');
+  const [participanteFilter, setParticipanteFilter] = useState('');
+  const [optBloqueadas, setOptBloqueadas] = useState(false);
+  const [optTransbordadas, setOptTransbordadas] = useState(false);
+  const [optTransbordo, setOptTransbordo] = useState(false);
+  const [optClienteEpp, setOptClienteEpp] = useState(false);
+  const [optTipoPeriodo, setOptTipoPeriodo] = useState<'data_hora' | 'apenas_data'>('data_hora');
+  const [optFiltrarUsuario, setOptFiltrarUsuario] = useState<'inclusao' | 'alteracao'>('inclusao');
+
+  // Estado do rascunho inline "+ Nova Viagem" (imagem 2)
+  const makeInitialDraft = (): NovaViagemDraftPayload => ({
+    origem: data.workspace?.city
+      ? `${data.workspace.city}${data.workspace.state ? ` - ${data.workspace.state}` : ''}`
+      : 'Matriz',
+    destino: '',
+    previsaoSaida: '',
+    previsaoChegada: '',
+    veiculoPlaca: '',
+    placa2: '',
+    placa3: '',
+    placa4: '',
+    motoristaNome: '',
+    redespachador: '',
+    tipoViagem: 'Entrega',
+    viagemMista: '',
+    linha: '',
+    rotasFixas: '',
+    transbordo: false,
+    transbordada: false,
+    bloqueada: false,
+    preViagem: false,
+    retornoVazio: false,
+    minutaIds: [],
+    ciot: '',
+    freteTerceiro: 0,
+  });
+  const [draft, setDraft] = useState<NovaViagemDraftPayload>(makeInitialDraft);
+  const startNewTripDraft = () => {
+    setDraft(makeInitialDraft());
+    setIsCreatingDraft(true);
+    setActiveTab('viagem');
+  };
+  const cancelNewTripDraft = () => {
+    setIsCreatingDraft(false);
+    setActiveTab('pesquisar');
+  };
 
   // Filtros (alinhados com a imagem de Controle de Viagens)
   const [ano, setAno] = useState(String(new Date().getFullYear()));
   const [numero, setNumero] = useState('');
   const [tipoDocto, setTipoDocto] = useState<'CT' | 'MDF-e' | 'NF-e' | 'CIOT'>('CT');
   const [nrDocumento, setNrDocumento] = useState('');
-  const [periodoDe, setPeriodoDe] = useState('');
-  const [periodoAte, setPeriodoAte] = useState('');
+  const [periodoDe, setPeriodoDe] = useState(`${todayISO()}T00:00`);
+  const [periodoAte, setPeriodoAte] = useState(`${todayISO()}T23:59`);
   const [filialOrigem, setFilialOrigem] = useState('');
   const [filialDestino, setFilialDestino] = useState('');
   const [municipioOrigem, setMunicipioOrigem] = useState('');
@@ -281,11 +397,21 @@ export function ControleViagensScreen({
   const [optSomentePreViagem, setOptSomentePreViagem] = useState(false);
   const [optComCiot, setOptComCiot] = useState(false);
   const [optComTerceiro, setOptComTerceiro] = useState(false);
-  const [optFiltrarPeriodo, setOptFiltrarPeriodo] = useState<'saida' | 'inclusao' | 'todos'>('todos');
-  const [optMotoristaStatus, setOptMotoristaStatus] = useState<'todos' | 'ativo' | 'em_viagem'>('todos');
+  const [optFiltrarPeriodo, setOptFiltrarPeriodo] = useState<
+    | 'prev_fim'
+    | 'prev_chegada_parada'
+    | 'prev_partida'
+    | 'fim_efetivo'
+    | 'inclusao'
+    | 'inicio_efetivo'
+    | 'ultima_partida'
+    | 'todos'
+  >('prev_partida');
+  const [optMotoristaStatus, setOptMotoristaStatus] = useState<
+    'todos' | 'liberado' | 'bloqueado' | 'risco_nao_apurado'
+  >('todos');
 
   // Modais
-  const [newOpen, setNewOpen] = useState(false);
   const [printManifesto, setPrintManifesto] = useState<Manifesto | null>(null);
   const [docsModalId, setDocsModalId] = useState<string | null>(null);
   const [labelsMinuta, setLabelsMinuta] = useState<Minuta | null>(null);
@@ -300,17 +426,6 @@ export function ControleViagensScreen({
   const [cancelViagemTarget, setCancelViagemTarget] = useState<Manifesto | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Nova Viagem form state
-  const [nOrigem, setNOrigem] = useState('Guarulhos / SP');
-  const [nDestino, setNDestino] = useState('Curitiba / PR');
-  const [nPlaca, setNPlaca] = useState('');
-  const [nMotorista, setNMotorista] = useState('');
-  const [nCiot, setNCiot] = useState('');
-  const [nSaida, setNSaida] = useState(todayISO());
-  const [nFreteTerceiro, setNFreteTerceiro] = useState('0');
-  const [nMinutaIds, setNMinutaIds] = useState<string[]>([]);
-  const [nStatusInicial, setNStatusInicial] = useState<'aberto' | 'em_viagem'>('aberto');
-
   const shortOperator = operatorName ? operatorName.toLowerCase().replace(/\s+/g, '.') : 'operador';
 
   // Opções únicas para selects
@@ -321,6 +436,61 @@ export function ControleViagensScreen({
   const destinosUnicos = useMemo(
     () => Array.from(new Set(data.manifestos.map((m) => m.destino).filter(Boolean))).sort(),
     [data.manifestos],
+  );
+  const filiaisUnicas = useMemo(
+    () => Array.from(new Set([...origensUnicas, ...destinosUnicos])).sort(),
+    [origensUnicas, destinosUnicos],
+  );
+  const rotasUnicas = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...data.manifestos.map((m) => `${m.origem} → ${m.destino}`),
+          ...Object.values(viagemMetaMap).map((v) => v.rotasFixas || '').filter(Boolean),
+        ]),
+      ).sort(),
+    [data.manifestos, viagemMetaMap],
+  );
+  const linhasUnicas = useMemo(
+    () =>
+      Array.from(
+        new Set(Object.values(viagemMetaMap).map((v) => v.linha || '').filter(Boolean)),
+      ).sort(),
+    [viagemMetaMap],
+  );
+  const redespachadoresUnicos = useMemo(
+    () =>
+      Array.from(
+        new Set(Object.values(viagemMetaMap).map((v) => v.redespachador || '').filter(Boolean)),
+      ).sort(),
+    [viagemMetaMap],
+  );
+  const pagadoresUnicos = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...data.clients.map((c) => c.razaoSocial).filter(Boolean),
+          ...data.minutas.map((d) => d.remetente).filter(Boolean),
+        ]),
+      ).sort(),
+    [data.clients, data.minutas],
+  );
+  const participantesUnicos = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...data.clients.map((c) => c.razaoSocial).filter(Boolean),
+          ...data.minutas.flatMap((d) => [d.remetente, d.destinatario]).filter(Boolean),
+        ]),
+      ).sort(),
+    [data.clients, data.minutas],
+  );
+  const usuariosUnicos = useMemo(
+    () =>
+      Array.from(
+        new Set([operatorName, ...data.crmUsuarios.map((u) => u.nome)].filter(Boolean)),
+      ).sort(),
+    [operatorName, data.crmUsuarios],
   );
 
   const getVehicleByPlaca = useMemo(() => {
@@ -340,12 +510,29 @@ export function ControleViagensScreen({
           .map((min) => min.coletaId as string),
       );
       const normPlaca = normalizePlaca(m.veiculoPlaca);
-      return data.coletas.filter(
-        (c) =>
-          c.status !== 'cancelada' &&
-          (coletaIdsFromMinutas.has(c.id) ||
-            (Boolean(normPlaca) && normalizePlaca(c.veiculoPlaca) === normPlaca)),
-      );
+      const tripDate = (m.dataSaida || '').slice(0, 10);
+      const isTripActive = m.status === 'aberto' || m.status === 'em_viagem';
+
+      return data.coletas.filter((c) => {
+        if (c.status === 'cancelada') return false;
+        const coletaDate = (c.dataColeta || '').slice(0, 10);
+        const sameDay = !tripDate || !coletaDate || coletaDate === tripDate;
+
+        // Vínculo explícito via minuta da própria viagem: ignora apenas se já coletada em outro dia em viagem ativa
+        if (coletaIdsFromMinutas.has(c.id)) {
+          if (isTripActive && c.status === 'coletada' && !sameDay) return false;
+          return true;
+        }
+
+        // Vínculo automático por placa: mostra apenas coletas pendentes/em rota do mesmo dia da viagem
+        if (Boolean(normPlaca) && normalizePlaca(c.veiculoPlaca) === normPlaca) {
+          if (c.status === 'coletada') return false;
+          if (!sameDay) return false;
+          return true;
+        }
+
+        return false;
+      });
     };
   }, [data.coletas, data.minutas]);
 
@@ -420,9 +607,13 @@ export function ControleViagensScreen({
     const docQ = nrDocumento.trim().toLowerCase();
     const munOriQ = municipioOrigem.trim().toLowerCase();
     const munDesQ = municipioDestino.trim().toLowerCase();
+    const pagQ = pagadorFilter.trim().toLowerCase();
+    const partQ = participanteFilter.trim().toLowerCase();
 
     return data.manifestos.filter((m) => {
-      // Status principal — por padrão "ativas" mostra TODAS montadas ('aberto') e em trânsito ('em_viagem')!
+      const meta = viagemMetaMap[m.id] ?? {};
+
+      // Status principal — por padrão "ativas" mostra montadas ('aberto') e em trânsito ('em_viagem')
       if (statusFilter === 'ativas' && m.status !== 'aberto' && m.status !== 'em_viagem') {
         return false;
       }
@@ -435,6 +626,9 @@ export function ControleViagensScreen({
       }
 
       if (optSomentePreViagem && m.status !== 'aberto') return false;
+      if (optBloqueadas && !meta.bloqueada) return false;
+      if (optTransbordadas && !meta.transbordada) return false;
+      if (optTransbordo && !meta.transbordo) return false;
       if (optComCiot && !(m.ciot && m.ciot.trim())) return false;
       if (optComTerceiro && !(m.freteTerceiro && m.freteTerceiro > 0)) return false;
 
@@ -442,10 +636,27 @@ export function ControleViagensScreen({
       if (numQ && !m.numero.toLowerCase().includes(numQ)) return false;
       if (filialOrigem && m.origem !== filialOrigem) return false;
       if (filialDestino && m.destino !== filialDestino) return false;
+      if (filialAtualFilter && m.origem !== filialAtualFilter && m.destino !== filialAtualFilter) {
+        return false;
+      }
       if (munOriQ && !m.origem.toLowerCase().includes(munOriQ)) return false;
       if (munDesQ && !m.destino.toLowerCase().includes(munDesQ)) return false;
       if (motoristaFilter && m.motoristaNome !== motoristaFilter) return false;
       if (veiculoFilter && m.veiculoPlaca !== veiculoFilter) return false;
+      if (redespachadorFilter && (meta.redespachador ?? '') !== redespachadorFilter) return false;
+      if (linhaFilter && (meta.linha ?? '') !== linhaFilter) return false;
+      if (
+        rotaFilter &&
+        `${m.origem} → ${m.destino}` !== rotaFilter &&
+        (meta.rotasFixas ?? '') !== rotaFilter
+      ) {
+        return false;
+      }
+      if (usuarioFilter && optFiltrarUsuario === 'inclusao') {
+        const matchUser = (m.motoristaNome || '').toLowerCase().includes(usuarioFilter.toLowerCase()) ||
+          operatorName.toLowerCase() === usuarioFilter.toLowerCase();
+        if (!matchUser) return false;
+      }
 
       const tv = getTipoViagem(m);
       if (tiposViagemSelected.length > 0 && !tiposViagemSelected.includes(tv)) return false;
@@ -455,31 +666,64 @@ export function ControleViagensScreen({
 
       if (optMotoristaStatus !== 'todos') {
         const drv = data.drivers.find((d) => d.nome === m.motoristaNome);
-        if (drv && drv.status !== optMotoristaStatus) return false;
+        if (optMotoristaStatus === 'liberado' && drv && drv.status === 'inativo') return false;
+        if (optMotoristaStatus === 'bloqueado' && (!drv || drv.status !== 'inativo')) return false;
+        if (optMotoristaStatus === 'risco_nao_apurado' && smp === 'aprovada') return false;
       }
 
       if (optFiltrarPeriodo !== 'todos' && (periodoDe || periodoAte)) {
-        const dateStr =
-          optFiltrarPeriodo === 'saida'
-            ? m.dataSaida
-            : m.createdAt?.toDate
-              ? m.createdAt.toDate().toISOString().slice(0, 10)
-              : m.dataSaida;
-        if (periodoDe && dateStr < periodoDe) return false;
-        if (periodoAte && dateStr > periodoAte) return false;
+        const createdIso = m.createdAt?.toDate
+          ? m.createdAt.toDate().toISOString().slice(0, 10)
+          : '';
+        let dateStr = (m.dataSaida || createdIso).slice(0, 10);
+        if (optFiltrarPeriodo === 'inclusao') {
+          dateStr = (createdIso || m.dataSaida || '').slice(0, 10);
+        } else if (optFiltrarPeriodo === 'fim_efetivo') {
+          dateStr = (meta.dataFinalizacao || meta.chegadaEfetiva || m.dataSaida || createdIso).slice(0, 10);
+        } else if (optFiltrarPeriodo === 'inicio_efetivo') {
+          dateStr = (meta.inicioEfetivo || m.dataSaida || createdIso).slice(0, 10);
+        }
+        if (periodoDe && (!dateStr || dateStr < periodoDe.slice(0, 10))) return false;
+        if (periodoAte && (!dateStr || dateStr > periodoAte.slice(0, 10))) return false;
       }
 
-      if (docQ) {
-        if (tipoDocto === 'MDF-e' && !m.numero.toLowerCase().includes(docQ)) return false;
-        if (tipoDocto === 'CIOT' && !(m.ciot ?? '').toLowerCase().includes(docQ)) return false;
-        if (tipoDocto === 'CT' || tipoDocto === 'NF-e') {
-          const docs = data.minutas.filter((min) => m.minutaIds.includes(min.id));
-          const hit = docs.some(
+      if (pagQ || partQ || optClienteEpp || docQ) {
+        const docs = data.minutas.filter((min) => m.minutaIds.includes(min.id));
+        if (pagQ) {
+          const hitPag = docs.some(
             (min) =>
-              min.numero.toLowerCase().includes(docQ) ||
-              (min.numeroNfe ?? '').toLowerCase().includes(docQ),
+              min.remetente.toLowerCase().includes(pagQ) ||
+              min.destinatario.toLowerCase().includes(pagQ),
           );
-          if (!hit) return false;
+          if (!hitPag) return false;
+        }
+        if (partQ) {
+          const hitPart = docs.some((min) => {
+            if (tipoParticipanteFilter === 'remetente') {
+              return min.remetente.toLowerCase().includes(partQ);
+            }
+            if (tipoParticipanteFilter === 'destinatario') {
+              return min.destinatario.toLowerCase().includes(partQ);
+            }
+            return (
+              min.remetente.toLowerCase().includes(partQ) ||
+              min.destinatario.toLowerCase().includes(partQ)
+            );
+          });
+          if (!hitPart) return false;
+        }
+        if (optClienteEpp && docs.length === 0) return false;
+        if (docQ) {
+          if (tipoDocto === 'MDF-e' && !m.numero.toLowerCase().includes(docQ)) return false;
+          if (tipoDocto === 'CIOT' && !(m.ciot ?? '').toLowerCase().includes(docQ)) return false;
+          if (tipoDocto === 'CT' || tipoDocto === 'NF-e') {
+            const hit = docs.some(
+              (min) =>
+                min.numero.toLowerCase().includes(docQ) ||
+                (min.numeroNfe ?? '').toLowerCase().includes(docQ),
+            );
+            if (!hit) return false;
+          }
         }
       }
 
@@ -489,6 +733,8 @@ export function ControleViagensScreen({
     data.manifestos,
     data.drivers,
     data.minutas,
+    viagemMetaMap,
+    operatorName,
     ano,
     numero,
     tipoDocto,
@@ -497,8 +743,16 @@ export function ControleViagensScreen({
     periodoAte,
     filialOrigem,
     filialDestino,
+    filialAtualFilter,
     municipioOrigem,
     municipioDestino,
+    pagadorFilter,
+    redespachadorFilter,
+    rotaFilter,
+    linhaFilter,
+    usuarioFilter,
+    tipoParticipanteFilter,
+    participanteFilter,
     motoristaFilter,
     veiculoFilter,
     statusFilter,
@@ -506,9 +760,14 @@ export function ControleViagensScreen({
     tiposViagemSelected,
     getTipoViagem,
     optSomentePreViagem,
+    optBloqueadas,
+    optTransbordadas,
+    optTransbordo,
+    optClienteEpp,
     optComCiot,
     optComTerceiro,
     optFiltrarPeriodo,
+    optFiltrarUsuario,
     optMotoristaStatus,
   ]);
 
@@ -735,12 +994,20 @@ export function ControleViagensScreen({
     setAno(String(new Date().getFullYear()));
     setNumero('');
     setNrDocumento('');
-    setPeriodoDe('');
-    setPeriodoAte('');
+    setPeriodoDe(`${todayISO()}T00:00`);
+    setPeriodoAte(`${todayISO()}T23:59`);
     setFilialOrigem('');
     setFilialDestino('');
+    setFilialAtualFilter('');
     setMunicipioOrigem('');
     setMunicipioDestino('');
+    setPagadorFilter('');
+    setRedespachadorFilter('');
+    setRotaFilter('');
+    setLinhaFilter('');
+    setUsuarioFilter('');
+    setTipoParticipanteFilter('');
+    setParticipanteFilter('');
     setMotoristaFilter('');
     setVeiculoFilter('');
     setStatusFilter('ativas');
@@ -749,9 +1016,15 @@ export function ControleViagensScreen({
     setTipoDraftSelected([]);
     setTipoPopupOpen(false);
     setOptSomentePreViagem(false);
+    setOptBloqueadas(false);
+    setOptTransbordadas(false);
+    setOptTransbordo(false);
+    setOptClienteEpp(false);
     setOptComCiot(false);
     setOptComTerceiro(false);
-    setOptFiltrarPeriodo('todos');
+    setOptTipoPeriodo('data_hora');
+    setOptFiltrarPeriodo('prev_partida');
+    setOptFiltrarUsuario('inclusao');
     setOptMotoristaStatus('todos');
   };
 
@@ -798,6 +1071,7 @@ export function ControleViagensScreen({
     if (fin.alreadyPosted) return 0;
     let count = 0;
     const extraObs = obs ? ` · ${obs}` : '';
+    const finFilial = resolveFilialFields(activeFilial, ctxFiliais, m.filialNome);
     if (freteTerceiro > 0) {
       await createRecord('financeiro', generateDocId('FIN'), uid, {
         numero: generateSeqCode('FRT'),
@@ -812,6 +1086,8 @@ export function ControleViagensScreen({
         vencimento: addDaysISO(7),
         valor: clampNum(freteTerceiro, 100000000),
         status: 'aberto',
+        filialId: m.filialId || finFilial.filialId,
+        filialNome: m.filialNome || finFilial.filialNome,
       });
       count += 1;
     }
@@ -829,6 +1105,8 @@ export function ControleViagensScreen({
         vencimento: addDaysISO(7),
         valor: clampNum(pedagioAdiantamento, 100000000),
         status: 'aberto',
+        filialId: m.filialId || finFilial.filialId,
+        filialNome: m.filialNome || finFilial.filialNome,
       });
       count += 1;
     }
@@ -939,6 +1217,15 @@ export function ControleViagensScreen({
   };
 
   const handleAddDocToTrip = async (m: Manifesto, doc: Minuta) => {
+    if (m.status !== 'aberto') {
+      onNotify(
+        m.status === 'em_viagem'
+          ? `A viagem ${m.numero} já está em trânsito e não aceita inclusão de novos documentos.`
+          : `A viagem ${m.numero} não está em aberto e não aceita inclusão de documentos.`,
+        'error',
+      );
+      return;
+    }
     const nextIds = Array.from(new Set([...m.minutaIds, doc.id])).slice(0, 50);
     const picked = data.minutas.filter((item) => nextIds.includes(item.id));
     await updateRecord('manifestos', m.id, {
@@ -947,11 +1234,7 @@ export function ControleViagensScreen({
       volumesTotal: picked.reduce((s, p) => s + (p.volumes || 0), 0),
       valorCargaTotal: Number(picked.reduce((s, p) => s + (p.valorNota || 0), 0).toFixed(2)),
     });
-    const nextMinStatus =
-      m.status === 'em_viagem' && (doc.status === 'emitida' || doc.status === 'ocorrencia')
-        ? 'em_transito'
-        : doc.status;
-    await addMinutaEventAndStatus(uid, doc.id, nextMinStatus, {
+    await addMinutaEventAndStatus(uid, doc.id, doc.status, {
       codigo: 'TR',
       titulo: `CT-e lido na viagem ${m.numero}`,
       local: m.origem,
@@ -962,6 +1245,13 @@ export function ControleViagensScreen({
   };
 
   const handleRemoveDocFromTrip = async (m: Manifesto, doc: Minuta) => {
+    if (m.status !== 'aberto') {
+      onNotify(
+        `A viagem ${m.numero} já está em trânsito ou encerrada e não permite remover documentos.`,
+        'error',
+      );
+      return;
+    }
     if (doc.status === 'entregue' && !canEditDelivered) {
       onNotify('Documento entregue protegido. Somente equipe autorizada (Admin / Gerência) pode remover.', 'error');
       return;
@@ -979,16 +1269,32 @@ export function ControleViagensScreen({
   };
 
   const handleAddColetaToTrip = async (m: Manifesto, coleta: Coleta) => {
+    if (m.status !== 'aberto') {
+      onNotify(
+        m.status === 'em_viagem'
+          ? `A viagem ${m.numero} já está em trânsito e não aceita inclusão de novas coletas.`
+          : `A viagem ${m.numero} não está em aberto e não aceita inclusão de coletas.`,
+        'error',
+      );
+      return;
+    }
     await updateRecord('coletas', coleta.id, {
       motoristaNome: clampStr(m.motoristaNome, 120),
       veiculoPlaca: clampStr(m.veiculoPlaca.toUpperCase(), 12),
-      status: m.status === 'em_viagem' ? 'em_rota' : 'agendada',
+      status: 'agendada',
     });
     await onRefresh();
     onNotify(`Coleta ${coleta.numero} incluída na viagem ${m.numero}.`);
   };
 
   const handleRemoveColetaFromTrip = async (m: Manifesto, coleta: Coleta) => {
+    if (m.status !== 'aberto') {
+      onNotify(
+        `A viagem ${m.numero} já está em trânsito ou encerrada e não permite remover coletas.`,
+        'error',
+      );
+      return;
+    }
     await updateRecord('coletas', coleta.id, {
       motoristaNome: '',
       veiculoPlaca: '',
@@ -1070,6 +1376,7 @@ export function ControleViagensScreen({
       const seqMdf = data.workspace?.proximoManifesto ?? 1001;
       const num = generateSeqCode('MDF', seqMdf);
       const newId = generateDocId('MDF');
+      const transFilial = resolveFilialFields(activeFilial, ctxFiliais, m.filialNome);
       await createRecord('manifestos', newId, uid, {
         numero: num,
         origem: m.destino,
@@ -1084,6 +1391,8 @@ export function ControleViagensScreen({
         volumesTotal: m.volumesTotal,
         valorCargaTotal: m.valorCargaTotal,
         status: 'aberto',
+        filialId: m.filialId || transFilial.filialId,
+        filialNome: m.filialNome || transFilial.filialNome,
       });
       await bumpWorkspaceCounter(uid, 'proximoManifesto', seqMdf + 1).catch(() => {});
       await onRefresh();
@@ -1135,49 +1444,83 @@ export function ControleViagensScreen({
     }
   };
 
-  const handleCreateViagem = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!nPlaca.trim() || !nMotorista.trim()) {
-      onNotify('Informe placa e motorista para montar a viagem.', 'error');
+  const handleSaveNewTripDraft = async () => {
+    if (!draft.veiculoPlaca.trim() || !draft.motoristaNome.trim()) {
+      onNotify('Informe o Veículo Puxador e o Motorista para salvar a viagem.', 'error');
       return;
     }
     setBusy(true);
     try {
-      const picked = data.minutas.filter((m) => nMinutaIds.includes(m.id));
+      const picked = data.minutas.filter((m) => draft.minutaIds.includes(m.id));
       const seqMdf = data.workspace?.proximoManifesto ?? 1001;
       const num = generateSeqCode('MDF', seqMdf);
       const id = generateDocId('MDF');
+      const dataSaida = draft.previsaoSaida
+        ? draft.previsaoSaida.slice(0, 10)
+        : todayISO();
+      const draftFilial = resolveFilialFields(activeFilial, ctxFiliais, draft.origem);
       await createRecord('manifestos', id, uid, {
         numero: num,
-        origem: clampStr(nOrigem, 90),
-        destino: clampStr(nDestino, 90),
-        veiculoPlaca: clampStr(nPlaca.toUpperCase(), 12),
-        motoristaNome: clampStr(nMotorista, 120),
-        ciot: clampStr(nCiot, 30),
-        dataSaida: clampStr(nSaida, 20),
-        freteTerceiro: clampNum(nFreteTerceiro, 10000000),
+        origem: clampStr(draft.origem || draftFilial.filialNome || 'Matriz', 90),
+        destino: clampStr(draft.destino || draft.origem || draftFilial.filialNome || 'Matriz', 90),
+        veiculoPlaca: clampStr(draft.veiculoPlaca.toUpperCase(), 12),
+        motoristaNome: clampStr(draft.motoristaNome, 120),
+        ciot: clampStr(draft.ciot || '', 30),
+        dataSaida: clampStr(dataSaida, 20),
+        freteTerceiro: clampNum(draft.freteTerceiro || 0, 10000000),
         minutaIds: picked.map((p) => p.id).slice(0, 50),
         pesoTotalKg: Number(picked.reduce((s, p) => s + (p.pesoKg || 0), 0).toFixed(2)),
         volumesTotal: picked.reduce((s, p) => s + (p.volumes || 0), 0),
         valorCargaTotal: Number(picked.reduce((s, p) => s + (p.valorNota || 0), 0).toFixed(2)),
-        status: nStatusInicial,
-        ...(nStatusInicial === 'em_viagem'
-          ? { motoristaCiente: false, motoristaCienteEm: '' }
-          : {}),
+        status: 'aberto',
+        filialId: draftFilial.filialId,
+        filialNome: draftFilial.filialNome,
       });
       await bumpWorkspaceCounter(uid, 'proximoManifesto', seqMdf + 1).catch(() => {});
-      setNewOpen(false);
-      setNMinutaIds([]);
-      setNCiot('');
+
+      const tipoValid = TIPOS_VIAGEM_OPTIONS.includes(draft.tipoViagem as TipoViagemOption)
+        ? (draft.tipoViagem as TipoViagemOption)
+        : undefined;
+      updateViagemMeta(id, {
+        tipoViagem: tipoValid,
+        viagemMista: draft.viagemMista || undefined,
+        linha: draft.linha || undefined,
+        placa2: draft.placa2 || undefined,
+        placa3: draft.placa3 || undefined,
+        placa4: draft.placa4 || undefined,
+        redespachador: draft.redespachador || undefined,
+        rotasFixas: draft.rotasFixas || undefined,
+        prevSaidaHora: draft.previsaoSaida || undefined,
+        prevChegadaHora: draft.previsaoChegada || undefined,
+        retornoVazio: draft.retornoVazio,
+        bloqueada: draft.bloqueada,
+        transbordo: draft.transbordo,
+        transbordada: draft.transbordada,
+      });
+
+      setIsCreatingDraft(false);
       setSelectedId(id);
       await onRefresh();
-      onNotify(
-        nStatusInicial === 'em_viagem'
-          ? `Viagem ${num} criada em trânsito. Alerta enviado para ${nMotorista} (${nPlaca.toUpperCase()}).`
-          : `Viagem ${num} criada (Em elaboração).`,
-      );
+      onNotify(`Viagem ${num} salva em elaboração com ${picked.length} documento(s).`);
     } catch {
-      onNotify('Erro ao montar viagem.', 'error');
+      onNotify('Erro ao salvar viagem.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateCiotFrete = async (ciot: string, freteTerceiro: number) => {
+    if (!selectedViagem) return;
+    setBusy(true);
+    try {
+      await updateRecord('manifestos', selectedViagem.id, {
+        ciot: clampStr(ciot, 30),
+        freteTerceiro: clampNum(freteTerceiro, 10000000),
+      });
+      await onRefresh();
+      onNotify(`CIOT e frete terceiro atualizados na viagem ${selectedViagem.numero}.`);
+    } catch {
+      onNotify('Falha ao atualizar CIOT / frete terceiro.', 'error');
     } finally {
       setBusy(false);
     }
@@ -1223,13 +1566,10 @@ export function ControleViagensScreen({
 
   const totalMontadas = data.manifestos.filter((m) => m.status === 'aberto').length;
   const totalTransito = data.manifestos.filter((m) => m.status === 'em_viagem').length;
-  const availableMinutas = data.minutas.filter(
-    (m) => m.status !== 'cancelada' && m.status !== 'entregue',
-  );
 
-  const labelCls = 'block text-[10px] font-semibold text-[#334155] mb-0.5';
+  const labelCls = 'block text-[10px] font-medium text-[#1E3A5F] mb-0.5 leading-tight';
   const compactInputCls =
-    'w-full px-2 py-1 text-[11px] bg-white border border-[#B8C5D3] rounded-sm text-[#1E293B] focus:outline-none focus:border-[#F26522] focus:ring-1 focus:ring-[#F26522]/30';
+    'w-full h-[22px] px-1.5 text-[11px] bg-white border border-[#94A8BF] rounded-[2px] text-[#0F172A] focus:outline-none focus:border-[#0078D7]';
 
   return (
     <div className="bg-white border border-[#C6D1DC] rounded shadow-sm overflow-hidden">
@@ -1391,36 +1731,77 @@ export function ControleViagensScreen({
           )}
         </div>
 
-        {/* Direita: ícones + (Criar Viagem #131) / - (Excluir Pré-Viagem) */}
+        {/* Direita: modo normal (+ Nova Viagem / -) ou modo rascunho clássico (+ / - / ✓ / ✗) */}
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => onNavigate('131')}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-[#F26522] hover:bg-[#D95314] rounded-sm cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Criar Viagem (#131)
-          </button>
-          <button
-            type="button"
-            disabled={!selectedViagem || selectedViagem.status !== 'aberto' || Boolean(selectedCancelLock?.locked) || busy}
-            onClick={() => {
-              if (!selectedViagem) return;
-              if (selectedCancelLock?.locked) {
-                onNotify(selectedCancelLock.reason, 'error');
-                return;
-              }
-              void handleDelete(selectedViagem);
-            }}
-            title={
-              selectedCancelLock?.locked
-                ? selectedCancelLock.reason
-                : 'Excluir Pré-Viagem selecionada'
-            }
-            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold text-red-700 bg-white border border-[#C6D1DC] rounded-sm hover:bg-red-50 disabled:opacity-40 cursor-pointer"
-          >
-            <Ban className="w-3.5 h-3.5" />
-          </button>
+          {isCreatingDraft ? (
+            <>
+              <button
+                type="button"
+                onClick={startNewTripDraft}
+                title="Reiniciar nova viagem em elaboração"
+                className="w-7 h-6 inline-flex items-center justify-center bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#334155] cursor-pointer"
+              >
+                <Plus className="w-4 h-4 stroke-[2.5]" />
+              </button>
+              <button
+                type="button"
+                disabled
+                title="Salve ou cancele a viagem em elaboração"
+                className="w-7 h-6 inline-flex items-center justify-center bg-[#F4F7FA] border border-[#94A8BF] rounded-[2px] text-[#94A3B8] opacity-55 cursor-not-allowed"
+              >
+                <Minus className="w-4 h-4 stroke-[2.5]" />
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleSaveNewTripDraft()}
+                title="Confirmar e salvar viagem em elaboração"
+                className="w-7 h-6 inline-flex items-center justify-center bg-[#E8F5E9] hover:bg-[#C8E6C9] border border-[#66BB6A] rounded-[2px] text-[#2E7D32] disabled:opacity-50 cursor-pointer"
+              >
+                <Check className="w-4 h-4 stroke-[3]" />
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={cancelNewTripDraft}
+                title="Cancelar nova viagem"
+                className="w-7 h-6 inline-flex items-center justify-center bg-[#FFEBEE] hover:bg-[#FFCDD2] border border-[#EF5350] rounded-[2px] text-[#C62828] disabled:opacity-50 cursor-pointer"
+              >
+                <X className="w-4 h-4 stroke-[3]" />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={startNewTripDraft}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-[#F26522] hover:bg-[#D95314] rounded-[2px] cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Nova Viagem
+              </button>
+              <button
+                type="button"
+                disabled={!selectedViagem || selectedViagem.status !== 'aberto' || Boolean(selectedCancelLock?.locked) || busy}
+                onClick={() => {
+                  if (!selectedViagem) return;
+                  if (selectedCancelLock?.locked) {
+                    onNotify(selectedCancelLock.reason, 'error');
+                    return;
+                  }
+                  void handleDelete(selectedViagem);
+                }}
+                title={
+                  selectedCancelLock?.locked
+                    ? selectedCancelLock.reason
+                    : 'Excluir viagem em elaboração selecionada'
+                }
+                className="w-7 h-6 inline-flex items-center justify-center bg-white border border-[#94A8BF] rounded-[2px] text-red-700 hover:bg-red-50 disabled:opacity-40 cursor-pointer"
+              >
+                <Minus className="w-3.5 h-3.5 stroke-[2.5]" />
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -1445,393 +1826,482 @@ export function ControleViagensScreen({
         })}
       </div>
 
-      {/* CONTEÚDO DA ABA 1: PESQUISAR (compacto e direto) */}
+      {/* CONTEÚDO DA ABA 1: PESQUISAR (layout clássico fiel ao print) */}
       {activeTab === 'pesquisar' && (
-        <div className="bg-[#EEF3F8]">
-          {/* Barra principal de filtros enxuta + botão "Mais filtros" */}
-          <div className="p-2 border-b border-[#C6D1DC] bg-[#E6EDF5] space-y-2">
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-12 gap-1.5 items-end">
-              <div className="lg:col-span-2">
-                <label className={labelCls}>Número:</label>
-                <input
-                  value={numero}
-                  onChange={(e) => setNumero(e.target.value)}
-                  className={`${compactInputCls} font-mono`}
-                  placeholder="MDF-..."
-                />
-              </div>
+        <div className="bg-[#DCE6F2]">
+          {/* Faixa "Gerar Transbordo" logo abaixo das abas */}
+          <div className="px-2 py-1 bg-[#CFDCEB] border-b border-[#94A8BF] flex items-center justify-between gap-2">
+            <button
+              type="button"
+              disabled={!selectedViagem || busy}
+              onClick={() => selectedViagem && void handleTransbordo(selectedViagem)}
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-semibold text-[#1E3A5F] hover:bg-white/70 border border-transparent hover:border-[#94A8BF] rounded-[2px] disabled:opacity-45 cursor-pointer"
+            >
+              <GitFork className="w-3.5 h-3.5 text-[#1565C0]" />
+              Gerar Transbordo
+            </button>
+            <span className="text-[10px] text-[#334155] font-mono hidden sm:inline">
+              {filteredViagens.length} registro(s) encontrado(s)
+            </span>
+          </div>
 
-              <div className="lg:col-span-2">
-                <label className={labelCls}>Status:</label>
-                <select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-                  className={compactInputCls}
-                >
-                  <option value="ativas">Ativas</option>
-                  <option value="todas">Todas</option>
-                  <option value="aberto">Em elaboração</option>
-                  <option value="em_viagem">Em trânsito</option>
-                  <option value="encerrado">Finalizada</option>
-                  <option value="cancelado">Cancelada</option>
-                </select>
-              </div>
-
-              <div className="lg:col-span-2 relative">
-                <label className={labelCls}>Tipo de viagem:</label>
-                <div className="flex items-stretch">
-                  <button
-                    type="button"
-                    onClick={openTipoPopup}
-                    className={`${compactInputCls} rounded-r-none text-left truncate flex items-center justify-between gap-1 cursor-pointer ${
-                      tiposViagemSelected.length > 0 ? 'font-semibold text-[#1565C0]' : ''
-                    }`}
-                    title={
-                      tiposViagemSelected.length > 0
-                        ? `Tipos selecionados: ${tiposViagemSelected.join(', ')}`
-                        : 'Selecionar tipos de viagem'
-                    }
-                  >
-                    <span className="truncate">
-                      {tiposViagemSelected.length === 0
-                        ? 'Todos...'
-                        : tiposViagemSelected.join(', ')}
-                    </span>
-                    <ChevronDown className="w-3 h-3 text-slate-600 shrink-0" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTiposViagemSelected([]);
-                      setTipoDraftSelected([]);
-                      setTipoPopupOpen(false);
-                    }}
-                    title="Limpar tipos de viagem"
-                    className="px-1.5 border border-l-0 border-[#B8C5D3] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-sm cursor-pointer flex items-center"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-
-                {tipoPopupOpen && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-30"
-                      onClick={() => setTipoPopupOpen(false)}
+          {/* Painel clássico de Filtros (esquerda) + Opções (direita) */}
+          <div className="p-2 border-b border-[#94A8BF] bg-[#DCE6F2] grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_330px] gap-2">
+            {/* Grupo Filtros: */}
+            <fieldset className="border border-[#94A8BF] bg-[#DCE6F2] px-2 pb-2 pt-1 min-w-0">
+              <legend className="px-1 text-[10px] font-semibold text-[#1E3A5F]">Filtros:</legend>
+              <div className="space-y-1.5">
+                {/* Linha 1: Ano, Número, Tipo docto, Nr. Documento, Período de, até */}
+                <div className="grid grid-cols-2 sm:grid-cols-6 lg:grid-cols-12 gap-1.5">
+                  <div className="lg:col-span-1">
+                    <label className={labelCls}>Ano:</label>
+                    <input value={ano} onChange={(e) => setAno(e.target.value)} className={`${compactInputCls} font-mono`} placeholder="2026" />
+                  </div>
+                  <div className="lg:col-span-2">
+                    <label className={labelCls}>Número:</label>
+                    <input value={numero} onChange={(e) => setNumero(e.target.value)} className={`${compactInputCls} font-mono`} placeholder="" />
+                  </div>
+                  <div className="lg:col-span-2">
+                    <label className={labelCls}>Tipo docto:</label>
+                    <select value={tipoDocto} onChange={(e) => setTipoDocto(e.target.value as typeof tipoDocto)} className={compactInputCls}>
+                      <option value="CT">CT</option>
+                      <option value="MDF-e">MDF-e</option>
+                      <option value="NF-e">NF-e</option>
+                      <option value="CIOT">CIOT</option>
+                    </select>
+                  </div>
+                  <div className="lg:col-span-2">
+                    <label className={labelCls}>Nr. Documento:</label>
+                    <input value={nrDocumento} onChange={(e) => setNrDocumento(e.target.value)} className={`${compactInputCls} font-mono`} />
+                  </div>
+                  <div className="lg:col-span-3">
+                    <label className={labelCls}>Período de:</label>
+                    <input
+                      type={optTipoPeriodo === 'data_hora' ? 'datetime-local' : 'date'}
+                      value={optTipoPeriodo === 'data_hora' ? periodoDe : periodoDe.slice(0, 10)}
+                      onChange={(e) => setPeriodoDe(e.target.value)}
+                      className={`${compactInputCls} font-mono text-[10px]`}
                     />
-                    <div className="absolute left-0 sm:left-auto sm:right-0 top-full mt-0.5 z-40 w-[390px] max-w-[92vw] bg-[#E6EDF5] border-2 border-[#94A8BF] shadow-xl rounded-sm p-2">
-                      <div className="grid grid-cols-[1fr_34px_1fr] gap-1.5 items-stretch">
-                        <div className="flex flex-col">
-                          <span className="text-[10px] font-semibold text-[#232E36] mb-1">
-                            Opções:
-                          </span>
-                          <div className="bg-white border border-[#94A8BF] h-[165px] overflow-y-auto text-[11px] select-none">
-                            {tipoAvailableOptions.length === 0 ? (
-                              <div className="p-2 text-[10px] text-slate-400 italic">
-                                Todas selecionadas
-                              </div>
-                            ) : (
-                              tipoAvailableOptions.map((opt) => {
-                                const active = tipoLeftActive.includes(opt);
-                                return (
-                                  <button
-                                    key={opt}
-                                    type="button"
-                                    onClick={(e) => toggleLeftActive(opt, e.ctrlKey || e.metaKey)}
-                                    onDoubleClick={() => {
-                                      setTipoDraftSelected((prev) =>
-                                        Array.from(new Set([...prev, opt])),
-                                      );
-                                      setTipoLeftActive([]);
-                                    }}
-                                    className={`w-full text-left px-2 py-1 cursor-pointer block ${
-                                      active
-                                        ? 'bg-[#0078D7] text-white font-semibold'
-                                        : 'text-[#1E293B] hover:bg-[#E8F2FC]'
-                                    }`}
-                                  >
-                                    {opt}
-                                  </button>
-                                );
-                              })
-                            )}
-                          </div>
-                        </div>
+                  </div>
+                  <div className="lg:col-span-2">
+                    <label className={labelCls}>até:</label>
+                    <input
+                      type={optTipoPeriodo === 'data_hora' ? 'datetime-local' : 'date'}
+                      value={optTipoPeriodo === 'data_hora' ? periodoAte : periodoAte.slice(0, 10)}
+                      onChange={(e) => setPeriodoAte(e.target.value)}
+                      className={`${compactInputCls} font-mono text-[10px]`}
+                    />
+                  </div>
+                </div>
 
-                        <div className="flex flex-col items-center justify-center gap-1 pt-4">
-                          <button
-                            type="button"
-                            onClick={confirmTiposPopup}
-                            title="Aplicar seleção"
-                            className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-emerald-50 border border-[#94A8BF] rounded-sm text-emerald-700 cursor-pointer"
-                          >
-                            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={moveTiposLeft}
-                            disabled={tipoDraftSelected.length === 0}
-                            title="Remover selecionado(s)"
-                            className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-sm text-[#334155] disabled:opacity-40 cursor-pointer"
-                          >
-                            <ChevronLeft className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={moveTiposRight}
-                            disabled={tipoAvailableOptions.length === 0}
-                            title="Adicionar selecionado(s)"
-                            className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-blue-50 border border-[#94A8BF] rounded-sm text-[#1565C0] disabled:opacity-40 cursor-pointer"
-                          >
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={moveAllTiposLeft}
-                            disabled={tipoDraftSelected.length === 0}
-                            title="Remover todos"
-                            className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-sm text-[#334155] disabled:opacity-40 cursor-pointer"
-                          >
-                            <ChevronsLeft className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={moveAllTiposRight}
-                            disabled={tipoAvailableOptions.length === 0}
-                            title="Adicionar todos"
-                            className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-blue-50 border border-[#94A8BF] rounded-sm text-[#1565C0] disabled:opacity-40 cursor-pointer"
-                          >
-                            <ChevronsRight className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-
-                        <div className="flex flex-col">
-                          <span className="text-[10px] font-semibold text-[#232E36] mb-1">
-                            Filtrar estes:
-                          </span>
-                          <div className="bg-white border border-[#94A8BF] h-[165px] overflow-y-auto text-[11px] select-none">
-                            {tipoDraftSelected.length === 0 ? (
-                              <div className="p-2 text-[10px] text-slate-400 italic">
-                                Todos os tipos
-                              </div>
-                            ) : (
-                              tipoDraftSelected.map((opt) => {
-                                const active = tipoRightActive.includes(opt);
-                                return (
-                                  <button
-                                    key={opt}
-                                    type="button"
-                                    onClick={(e) => toggleRightActive(opt, e.ctrlKey || e.metaKey)}
-                                    onDoubleClick={() => {
-                                      setTipoDraftSelected((prev) =>
-                                        prev.filter((x) => x !== opt),
-                                      );
-                                      setTipoRightActive([]);
-                                    }}
-                                    className={`w-full text-left px-2 py-1 cursor-pointer block ${
-                                      active
-                                        ? 'bg-[#0078D7] text-white font-semibold'
-                                        : 'text-[#1E293B] hover:bg-[#E8F2FC]'
-                                    }`}
-                                  >
-                                    {opt}
-                                  </button>
-                                );
-                              })
-                            )}
-                          </div>
-                        </div>
-                      </div>
+                {/* Linha 2: Filial origem, Filial destino, Filial atual, Status SMP */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
+                  <div>
+                    <label className={labelCls}>Filial origem:</label>
+                    <div className="flex items-stretch">
+                      <select value={filialOrigem} onChange={(e) => setFilialOrigem(e.target.value)} className={`${compactInputCls} rounded-r-none`}>
+                        <option value="">Todos...</option>
+                        {origensUnicas.map((o) => <option key={o} value={o}>{o}</option>)}
+                      </select>
+                      <button type="button" onClick={() => setFilialOrigem('')} title="Limpar" className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"><X className="w-3 h-3" /></button>
                     </div>
-                  </>
-                )}
-              </div>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Filial destino:</label>
+                    <div className="flex items-stretch">
+                      <select value={filialDestino} onChange={(e) => setFilialDestino(e.target.value)} className={`${compactInputCls} rounded-r-none`}>
+                        <option value="">Todos...</option>
+                        {destinosUnicos.map((d) => <option key={d} value={d}>{d}</option>)}
+                      </select>
+                      <button type="button" onClick={() => setFilialDestino('')} title="Limpar" className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"><X className="w-3 h-3" /></button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Filial atual da viagem:</label>
+                    <div className="flex items-stretch">
+                      <select value={filialAtualFilter} onChange={(e) => setFilialAtualFilter(e.target.value)} className={`${compactInputCls} rounded-r-none`}>
+                        <option value="">Todos...</option>
+                        {filiaisUnicas.map((f) => <option key={f} value={f}>{f}</option>)}
+                      </select>
+                      <button type="button" onClick={() => setFilialAtualFilter('')} title="Limpar" className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"><X className="w-3 h-3" /></button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Status SMP:</label>
+                    <div className="flex items-stretch">
+                      <select value={smpFilter} onChange={(e) => setSmpFilter(e.target.value as typeof smpFilter)} className={`${compactInputCls} rounded-r-none`}>
+                        <option value="todas">Todas...</option>
+                        <option value="aprovada">Aprovada (CIOT OK)</option>
+                        <option value="aguardando">Aguardando Monitor.</option>
+                        <option value="pendente">Pendente / N/A</option>
+                        <option value="recusada">Recusada</option>
+                      </select>
+                      <button type="button" onClick={() => setSmpFilter('todas')} title="Limpar" className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"><X className="w-3 h-3" /></button>
+                    </div>
+                  </div>
+                </div>
 
-              <div className="lg:col-span-2">
-                <label className={labelCls}>Veículo:</label>
-                <select
-                  value={veiculoFilter}
-                  onChange={(e) => setVeiculoFilter(e.target.value)}
-                  className={`${compactInputCls} font-mono`}
-                >
-                  <option value="">Todos...</option>
-                  {data.vehicles.map((v) => (
-                    <option key={v.id} value={v.placa}>
-                      {v.placa}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                {/* Linha 3: Município Origem, Município destino, Pagador, Redespachador */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
+                  <div>
+                    <label className={labelCls}>Município Origem:</label>
+                    <div className="flex items-stretch">
+                      <input value={municipioOrigem} onChange={(e) => setMunicipioOrigem(e.target.value)} placeholder="Todos..." className={`${compactInputCls} rounded-r-none`} />
+                      <button type="button" onClick={() => setMunicipioOrigem('')} title="Limpar" className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"><X className="w-3 h-3" /></button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Município destino:</label>
+                    <div className="flex items-stretch">
+                      <input value={municipioDestino} onChange={(e) => setMunicipioDestino(e.target.value)} placeholder="Todos..." className={`${compactInputCls} rounded-r-none`} />
+                      <button type="button" onClick={() => setMunicipioDestino('')} title="Limpar" className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"><X className="w-3 h-3" /></button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Pagador:</label>
+                    <div className="flex items-stretch">
+                      <select value={pagadorFilter} onChange={(e) => setPagadorFilter(e.target.value)} className={`${compactInputCls} rounded-r-none`}>
+                        <option value="">Todos...</option>
+                        {pagadoresUnicos.map((p) => <option key={p} value={p}>{p}</option>)}
+                      </select>
+                      <button type="button" onClick={() => setPagadorFilter('')} title="Limpar" className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"><X className="w-3 h-3" /></button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Redespachador:</label>
+                    <div className="flex items-stretch">
+                      <select value={redespachadorFilter} onChange={(e) => setRedespachadorFilter(e.target.value)} className={`${compactInputCls} rounded-r-none`}>
+                        <option value="">Todos...</option>
+                        {redespachadoresUnicos.map((r) => <option key={r} value={r}>{r}</option>)}
+                      </select>
+                      <button type="button" onClick={() => setRedespachadorFilter('')} title="Limpar" className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"><X className="w-3 h-3" /></button>
+                    </div>
+                  </div>
+                </div>
 
-              <div className="lg:col-span-2">
-                <label className={labelCls}>Motorista:</label>
-                <select
-                  value={motoristaFilter}
-                  onChange={(e) => setMotoristaFilter(e.target.value)}
-                  className={compactInputCls}
-                >
-                  <option value="">Todos...</option>
-                  {data.drivers.map((d) => (
-                    <option key={d.id} value={d.nome}>
-                      {d.nome}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                {/* Linha 4: Rota, Linha, Motorista (span 2) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
+                  <div>
+                    <label className={labelCls}>Rota:</label>
+                    <div className="flex items-stretch">
+                      <select value={rotaFilter} onChange={(e) => setRotaFilter(e.target.value)} className={`${compactInputCls} rounded-r-none`}>
+                        <option value="">Todas...</option>
+                        {rotasUnicas.map((r) => <option key={r} value={r}>{r}</option>)}
+                      </select>
+                      <button type="button" onClick={() => setRotaFilter('')} title="Limpar" className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"><X className="w-3 h-3" /></button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Linha:</label>
+                    <div className="flex items-stretch">
+                      <select value={linhaFilter} onChange={(e) => setLinhaFilter(e.target.value)} className={`${compactInputCls} rounded-r-none`}>
+                        <option value="">Todas...</option>
+                        {linhasUnicas.map((l) => <option key={l} value={l}>{l}</option>)}
+                      </select>
+                      <button type="button" onClick={() => setLinhaFilter('')} title="Limpar" className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"><X className="w-3 h-3" /></button>
+                    </div>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className={labelCls}>Motorista:</label>
+                    <div className="flex items-stretch">
+                      <select value={motoristaFilter} onChange={(e) => setMotoristaFilter(e.target.value)} className={`${compactInputCls} rounded-r-none`}>
+                        <option value="">Todos...</option>
+                        {data.drivers.map((d) => <option key={d.id} value={d.nome}>{d.nome}</option>)}
+                      </select>
+                      <button type="button" onClick={() => setMotoristaFilter('')} title="Limpar" className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"><X className="w-3 h-3" /></button>
+                    </div>
+                  </div>
+                </div>
 
-              <div className="lg:col-span-2 flex items-end justify-end">
-                {(() => {
-                  const extraCount = [
-                    Boolean(nrDocumento.trim()),
-                    Boolean(periodoDe),
-                    Boolean(periodoAte),
-                    Boolean(filialOrigem),
-                    Boolean(filialDestino),
-                    Boolean(municipioOrigem.trim()),
-                    Boolean(municipioDestino.trim()),
-                    smpFilter !== 'todas',
-                    optSomentePreViagem,
-                    optComCiot,
-                    optComTerceiro,
-                    optFiltrarPeriodo !== 'todos',
-                    optMotoristaStatus !== 'todos',
-                    ano !== String(new Date().getFullYear()),
-                  ].filter(Boolean).length;
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => setMoreFiltersOpen((v) => !v)}
-                      className={`w-full h-[26px] px-2 inline-flex items-center justify-center gap-1 text-[11px] font-semibold rounded-sm border cursor-pointer transition-colors ${
-                        moreFiltersOpen || extraCount > 0
-                          ? 'bg-[#FFF3EB] border-[#F26522] text-[#B8450D]'
-                          : 'bg-white border-[#B8C5D3] text-[#232E36] hover:bg-slate-50'
-                      }`}
-                    >
-                      <SlidersHorizontal className="w-3 h-3 shrink-0" />
-                      <span>Mais filtros</span>
-                      {extraCount > 0 && (
-                        <span className="px-1 rounded-sm bg-[#F26522] text-white text-[9px] font-bold">
-                          {extraCount}
+                {/* Linha 5: Veículo, Status, Tipos de viagem (span 2) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
+                  <div>
+                    <label className={labelCls}>Veículo:</label>
+                    <div className="flex items-stretch">
+                      <select value={veiculoFilter} onChange={(e) => setVeiculoFilter(e.target.value)} className={`${compactInputCls} rounded-r-none font-mono`}>
+                        <option value="">Todos...</option>
+                        {data.vehicles.map((v) => <option key={v.id} value={v.placa}>{v.placa}</option>)}
+                      </select>
+                      <button type="button" onClick={() => setVeiculoFilter('')} title="Limpar" className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"><X className="w-3 h-3" /></button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Status:</label>
+                    <div className="flex items-stretch">
+                      <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)} className={`${compactInputCls} rounded-r-none`}>
+                        <option value="ativas">Ativas...</option>
+                        <option value="todas">Todas...</option>
+                        <option value="aberto">Em elaboração</option>
+                        <option value="em_viagem">Em trânsito</option>
+                        <option value="encerrado">Finalizada</option>
+                        <option value="cancelado">Cancelada</option>
+                      </select>
+                      <button type="button" onClick={() => setStatusFilter('todas')} title="Mostrar todas" className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"><X className="w-3 h-3" /></button>
+                    </div>
+                  </div>
+                  <div className="sm:col-span-2 relative">
+                    <label className={labelCls}>Tipos de viagem:</label>
+                    <div className="flex items-stretch">
+                      <button
+                        type="button"
+                        onClick={openTipoPopup}
+                        className={`${compactInputCls} rounded-r-none text-left truncate flex items-center justify-between gap-1 cursor-pointer ${
+                          tiposViagemSelected.length > 0 ? 'font-semibold text-[#1565C0]' : ''
+                        }`}
+                        title={tiposViagemSelected.length > 0 ? `Tipos selecionados: ${tiposViagemSelected.join(', ')}` : 'Selecionar tipos de viagem'}
+                      >
+                        <span className="truncate">
+                          {tiposViagemSelected.length === 0 ? 'Todos...' : tiposViagemSelected.join(', ')}
                         </span>
-                      )}
-                      {moreFiltersOpen ? (
-                        <ChevronUp className="w-3 h-3 shrink-0" />
-                      ) : (
-                        <ChevronDown className="w-3 h-3 shrink-0" />
-                      )}
-                    </button>
-                  );
-                })()}
-              </div>
-            </div>
+                        <ChevronDown className="w-3 h-3 text-slate-600 shrink-0" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTiposViagemSelected([]);
+                          setTipoDraftSelected([]);
+                          setTipoPopupOpen(false);
+                        }}
+                        title="Limpar tipos de viagem"
+                        className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
 
-            {moreFiltersOpen && (
-              <div className="pt-2 border-t border-[#C6D1DC] grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-1.5 text-[11px]">
-                <div>
-                  <label className={labelCls}>Ano:</label>
-                  <input value={ano} onChange={(e) => setAno(e.target.value)} className={`${compactInputCls} font-mono`} placeholder="2026" />
+                    {tipoPopupOpen && (
+                      <>
+                        <div className="fixed inset-0 z-30" onClick={() => setTipoPopupOpen(false)} />
+                        <div className="absolute left-0 sm:left-auto sm:right-0 top-full mt-0.5 z-40 w-[390px] max-w-[92vw] bg-[#E6EDF5] border-2 border-[#94A8BF] shadow-xl rounded-[2px] p-2">
+                          <div className="grid grid-cols-[1fr_34px_1fr] gap-1.5 items-stretch">
+                            <div className="flex flex-col">
+                              <span className="text-[10px] font-semibold text-[#232E36] mb-1">Opções:</span>
+                              <div className="bg-white border border-[#94A8BF] h-[165px] overflow-y-auto text-[11px] select-none">
+                                {tipoAvailableOptions.length === 0 ? (
+                                  <div className="p-2 text-[10px] text-slate-400 italic">Todas selecionadas</div>
+                                ) : (
+                                  tipoAvailableOptions.map((opt) => {
+                                    const active = tipoLeftActive.includes(opt);
+                                    return (
+                                      <button
+                                        key={opt}
+                                        type="button"
+                                        onClick={(e) => toggleLeftActive(opt, e.ctrlKey || e.metaKey)}
+                                        onDoubleClick={() => {
+                                          setTipoDraftSelected((prev) => Array.from(new Set([...prev, opt])));
+                                          setTipoLeftActive([]);
+                                        }}
+                                        className={`w-full text-left px-2 py-1 cursor-pointer block ${active ? 'bg-[#0078D7] text-white font-semibold' : 'text-[#1E293B] hover:bg-[#E8F2FC]'}`}
+                                      >
+                                        {opt}
+                                      </button>
+                                    );
+                                  })
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-col items-center justify-center gap-1 pt-4">
+                              <button type="button" onClick={confirmTiposPopup} title="Aplicar seleção" className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-emerald-50 border border-[#94A8BF] rounded-[2px] text-emerald-700 cursor-pointer"><Check className="w-3.5 h-3.5 stroke-[2.5]" /></button>
+                              <button type="button" onClick={moveTiposLeft} disabled={tipoDraftSelected.length === 0} title="Remover selecionado(s)" className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#334155] disabled:opacity-40 cursor-pointer"><ChevronLeft className="w-3.5 h-3.5" /></button>
+                              <button type="button" onClick={moveTiposRight} disabled={tipoAvailableOptions.length === 0} title="Adicionar selecionado(s)" className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-blue-50 border border-[#94A8BF] rounded-[2px] text-[#1565C0] disabled:opacity-40 cursor-pointer"><ChevronRight className="w-3.5 h-3.5" /></button>
+                              <button type="button" onClick={moveAllTiposLeft} disabled={tipoDraftSelected.length === 0} title="Remover todos" className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#334155] disabled:opacity-40 cursor-pointer"><ChevronsLeft className="w-3.5 h-3.5" /></button>
+                              <button type="button" onClick={moveAllTiposRight} disabled={tipoAvailableOptions.length === 0} title="Adicionar todos" className="w-7 h-6 flex items-center justify-center bg-[#F4F7FA] hover:bg-blue-50 border border-[#94A8BF] rounded-[2px] text-[#1565C0] disabled:opacity-40 cursor-pointer"><ChevronsRight className="w-3.5 h-3.5" /></button>
+                            </div>
+
+                            <div className="flex flex-col">
+                              <span className="text-[10px] font-semibold text-[#232E36] mb-1">Filtrar estes:</span>
+                              <div className="bg-white border border-[#94A8BF] h-[165px] overflow-y-auto text-[11px] select-none">
+                                {tipoDraftSelected.length === 0 ? (
+                                  <div className="p-2 text-[10px] text-slate-400 italic">Todos os tipos</div>
+                                ) : (
+                                  tipoDraftSelected.map((opt) => {
+                                    const active = tipoRightActive.includes(opt);
+                                    return (
+                                      <button
+                                        key={opt}
+                                        type="button"
+                                        onClick={(e) => toggleRightActive(opt, e.ctrlKey || e.metaKey)}
+                                        onDoubleClick={() => {
+                                          setTipoDraftSelected((prev) => prev.filter((x) => x !== opt));
+                                          setTipoRightActive([]);
+                                        }}
+                                        className={`w-full text-left px-2 py-1 cursor-pointer block ${active ? 'bg-[#0078D7] text-white font-semibold' : 'text-[#1E293B] hover:bg-[#E8F2FC]'}`}
+                                      >
+                                        {opt}
+                                      </button>
+                                    );
+                                  })
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <label className={labelCls}>Tipo docto:</label>
-                  <select value={tipoDocto} onChange={(e) => setTipoDocto(e.target.value as typeof tipoDocto)} className={compactInputCls}>
-                    <option value="CT">CT / Minuta</option>
-                    <option value="MDF-e">MDF-e</option>
-                    <option value="NF-e">NF-e</option>
-                    <option value="CIOT">CIOT</option>
-                  </select>
+
+                {/* Linha 6: Usuário de inclusão, Tipo Participante, Participante (span 2) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
+                  <div>
+                    <label className={labelCls}>Usuário de inclusão:</label>
+                    <div className="flex items-stretch">
+                      <select value={usuarioFilter} onChange={(e) => setUsuarioFilter(e.target.value)} className={`${compactInputCls} rounded-r-none`}>
+                        <option value="">Todos...</option>
+                        {usuariosUnicos.map((u) => <option key={u} value={u}>{u}</option>)}
+                      </select>
+                      <button type="button" onClick={() => setUsuarioFilter('')} title="Limpar" className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"><X className="w-3 h-3" /></button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Tipo Participante:</label>
+                    <div className="flex items-stretch">
+                      <select value={tipoParticipanteFilter} onChange={(e) => setTipoParticipanteFilter(e.target.value)} className={`${compactInputCls} rounded-r-none`}>
+                        <option value="">Todos...</option>
+                        <option value="remetente">Remetente</option>
+                        <option value="destinatario">Destinatário</option>
+                      </select>
+                      <button type="button" onClick={() => setTipoParticipanteFilter('')} title="Limpar" className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"><X className="w-3 h-3" /></button>
+                    </div>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className={labelCls}>Participante:</label>
+                    <div className="flex items-stretch">
+                      <select value={participanteFilter} onChange={(e) => setParticipanteFilter(e.target.value)} className={`${compactInputCls} rounded-r-none`}>
+                        <option value="">Todos...</option>
+                        {participantesUnicos.map((p) => <option key={p} value={p}>{p}</option>)}
+                      </select>
+                      <button type="button" onClick={() => setParticipanteFilter('')} title="Limpar" className="px-1 border border-l-0 border-[#94A8BF] bg-[#E8EEF5] hover:bg-red-50 text-[#1565C0] hover:text-red-600 rounded-r-[2px] cursor-pointer flex items-center"><X className="w-3 h-3" /></button>
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <label className={labelCls}>Nr. Documento:</label>
-                  <input value={nrDocumento} onChange={(e) => setNrDocumento(e.target.value)} className={`${compactInputCls} font-mono`} />
-                </div>
-                <div>
-                  <label className={labelCls}>Período de:</label>
-                  <input type="date" value={periodoDe} onChange={(e) => setPeriodoDe(e.target.value)} className={`${compactInputCls} font-mono`} />
-                </div>
-                <div>
-                  <label className={labelCls}>até:</label>
-                  <input type="date" value={periodoAte} onChange={(e) => setPeriodoAte(e.target.value)} className={`${compactInputCls} font-mono`} />
-                </div>
-                <div>
-                  <label className={labelCls}>Status SMP:</label>
-                  <select value={smpFilter} onChange={(e) => setSmpFilter(e.target.value as typeof smpFilter)} className={compactInputCls}>
-                    <option value="todas">Todas...</option>
-                    <option value="aprovada">Aprovada (CIOT OK)</option>
-                    <option value="aguardando">Aguardando Monitor.</option>
-                    <option value="pendente">Pendente / N/A</option>
-                    <option value="recusada">Recusada</option>
-                  </select>
-                </div>
-                <div>
-                  <label className={labelCls}>Filial origem:</label>
-                  <select value={filialOrigem} onChange={(e) => setFilialOrigem(e.target.value)} className={compactInputCls}>
-                    <option value="">Todas...</option>
-                    {origensUnicas.map((o) => <option key={o} value={o}>{o}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className={labelCls}>Filial destino:</label>
-                  <select value={filialDestino} onChange={(e) => setFilialDestino(e.target.value)} className={compactInputCls}>
-                    <option value="">Todas...</option>
-                    {destinosUnicos.map((d) => <option key={d} value={d}>{d}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className={labelCls}>Munic. Origem:</label>
-                  <input value={municipioOrigem} onChange={(e) => setMunicipioOrigem(e.target.value)} placeholder="Todos..." className={compactInputCls} />
-                </div>
-                <div>
-                  <label className={labelCls}>Munic. Destino:</label>
-                  <input value={municipioDestino} onChange={(e) => setMunicipioDestino(e.target.value)} placeholder="Todos..." className={compactInputCls} />
-                </div>
-                <div className="col-span-2 flex flex-wrap items-end gap-x-3 gap-y-1 pb-1">
+              </div>
+            </fieldset>
+
+            {/* Grupo Opções (direita) */}
+            <fieldset className="border border-[#94A8BF] bg-[#DCE6F2] px-2.5 pb-2 pt-1 text-[10px] text-[#1E293B] space-y-2">
+              <legend className="px-1 text-[10px] font-semibold text-[#1E3A5F]">Opções</legend>
+
+              {/* Viagens checkboxes */}
+              <div className="grid grid-cols-[54px_1fr] gap-1 items-start pb-1.5 border-b border-[#B8C5D3]">
+                <span className="font-medium text-[#1E3A5F] pt-0.5">Viagens:</span>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-2 gap-y-1">
                   <label className="inline-flex items-center gap-1 cursor-pointer">
-                    <input type="checkbox" checked={optSomentePreViagem} onChange={(e) => setOptSomentePreViagem(e.target.checked)} className="accent-[#F26522]" />
-                    Em elaboração
+                    <input type="checkbox" checked={optBloqueadas} onChange={(e) => setOptBloqueadas(e.target.checked)} className="accent-[#0078D7]" />
+                    Bloqueadas
                   </label>
                   <label className="inline-flex items-center gap-1 cursor-pointer">
-                    <input type="checkbox" checked={optComCiot} onChange={(e) => setOptComCiot(e.target.checked)} className="accent-[#F26522]" />
+                    <input type="checkbox" checked={optSomentePreViagem} onChange={(e) => setOptSomentePreViagem(e.target.checked)} className="accent-[#0078D7]" />
+                    Pré-Viagem
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="checkbox" checked={optClienteEpp} onChange={(e) => setOptClienteEpp(e.target.checked)} className="accent-[#0078D7]" />
+                    Cliente EPP
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="checkbox" checked={optTransbordadas} onChange={(e) => setOptTransbordadas(e.target.checked)} className="accent-[#0078D7]" />
+                    Transbordadas
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="checkbox" checked={optTransbordo} onChange={(e) => setOptTransbordo(e.target.checked)} className="accent-[#0078D7]" />
+                    Transbordo
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="checkbox" checked={optComCiot} onChange={(e) => setOptComCiot(e.target.checked)} className="accent-[#0078D7]" />
                     Com CIOT
                   </label>
-                  <label className="inline-flex items-center gap-1 cursor-pointer">
-                    <input type="checkbox" checked={optComTerceiro} onChange={(e) => setOptComTerceiro(e.target.checked)} className="accent-[#F26522]" />
-                    Terceiro
-                  </label>
-                </div>
-                <div className="col-span-2 sm:col-span-4 lg:col-span-6 pt-1 border-t border-[#D2DCE8] flex flex-wrap items-center justify-between gap-2 text-[10px]">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span className="font-semibold text-slate-600">Período:</span>
-                    <label className="inline-flex items-center gap-1 cursor-pointer">
-                      <input type="radio" name="fp" checked={optFiltrarPeriodo === 'todos'} onChange={() => setOptFiltrarPeriodo('todos')} className="accent-[#1565C0]" />
-                      Todas datas
-                    </label>
-                    <label className="inline-flex items-center gap-1 cursor-pointer">
-                      <input type="radio" name="fp" checked={optFiltrarPeriodo === 'saida'} onChange={() => setOptFiltrarPeriodo('saida')} className="accent-[#1565C0]" />
-                      Previsão Partida
-                    </label>
-                    <label className="inline-flex items-center gap-1 cursor-pointer">
-                      <input type="radio" name="fp" checked={optFiltrarPeriodo === 'inclusao'} onChange={() => setOptFiltrarPeriodo('inclusao')} className="accent-[#1565C0]" />
-                      Inclusão
-                    </label>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span className="font-semibold text-slate-600">Motorista:</span>
-                    <label className="inline-flex items-center gap-1 cursor-pointer">
-                      <input type="radio" name="fm" checked={optMotoristaStatus === 'todos'} onChange={() => setOptMotoristaStatus('todos')} className="accent-[#1565C0]" />
-                      Todos
-                    </label>
-                    <label className="inline-flex items-center gap-1 cursor-pointer">
-                      <input type="radio" name="fm" checked={optMotoristaStatus === 'ativo'} onChange={() => setOptMotoristaStatus('ativo')} className="accent-[#1565C0]" />
-                      Liberado
-                    </label>
-                    <label className="inline-flex items-center gap-1 cursor-pointer">
-                      <input type="radio" name="fm" checked={optMotoristaStatus === 'em_viagem'} onChange={() => setOptMotoristaStatus('em_viagem')} className="accent-[#1565C0]" />
-                      Em viagem
-                    </label>
-                  </div>
                 </div>
               </div>
-            )}
+
+              {/* Tipo Período */}
+              <div className="flex flex-wrap items-center gap-3 pb-1.5 border-b border-[#B8C5D3]">
+                <span className="font-medium text-[#1E3A5F]">Tipo Período:</span>
+                <label className="inline-flex items-center gap-1 cursor-pointer">
+                  <input type="radio" name="tp_mode" checked={optTipoPeriodo === 'data_hora'} onChange={() => setOptTipoPeriodo('data_hora')} className="accent-[#0078D7]" />
+                  Data / Hora
+                </label>
+                <label className="inline-flex items-center gap-1 cursor-pointer">
+                  <input type="radio" name="tp_mode" checked={optTipoPeriodo === 'apenas_data'} onChange={() => setOptTipoPeriodo('apenas_data')} className="accent-[#0078D7]" />
+                  Apenas data
+                </label>
+              </div>
+
+              {/* Filtrar Período */}
+              <div className="space-y-1 pb-1.5 border-b border-[#B8C5D3]">
+                <div className="font-medium text-[#1E3A5F]">Filtrar Período:</div>
+                <div className="grid grid-cols-2 gap-x-2 gap-y-1">
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="radio" name="fp" checked={optFiltrarPeriodo === 'prev_fim'} onChange={() => setOptFiltrarPeriodo('prev_fim')} className="accent-[#0078D7]" />
+                    Previsão Fim
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="radio" name="fp" checked={optFiltrarPeriodo === 'prev_chegada_parada'} onChange={() => setOptFiltrarPeriodo('prev_chegada_parada')} className="accent-[#0078D7]" />
+                    Prev. Chegada Parada
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="radio" name="fp" checked={optFiltrarPeriodo === 'prev_partida'} onChange={() => setOptFiltrarPeriodo('prev_partida')} className="accent-[#0078D7]" />
+                    Prev. Partida Viagem
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="radio" name="fp" checked={optFiltrarPeriodo === 'fim_efetivo'} onChange={() => setOptFiltrarPeriodo('fim_efetivo')} className="accent-[#0078D7]" />
+                    Fim Efetivo
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="radio" name="fp" checked={optFiltrarPeriodo === 'inclusao'} onChange={() => setOptFiltrarPeriodo('inclusao')} className="accent-[#0078D7]" />
+                    Inclusão da Viagem
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="radio" name="fp" checked={optFiltrarPeriodo === 'inicio_efetivo'} onChange={() => setOptFiltrarPeriodo('inicio_efetivo')} className="accent-[#0078D7]" />
+                    Início Efetivo
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="radio" name="fp" checked={optFiltrarPeriodo === 'ultima_partida'} onChange={() => setOptFiltrarPeriodo('ultima_partida')} className="accent-[#0078D7]" />
+                    Última Partida
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="radio" name="fp" checked={optFiltrarPeriodo === 'todos'} onChange={() => setOptFiltrarPeriodo('todos')} className="accent-[#0078D7]" />
+                    Todos períodos
+                  </label>
+                </div>
+              </div>
+
+              {/* Filtrar usuário */}
+              <div className="flex flex-wrap items-center gap-3 pb-1.5 border-b border-[#B8C5D3]">
+                <span className="font-medium text-[#1E3A5F]">Filtrar usuário:</span>
+                <label className="inline-flex items-center gap-1 cursor-pointer">
+                  <input type="radio" name="fu" checked={optFiltrarUsuario === 'inclusao'} onChange={() => setOptFiltrarUsuario('inclusao')} className="accent-[#0078D7]" />
+                  Inclusão
+                </label>
+                <label className="inline-flex items-center gap-1 cursor-pointer">
+                  <input type="radio" name="fu" checked={optFiltrarUsuario === 'alteracao'} onChange={() => setOptFiltrarUsuario('alteracao')} className="accent-[#0078D7]" />
+                  Alteração
+                </label>
+              </div>
+
+              {/* Filtrar motorista */}
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="font-medium text-[#1E3A5F]">Filtrar motorista:</span>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="radio" name="fm" checked={optMotoristaStatus === 'liberado'} onChange={() => setOptMotoristaStatus('liberado')} className="accent-[#0078D7]" />
+                    Liberado
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="radio" name="fm" checked={optMotoristaStatus === 'bloqueado'} onChange={() => setOptMotoristaStatus('bloqueado')} className="accent-[#0078D7]" />
+                    Bloqueado
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="radio" name="fm" checked={optMotoristaStatus === 'todos'} onChange={() => setOptMotoristaStatus('todos')} className="accent-[#0078D7]" />
+                    Todos
+                  </label>
+                </div>
+                <label className="inline-flex items-center gap-1 cursor-pointer pl-[88px]">
+                  <input type="radio" name="fm" checked={optMotoristaStatus === 'risco_nao_apurado'} onChange={() => setOptMotoristaStatus('risco_nao_apurado')} className="accent-[#0078D7]" />
+                  Risco não Apurado / Desatualizado
+                </label>
+              </div>
+            </fieldset>
           </div>
 
           {/* Grade enxuta e legível de 7 colunas (cabe sem rolagem horizontal) */}
@@ -1877,9 +2347,9 @@ export function ControleViagensScreen({
                             Mostrar todas ({data.manifestos.length})
                           </button>
                         )}
-                        <button type="button" onClick={() => setNewOpen(true)} className={btnPrimaryCls}>
+                        <button type="button" onClick={startNewTripDraft} className={btnPrimaryCls}>
                           <Plus className="w-3.5 h-3.5" />
-                          Montar nova viagem
+                          Nova Viagem
                         </button>
                       </div>
                     </td>
@@ -2176,9 +2646,16 @@ export function ControleViagensScreen({
       {/* ABA 2: VIAGEM (Dados da Viagem + Dados do Fechamento + Relação de Carregamento) */}
       {activeTab === 'viagem' && (
         <div className="bg-[#DCE6F2] text-[#1E293B]">
-          {!selectedViagem ? (
-            <div className="m-4 bg-white border border-[#C6D1DC] rounded p-8 text-center text-xs text-slate-500">
-              Selecione uma viagem na aba <strong>Pesquisar</strong> para visualizar todos os dados e documentos.
+          {isCreatingDraft ? (
+            <NovaViagemClassicForm
+              data={data}
+              draft={draft}
+              onChangeDraft={(patch) => setDraft((prev) => ({ ...prev, ...patch }))}
+              onNotify={onNotify}
+            />
+          ) : !selectedViagem ? (
+            <div className="m-4 bg-white border border-[#94A8BF] p-8 text-center text-xs text-slate-600">
+              Selecione uma viagem na aba <strong>Pesquisar</strong> ou clique em <strong>+ Nova Viagem</strong> para criar uma viagem em elaboração.
             </div>
           ) : (() => {
             const meta = viagemMetaMap[selectedViagem.id] ?? {};
@@ -2204,7 +2681,11 @@ export function ControleViagensScreen({
                         <Printer className="w-3 h-3" /> Imprimir MDF-e
                       </button>
                       <button type="button" onClick={() => setDocsModalId(selectedViagem.id)} className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#1565C0] bg-white border border-[#B8C5D3] rounded-sm hover:border-[#1565C0] cursor-pointer">
-                        <Layers className="w-3 h-3" /> Incluir / Gerenciar Docs
+                        {selectedViagem.status === 'aberto' ? (
+                          <><Layers className="w-3 h-3" /> Incluir / Gerenciar Docs</>
+                        ) : (
+                          <><Lock className="w-3 h-3 text-amber-700" /> Ver Documentos</>
+                        )}
                       </button>
                       {selectedViagem.status === 'aberto' && !selectedStartLock?.locked && (
                         <button type="button" onClick={() => setKmModal({ manifesto: selectedViagem, mode: 'iniciar' })} className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-[#F26522] hover:bg-[#D95314] rounded-sm cursor-pointer">
@@ -2642,14 +3123,25 @@ export function ControleViagensScreen({
                       <span className="text-[11px] font-bold text-[#1565C0] inline-flex items-center gap-1">
                         <ChevronDown className="w-3.5 h-3.5" /> Relação de Carregamento:
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setDocsModalId(selectedViagem.id)}
-                        title="Incluir ou remover CT-e / Coletas"
-                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-white border border-[#B8C5D3] rounded-sm text-[#1565C0] hover:bg-blue-50 cursor-pointer"
-                      >
-                        <Plus className="w-3 h-3" /> Incluir / Gerenciar
-                      </button>
+                      {selectedViagem.status === 'aberto' ? (
+                        <button
+                          type="button"
+                          onClick={() => setDocsModalId(selectedViagem.id)}
+                          title="Incluir ou remover CT-e / Coletas"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-white border border-[#B8C5D3] rounded-sm text-[#1565C0] hover:bg-blue-50 cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" /> Incluir / Gerenciar
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setDocsModalId(selectedViagem.id)}
+                          title="Viagem em trânsito ou encerrada — inclusão de novos documentos bloqueada"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-amber-50 border border-amber-300 rounded-sm text-amber-900 hover:bg-amber-100 cursor-pointer"
+                        >
+                          <Lock className="w-3 h-3" /> Ver Documentos (Bloqueado)
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setPrintManifesto(selectedViagem)}
@@ -2704,15 +3196,21 @@ export function ControleViagensScreen({
                           <tr>
                             <td colSpan={12} className="py-10 px-4 text-center text-xs text-slate-500">
                               Nenhum documento ou coleta vinculado a esta viagem ({selectedViagem.veiculoPlaca}).
-                              <div className="mt-2">
-                                <button
-                                  type="button"
-                                  onClick={() => setDocsModalId(selectedViagem.id)}
-                                  className={btnSecondaryCls}
-                                >
-                                  <Plus className="w-3.5 h-3.5" /> Incluir CT-e ou Coleta
-                                </button>
-                              </div>
+                              {selectedViagem.status === 'aberto' ? (
+                                <div className="mt-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setDocsModalId(selectedViagem.id)}
+                                    className={btnSecondaryCls}
+                                  >
+                                    <Plus className="w-3.5 h-3.5" /> Incluir CT-e ou Coleta
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="mt-2 inline-flex items-center gap-1 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 px-2 py-1 rounded">
+                                  <Lock className="w-3 h-3" /> Inclusão bloqueada (viagem {selectedViagem.status === 'em_viagem' ? 'em trânsito' : 'encerrada/cancelada'})
+                                </div>
+                              )}
                             </td>
                           </tr>
                         ) : (
@@ -3051,151 +3549,140 @@ export function ControleViagensScreen({
         </div>
       )}
 
-      {/* Rodapé de Legenda em 2 linhas (fiel à imagem do Controle de Viagens) */}
-      <div className="bg-[#E6EDF5] border-t border-[#B8C5D3] px-3 py-2 space-y-1 text-[10px] text-[#334155]">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      {/* Novas abas clássicas */}
+      {activeTab === 'carregamento' && (
+        <CarregamentoTab
+          viagem={selectedViagem}
+          vehicle={selectedVehicle}
+          docs={selectedDocs}
+          coletas={selectedColetas}
+          conferencias={data.conferenciasVolumes}
+          onOpenDocsModal={() => selectedViagem && setDocsModalId(selectedViagem.id)}
+          onNavigate={onNavigate}
+        />
+      )}
+
+      {activeTab === 'plano_riscos' && (
+        <PlanoRiscosTab
+          viagem={selectedViagem}
+          extra={selectedViagem ? extrasMap[selectedViagem.id] ?? {} : {}}
+          defaultSeguradora={data.workspace?.seguradoraPadrao}
+          defaultApolice={data.workspace?.apolicePadrao}
+          onSave={(patch) =>
+            selectedViagem &&
+            updateExtra(selectedViagem.id, patch, 'Plano de riscos salvo.')
+          }
+        />
+      )}
+
+      {activeTab === 'checklist' && (
+        <ChecklistTab
+          viagem={selectedViagem}
+          extra={selectedViagem ? extrasMap[selectedViagem.id] ?? {} : {}}
+          operatorName={operatorName}
+          onSave={(patch) =>
+            selectedViagem &&
+            updateExtra(selectedViagem.id, patch, 'Check-list salvo.')
+          }
+        />
+      )}
+
+      {activeTab === 'recursos' && (
+        <RecursosTab
+          viagem={selectedViagem}
+          vehicle={selectedVehicle}
+          placa2={selectedViagem ? viagemMetaMap[selectedViagem.id]?.placa2 : undefined}
+          placa3={selectedViagem ? viagemMetaMap[selectedViagem.id]?.placa3 : undefined}
+          placa4={selectedViagem ? viagemMetaMap[selectedViagem.id]?.placa4 : undefined}
+          extra={selectedViagem ? extrasMap[selectedViagem.id] ?? {} : {}}
+          data={data}
+          onSave={(patch) =>
+            selectedViagem &&
+            updateExtra(selectedViagem.id, patch, 'Recursos da viagem salvos.')
+          }
+          onNavigate={onNavigate}
+        />
+      )}
+
+      {activeTab === 'contratos_frete' && (
+        <ContratosFreteTab
+          viagem={selectedViagem}
+          extra={selectedViagem ? extrasMap[selectedViagem.id] ?? {} : {}}
+          onSave={(patch) =>
+            selectedViagem &&
+            updateExtra(selectedViagem.id, patch, 'Dados do contrato de frete salvos.')
+          }
+          onUpdateCiotFrete={handleUpdateCiotFrete}
+          onNavigate={onNavigate}
+        />
+      )}
+
+      {activeTab === 'detalhes' && (
+        <DetalhesTab
+          viagem={selectedViagem}
+          extra={selectedViagem ? extrasMap[selectedViagem.id] ?? {} : {}}
+          onSave={(patch) =>
+            selectedViagem &&
+            updateExtra(selectedViagem.id, patch, 'Detalhes da viagem salvos.')
+          }
+        />
+      )}
+
+      {activeTab === 'campo_cliente' && (
+        <CampoClienteTab
+          viagem={selectedViagem}
+          extra={selectedViagem ? extrasMap[selectedViagem.id] ?? {} : {}}
+          onSave={(patch) =>
+            selectedViagem &&
+            updateExtra(selectedViagem.id, patch, 'Campos do cliente salvos.')
+          }
+        />
+      )}
+
+      {/* Rodapé de Legenda Clássico (12 itens fiéis ao print) */}
+      <div className="bg-[#DCE6F2] border-t border-[#94A8BF] px-2.5 py-1.5 text-[10px] text-[#1E293B]">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="inline-flex items-center gap-1">
-            <FileEdit className="w-3.5 h-3.5 text-amber-600" /> Em elaboração
+            <FileEdit className="w-3.5 h-3.5 text-[#1565C0]" /> Elaboração
           </span>
           <span className="inline-flex items-center gap-1">
-            <Truck className="w-3.5 h-3.5 text-[#1565C0]" /> Em trânsito
+            <FilePlus2 className="w-3.5 h-3.5 text-[#0284C7]" /> Elab. na Filial
           </span>
           <span className="inline-flex items-center gap-1">
-            <ClipboardCheck className="w-3.5 h-3.5 text-[#C2410C]" /> Aguardando finalização
+            <Puzzle className="w-3.5 h-3.5 text-[#0D9488]" /> Pré-Viagem
           </span>
           <span className="inline-flex items-center gap-1">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Finalizada
+            <Truck className="w-3.5 h-3.5 text-[#DC2626]" /> Em Trânsito
           </span>
           <span className="inline-flex items-center gap-1">
-            <Ban className="w-3.5 h-3.5 text-red-600" /> Cancelada
+            <Ban className="w-3.5 h-3.5 text-[#B91C1C]" /> Cancelada
           </span>
           <span className="inline-flex items-center gap-1">
-            <AlertCircle className="w-3.5 h-3.5 text-amber-600" /> Pendente
+            <AlertTriangle className="w-3.5 h-3.5 text-[#D97706]" /> Pendente
           </span>
           <span className="inline-flex items-center gap-1">
-            <Lock className="w-3.5 h-3.5 text-slate-500" /> Bloqueada
+            <Hourglass className="w-3.5 h-3.5 text-[#C2410C]" /> Ag. Finalização
           </span>
-          <span className="ml-auto font-mono text-slate-500">
+          <span className="inline-flex items-center gap-1">
+            <CheckCircle2 className="w-3.5 h-3.5 text-[#15803D]" /> Finalizada
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <GitFork className="w-3.5 h-3.5 text-[#DC2626]" /> Finaliz. por Transbordo
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <AlertCircle className="w-3.5 h-3.5 text-[#B91C1C]" /> Finaliz. com Restrição
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <Lock className="w-3.5 h-3.5 text-[#CA8A04]" /> Bloqueada
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <Globe className="w-3.5 h-3.5 text-[#0284C7]" /> Ag.Sefaz
+          </span>
+          <span className="ml-auto font-mono text-slate-600">
             Exibindo {filteredViagens.length} de {data.manifestos.length} viagem(ns)
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-[#CFD9E5] pt-1">
-          <span className="font-bold text-[#232E36]">SMP:</span>
-          <span className="inline-flex items-center gap-1">
-            <Clock className="w-3.5 h-3.5 text-amber-500" /> Aguardando Monitoramento
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Aprovada (CIOT OK)
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <Ban className="w-3.5 h-3.5 text-red-600" /> Recusada
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <Download className="w-3.5 h-3.5 text-[#1565C0]" /> Manifestando
-          </span>
-        </div>
       </div>
-
-      {/* Modal: Montar Nova Viagem */}
-      <ModalShell
-        open={newOpen}
-        title="Montar Nova Viagem"
-        subtitle="Tela #130 · Viagem montada aparece imediatamente em Pré-Viagem ou Em Trânsito"
-        onClose={() => setNewOpen(false)}
-        maxWidth="max-w-2xl"
-      >
-        <form onSubmit={handleCreateViagem} className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Filial / Cidade Origem" required>
-              <input required value={nOrigem} onChange={(e) => setNOrigem(e.target.value)} className={inputCls} />
-            </Field>
-            <Field label="Filial / Cidade Destino" required>
-              <input required value={nDestino} onChange={(e) => setNDestino(e.target.value)} className={inputCls} />
-            </Field>
-            <Field label="Placa do Veículo" required>
-              <input
-                required
-                list="viagens-placas"
-                value={nPlaca}
-                onChange={(e) => setNPlaca(e.target.value.toUpperCase())}
-                placeholder="BRA2E19"
-                className={`${inputCls} font-mono uppercase`}
-              />
-              <datalist id="viagens-placas">
-                {data.vehicles.map((v) => <option key={v.id} value={v.placa}>{v.modelo}</option>)}
-              </datalist>
-            </Field>
-            <Field label="Motorista" required>
-              <input
-                required
-                list="viagens-motoristas"
-                value={nMotorista}
-                onChange={(e) => setNMotorista(e.target.value)}
-                placeholder="Nome do condutor"
-                className={inputCls}
-              />
-              <datalist id="viagens-motoristas">
-                {data.drivers.map((d) => <option key={d.id} value={d.nome} />)}
-              </datalist>
-            </Field>
-            <Field label="Data de Saída">
-              <input type="date" value={nSaida} onChange={(e) => setNSaida(e.target.value)} className={inputCls} />
-            </Field>
-            <Field label="Status inicial">
-              <select value={nStatusInicial} onChange={(e) => setNStatusInicial(e.target.value as 'aberto' | 'em_viagem')} className={inputCls}>
-                <option value="aberto">Em elaboração</option>
-                <option value="em_viagem">Em trânsito</option>
-              </select>
-            </Field>
-            <Field label="CIOT (aprova SMP automaticamente)">
-              <input value={nCiot} onChange={(e) => setNCiot(e.target.value)} placeholder="Opcional" className={`${inputCls} font-mono`} />
-            </Field>
-            <Field label="Frete Terceiro (R$)">
-              <input type="number" step="0.01" min="0" value={nFreteTerceiro} onChange={(e) => setNFreteTerceiro(e.target.value)} className={`${inputCls} font-mono`} />
-            </Field>
-          </div>
-
-          <div className="border-t border-[#E2E8F0] pt-2">
-            <div className="text-[11px] font-bold text-[#232E36] mb-1.5">
-              Vincular Minutas / CT-es ({nMinutaIds.length} selecionada(s))
-            </div>
-            {availableMinutas.length === 0 ? (
-              <div className="text-xs text-slate-500 p-3 border border-dashed border-[#CBD5E1] rounded">
-                Nenhuma minuta ativa disponível — você pode montar a viagem vazia em Pré-Viagem.
-              </div>
-            ) : (
-              <div className="max-h-40 overflow-y-auto border border-[#CBD5E1] rounded divide-y divide-[#EEF1F4]">
-                {availableMinutas.map((min) => (
-                  <label key={min.id} className="flex items-center justify-between px-3 py-1.5 text-xs hover:bg-orange-50/50 cursor-pointer">
-                    <span className="flex items-center gap-2 min-w-0">
-                      <input
-                        type="checkbox"
-                        checked={nMinutaIds.includes(min.id)}
-                        onChange={() =>
-                          setNMinutaIds((prev) =>
-                            prev.includes(min.id) ? prev.filter((x) => x !== min.id) : [...prev, min.id],
-                          )
-                        }
-                        className="accent-[#F26522]"
-                      />
-                      <span className="font-mono font-bold text-[#1565C0]">{min.numero}</span>
-                      <span className="truncate">{min.origem} → {min.destino}</span>
-                    </span>
-                    <span className="font-mono text-slate-500 shrink-0">{formatKg(min.pesoKg)}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
-            <button type="button" onClick={() => setNewOpen(false)} className={btnSecondaryCls}>Cancelar</button>
-            <button type="submit" disabled={busy} className={btnPrimaryCls}>
-              {busy ? 'Montando...' : 'Salvar Viagem'}
-            </button>
-          </div>
-        </form>
-      </ModalShell>
 
       <ManifestoPrintModal
         open={Boolean(printManifesto)}

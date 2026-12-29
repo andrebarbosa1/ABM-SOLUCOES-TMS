@@ -1,19 +1,29 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
+  Check,
   CheckCircle2,
+  Clock,
+  CopyCheck,
   Download,
   Edit3,
+  Eraser,
   Eye,
+  FilePlus2,
+  Filter,
   Lock,
+  LogOut,
   MapPin,
-  Plus,
+  RefreshCw,
   RotateCcw,
   Search,
+  Settings,
   Smartphone,
   Trash2,
   Truck,
-  X,
+  Undo2,
+  Bell,
+  AlertCircle,
+  ChevronDown,
 } from 'lucide-react';
 import {
   MINUTA_STATUS_META,
@@ -40,20 +50,69 @@ import {
   EstornoOcorrenciaModal,
   isDriverOccurrence,
 } from '../EstornoOcorrenciaModal';
+import { resolveFilialFields, useFilial } from '../FilialContext';
 import {
-  EmptyState,
   Field,
   ModalShell,
-  PageHeader,
-  Panel,
   StatusText,
   btnPrimaryCls,
   btnSecondaryCls,
   inputCls,
 } from '../UiPrimitives';
 
-type OccFilter = 'todas' | 'pendentes' | 'resolvidas' | 'estornadas';
-type OriginFilter = 'todas' | 'motorista' | 'interno';
+type AcaoPendencia = '' | 'reentregar' | 'devolver' | 'liberar';
+type ActiveTab = 'resolvidas' | 'aguardando';
+
+interface PendenciaMeta {
+  acao?: AcaoPendencia;
+  definidoEm?: string;
+  definidoPor?: string;
+  concluidoEm?: string;
+}
+
+const ACAO_META: Record<Exclude<AcaoPendencia, ''>, { label: string; badgeCls: string }> = {
+  reentregar: { label: '(Re)Entregar', badgeCls: 'bg-[#E0F4F7] text-[#155E75] border-[#52A5B5]' },
+  devolver: { label: 'Devolver', badgeCls: 'bg-[#FDECEE] text-[#9F1239] border-[#EC4C56]' },
+  liberar: { label: 'Liberar', badgeCls: 'bg-[#E6F4FC] text-[#0C4A6E] border-[#2196D9]' },
+};
+
+const fieldCls =
+  'w-full h-[22px] px-1.5 text-[11px] bg-white border border-[#94A8BF] rounded-[1px] text-[#0F172A] focus:outline-none focus:border-[#2196D9]';
+const labelCls = 'block text-[10px] text-[#1E3A5F] leading-tight mb-0.5 truncate';
+
+function toDateMs(val: unknown): number | null {
+  if (!val) return null;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+  if (typeof val === 'string') {
+    const t = Date.parse(val);
+    return Number.isNaN(t) ? null : t;
+  }
+  if (typeof val === 'object') {
+    const obj = val as { toMillis?: () => number; seconds?: number };
+    if (typeof obj.toMillis === 'function') return obj.toMillis();
+    if (typeof obj.seconds === 'number') return obj.seconds * 1000;
+  }
+  return null;
+}
+
+function diffDays(startMs: number | null, endMs: number | null): string {
+  if (!startMs || !endMs) return '';
+  const days = Math.max(0, Math.floor((endMs - startMs) / 86400000));
+  return String(days);
+}
+
+function formatShortDateTime(val?: string | null): string {
+  if (!val) return '';
+  const t = Date.parse(val);
+  if (Number.isNaN(t)) return val;
+  return new Date(t).toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 export function OcorrenciasScreen({
   uid,
@@ -70,6 +129,55 @@ export function OcorrenciasScreen({
   canEditDelivered?: boolean;
   operatorName?: string;
 }) {
+  const { filiais: ctxFiliais, activeFilial } = useFilial();
+  const storageKey = `tms_pendencias_meta_${uid}`;
+  const [metaMap, setMetaMap] = useState<Record<string, PendenciaMeta>>({});
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, PendenciaMeta>;
+        if (parsed && typeof parsed === 'object') setMetaMap(parsed);
+      }
+    } catch {
+      // ignora erro de leitura local
+    }
+  }, [storageKey]);
+
+  const updateMetaLocal = (occId: string, patch: Partial<PendenciaMeta>) => {
+    setMetaMap((prev) => {
+      const next = { ...prev, [occId]: { ...(prev[occId] ?? {}), ...patch } };
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // ignora quota cheia
+      }
+      return next;
+    });
+  };
+
+  // Tabs & Selection
+  const [activeTab, setActiveTab] = useState<ActiveTab>('aguardando');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+
+  // Filters matching classic screenshot
+  const [fCliente, setFCliente] = useState('');
+  const [fFilial, setFFilial] = useState('');
+  const [fOcorrencia, setFOcorrencia] = useState('');
+  const [fNumero, setFNumero] = useState('');
+  const [fPedido, setFPedido] = useState('');
+  const [fAberturaDe, setFAberturaDe] = useState('');
+  const [fAberturaAte, setFAberturaAte] = useState('');
+  const [fEmissaoDe, setFEmissaoDe] = useState('');
+  const [fEmissaoAte, setFEmissaoAte] = useState('');
+  const [fSolucao, setFSolucao] = useState('');
+  const [fSomenteAberto, setFSomenteAberto] = useState(true);
+  const [fAcaoBanner, setFAcaoBanner] = useState<AcaoPendencia>('');
+  const [showEstornadas, setShowEstornadas] = useState(false);
+
+  // Modals
   const [modalOpen, setModalOpen] = useState(false);
   const [minutaSearch, setMinutaSearch] = useState('');
   const [minutaId, setMinutaId] = useState('');
@@ -77,11 +185,6 @@ export function OcorrenciasScreen({
   const [descricao, setDescricao] = useState('');
   const [responsavel, setResponsavel] = useState('');
   const [saving, setSaving] = useState(false);
-
-  const [filter, setFilter] = useState<OccFilter>('todas');
-  const [originFilter, setOriginFilter] = useState<OriginFilter>('todas');
-  const [codeFilter, setCodeFilter] = useState('todos');
-  const [search, setSearch] = useState('');
 
   const [detailOcc, setDetailOcc] = useState<Ocorrencia | null>(null);
   const [resolving, setResolving] = useState<Ocorrencia | null>(null);
@@ -111,56 +214,158 @@ export function OcorrenciasScreen({
     return map;
   }, [data.manifestos]);
 
-  const counts = useMemo(() => {
-    const pendentes = data.ocorrencias.filter((o) => isOcorrenciaAtiva(o.status)).length;
-    const motoristaAtivas = data.ocorrencias.filter(
-      (o) => isOcorrenciaAtiva(o.status) && isDriverOccurrence(o),
-    ).length;
-    const resolvidas = data.ocorrencias.filter((o) => o.status === 'resolvida').length;
-    const estornadas = data.ocorrencias.filter((o) => o.status === 'estornada').length;
-    return {
-      todas: data.ocorrencias.length,
-      pendentes,
-      motoristaAtivas,
-      resolvidas,
-      estornadas,
-    };
-  }, [data.ocorrencias]);
+  const clientesUnicos = useMemo(() => {
+    const set = new Set<string>();
+    data.ocorrencias.forEach((o) => {
+      const min = minutaById.get(o.minutaId);
+      const name = min?.destinatario || o.clienteNome || '';
+      if (name) set.add(name);
+    });
+    return Array.from(set).sort();
+  }, [data.ocorrencias, minutaById]);
+
+  const filiaisUnicas = useMemo(() => {
+    const set = new Set<string>();
+    if (data.workspace?.companyName) set.add(data.workspace.companyName);
+    data.minutas.forEach((m) => {
+      if (m.origem) set.add(m.origem);
+    });
+    return Array.from(set).sort();
+  }, [data.minutas, data.workspace?.companyName]);
+
+  const kpiCounts = useMemo(() => {
+    let aguardando = 0;
+    let reentregar = 0;
+    let devolver = 0;
+    let liberar = 0;
+    let resolvidas = 0;
+    let estornadas = 0;
+
+    data.ocorrencias.forEach((oc) => {
+      if (oc.status === 'estornada') {
+        estornadas += 1;
+        return;
+      }
+      if (oc.status === 'resolvida') {
+        resolvidas += 1;
+        return;
+      }
+      if (isOcorrenciaAtiva(oc.status)) {
+        aguardando += 1;
+        const acao = metaMap[oc.id]?.acao ?? '';
+        if (acao === 'reentregar') reentregar += 1;
+        if (acao === 'devolver') devolver += 1;
+        if (acao === 'liberar') liberar += 1;
+      }
+    });
+
+    return { aguardando, reentregar, devolver, liberar, resolvidas, estornadas };
+  }, [data.ocorrencias, metaMap]);
+
+  const clearFilters = () => {
+    setFCliente('');
+    setFFilial('');
+    setFOcorrencia('');
+    setFNumero('');
+    setFPedido('');
+    setFAberturaDe('');
+    setFAberturaAte('');
+    setFEmissaoDe('');
+    setFEmissaoAte('');
+    setFSolucao('');
+    setFAcaoBanner('');
+    setFSomenteAberto(activeTab === 'aguardando');
+    setShowEstornadas(false);
+  };
 
   const filteredOccs = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return data.ocorrencias.filter((o) => {
-      if (filter === 'pendentes' && !isOcorrenciaAtiva(o.status)) return false;
-      if (filter === 'resolvidas' && o.status !== 'resolvida') return false;
-      if (filter === 'estornadas' && o.status !== 'estornada') return false;
+    const numQ = fNumero.trim().toLowerCase();
+    const pedQ = fPedido.trim().toLowerCase();
+    const abDe = fAberturaDe ? Date.parse(fAberturaDe) : null;
+    const abAte = fAberturaAte ? Date.parse(fAberturaAte) + 60000 : null;
+    const emDe = fEmissaoDe ? Date.parse(`${fEmissaoDe}T00:00:00`) : null;
+    const emAte = fEmissaoAte ? Date.parse(`${fEmissaoAte}T23:59:59`) : null;
 
-      const isDrv = isDriverOccurrence(o);
-      if (originFilter === 'motorista' && !isDrv) return false;
-      if (originFilter === 'interno' && isDrv) return false;
+    return data.ocorrencias.filter((oc) => {
+      if (oc.status === 'estornada' && !showEstornadas) return false;
 
-      if (codeFilter !== 'todos' && o.codigo !== codeFilter) return false;
+      if (activeTab === 'resolvidas') {
+        if (fSomenteAberto && oc.status !== 'resolvida' && !showEstornadas) {
+          return false;
+        }
+        if (oc.status !== 'resolvida' && !(showEstornadas && oc.status === 'estornada')) {
+          return false;
+        }
+      } else {
+        if (fSomenteAberto) {
+          if (!isOcorrenciaAtiva(oc.status) && !(showEstornadas && oc.status === 'estornada')) {
+            return false;
+          }
+        } else {
+          if (oc.status === 'resolvida') return false;
+        }
+      }
 
-      if (!q) return true;
-      const min = minutaById.get(o.minutaId);
-      const hay = [
-        o.minutaNumero,
-        o.codigo,
-        o.motivo,
-        o.descricao,
-        o.responsavel ?? '',
-        o.resolucao ?? '',
-        o.estornadaMotivo ?? '',
-        o.estornadaPor ?? '',
-        min?.remetente ?? '',
-        min?.destinatario ?? '',
-        min?.destino ?? '',
-        min?.numeroNfe ?? '',
-      ]
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(q);
+      const meta = metaMap[oc.id] ?? {};
+      const acao = meta.acao ?? '';
+      if (fAcaoBanner && acao !== fAcaoBanner) return false;
+      if (fSolucao && acao !== fSolucao) return false;
+
+      const min = minutaById.get(oc.minutaId);
+      const cli = min?.destinatario || oc.clienteNome || '';
+      if (fCliente && cli !== fCliente) return false;
+
+      if (fFilial && min?.origem !== fFilial && data.workspace?.companyName !== fFilial) {
+        return false;
+      }
+
+      if (fOcorrencia && oc.codigo !== fOcorrencia) return false;
+
+      if (numQ) {
+        const matchNum = `${oc.minutaNumero} ${min?.numeroNfe ?? ''} ${oc.codigo}`.toLowerCase();
+        if (!matchNum.includes(numQ)) return false;
+      }
+
+      if (pedQ) {
+        const matchPed = `${min?.coletaNumero ?? ''} ${oc.descricao} ${min?.observacoes ?? ''}`.toLowerCase();
+        if (!matchPed.includes(pedQ)) return false;
+      }
+
+      const createdMs = toDateMs(oc.createdAt);
+      if (abDe && (!createdMs || createdMs < abDe)) return false;
+      if (abAte && (!createdMs || createdMs > abAte)) return false;
+
+      const minCreatedMs = toDateMs(min?.createdAt ?? oc.createdAt);
+      if (emDe && (!minCreatedMs || minCreatedMs < emDe)) return false;
+      if (emAte && (!minCreatedMs || minCreatedMs > emAte)) return false;
+
+      return true;
     });
-  }, [data.ocorrencias, filter, originFilter, codeFilter, search, minutaById]);
+  }, [
+    data.ocorrencias,
+    data.workspace?.companyName,
+    activeTab,
+    showEstornadas,
+    fSomenteAberto,
+    fAcaoBanner,
+    fSolucao,
+    fCliente,
+    fFilial,
+    fOcorrencia,
+    fNumero,
+    fPedido,
+    fAberturaDe,
+    fAberturaAte,
+    fEmissaoDe,
+    fEmissaoAte,
+    metaMap,
+    minutaById,
+  ]);
+
+  const selectedOcc = useMemo(
+    () => filteredOccs.find((o) => o.id === selectedId) ?? data.ocorrencias.find((o) => o.id === selectedId) ?? null,
+    [filteredOccs, data.ocorrencias, selectedId],
+  );
 
   const selectableMinutas = useMemo(() => {
     const q = minutaSearch.trim().toLowerCase();
@@ -172,62 +377,87 @@ export function OcorrenciasScreen({
     );
   }, [data.minutas, minutaSearch]);
 
-  const hasActiveFilters =
-    filter !== 'todas' || originFilter !== 'todas' || codeFilter !== 'todos' || search.trim() !== '';
-
-  const clearFilters = () => {
-    setFilter('todas');
-    setOriginFilter('todas');
-    setCodeFilter('todos');
-    setSearch('');
+  const handleSetAcao = (oc: Ocorrencia, acao: Exclude<AcaoPendencia, ''>) => {
+    updateMetaLocal(oc.id, {
+      acao,
+      definidoEm: new Date().toISOString(),
+      definidoPor: autorNome,
+    });
+    const label = ACAO_META[acao].label;
+    onNotify(`Pendência ${oc.minutaNumero} definida para "${label}".`);
   };
 
   const handleExportCsv = () => {
     exportToCsv(
-      'ocorrencias_entrega.csv',
-      ['Minuta', 'Cliente', 'Destino', 'Codigo', 'Motivo', 'Origem', 'Descricao', 'Responsavel', 'Status', 'Resolucao', 'Estorno', 'Data'],
+      'gestao_pendencias.csv',
+      [
+        'Ação Pendência',
+        'Sit.',
+        'Motivo Solução',
+        'Pendência',
+        'Definido Em',
+        'Número',
+        'Definido Por',
+        'Responsável',
+        'Dias Até Definição',
+        'Dias Até Concluir',
+        'Cliente',
+      ],
       filteredOccs.map((oc) => {
+        const meta = metaMap[oc.id] ?? {};
         const min = minutaById.get(oc.minutaId);
+        const createdMs = toDateMs(oc.createdAt);
+        const defMs = meta.definidoEm ? Date.parse(meta.definidoEm) : null;
+        const concMs = meta.concluidoEm ? Date.parse(meta.concluidoEm) : null;
         return [
-          oc.minutaNumero,
-          min?.destinatario ?? oc.clienteNome ?? '',
-          min?.destino ?? '',
-          oc.codigo,
-          oc.motivo,
-          isDriverOccurrence(oc) ? 'App Motorista' : 'Interno',
-          oc.descricao,
-          oc.responsavel ?? '',
+          meta.acao ? ACAO_META[meta.acao].label : '',
           OCORRENCIA_STATUS_META[oc.status].label,
           oc.resolucao ?? '',
-          oc.status === 'estornada'
-            ? `${oc.estornadaPor ?? ''} - ${oc.estornadaMotivo ?? ''}`
-            : '',
-          formatTimestampBR(oc.createdAt),
+          `${oc.codigo} - ${oc.motivo}`,
+          formatShortDateTime(meta.definidoEm),
+          oc.minutaNumero,
+          meta.definidoPor ?? '',
+          oc.responsavel ?? '',
+          diffDays(createdMs, defMs),
+          diffDays(createdMs, concMs),
+          min?.destinatario ?? oc.clienteNome ?? '',
         ];
       }),
     );
+    onNotify('Planilha de pendências exportada.');
+  };
+
+  const handleOpenCreate = () => {
+    if (!minutaId) {
+      const first = data.minutas.find(
+        (m) => m.status !== 'cancelada' && (m.status !== 'entregue' || canEditDelivered),
+      );
+      if (first) setMinutaId(first.id);
+    }
+    setMinutaSearch('');
+    setModalOpen(true);
   };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     const target = data.minutas.find((m) => m.id === minutaId);
     if (!target) {
-      onNotify('Selecione uma minuta válida para registrar a ocorrência.', 'error');
+      onNotify('Selecione uma minuta válida para registrar a pendência.', 'error');
       return;
     }
     if (target.status === 'cancelada') {
-      onNotify('Não é possível registrar ocorrência em documento cancelado.', 'error');
+      onNotify('Não é possível registrar pendência em documento cancelado.', 'error');
       return;
     }
     if (target.status === 'entregue' && !canEditDelivered) {
       onNotify('Documento entregue protegido. Somente equipe autorizada (Admin / Gerência) pode alterar.', 'error');
       return;
     }
-    const ocMeta =
-      OCORRENCIA_CODIGOS.find((o) => o.codigo === codigo) ?? OCORRENCIA_CODIGOS[1];
+    const ocMeta = OCORRENCIA_CODIGOS.find((o) => o.codigo === codigo) ?? OCORRENCIA_CODIGOS[1];
     setSaving(true);
     try {
-      await createRecord('ocorrencias', generateDocId('OC'), uid, {
+      const occId = generateDocId('OC');
+      await createRecord('ocorrencias', occId, uid, {
         minutaId: target.id,
         minutaNumero: target.numero,
         codigo: ocMeta.codigo,
@@ -238,6 +468,9 @@ export function OcorrenciasScreen({
         status: 'aberta',
         clienteNome: clampStr(target.destinatario || '', 140),
         origem: 'interno',
+        ...(target.filialId && target.filialNome
+          ? { filialId: target.filialId, filialNome: target.filialNome }
+          : resolveFilialFields(activeFilial, ctxFiliais)),
       });
 
       if (target.status !== 'entregue') {
@@ -253,10 +486,12 @@ export function OcorrenciasScreen({
       setMinutaSearch('');
       setDescricao('');
       setResponsavel('');
+      setActiveTab('aguardando');
+      setSelectedId(occId);
       await onRefresh();
-      onNotify(`Ocorrência ${ocMeta.codigo} registrada na minuta ${target.numero}.`);
+      onNotify(`Pendência / Ocorrência ${ocMeta.codigo} registrada na minuta ${target.numero}.`);
     } catch (err) {
-      onNotify(formatFirestoreErrorMessage(err, 'Erro ao registrar ocorrência.'), 'error');
+      onNotify(formatFirestoreErrorMessage(err, 'Erro ao registrar pendência.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -271,14 +506,21 @@ export function OcorrenciasScreen({
         status: 'resolvida',
         resolucao: clampStr(resolucao, 500),
       });
+      const existing = metaMap[resolving.id] ?? {};
+      const nowIso = new Date().toISOString();
+      updateMetaLocal(resolving.id, {
+        definidoEm: existing.definidoEm || nowIso,
+        definidoPor: existing.definidoPor || autorNome,
+        concluidoEm: nowIso,
+      });
       const minNum = resolving.minutaNumero;
       if (detailOcc?.id === resolving.id) setDetailOcc(null);
       setResolving(null);
       setResolucao('');
       await onRefresh();
-      onNotify(`Ocorrência da minuta ${minNum} resolvida.`);
+      onNotify(`Pendência da minuta ${minNum} concluída.`);
     } catch (err) {
-      onNotify(formatFirestoreErrorMessage(err, 'Falha ao resolver ocorrência.'), 'error');
+      onNotify(formatFirestoreErrorMessage(err, 'Falha ao concluir pendência.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -362,9 +604,33 @@ export function OcorrenciasScreen({
     }
   };
 
-  const estornoMinuta = estornoTarget
-    ? minutaById.get(estornoTarget.oc.minutaId) ?? null
-    : null;
+  const handleReabrir = (oc: Ocorrencia) => {
+    void updateRecord('ocorrencias', oc.id, {
+      status: 'em_tratativa',
+      etapaCrm: 'em_analise',
+    })
+      .then(() => {
+        void onRefresh();
+        onNotify(`Pendência ${oc.minutaNumero} reaberta.`);
+      })
+      .catch((err) =>
+        onNotify(formatFirestoreErrorMessage(err, 'Erro ao reabrir pendência.'), 'error'),
+      );
+  };
+
+  const handleDelete = (oc: Ocorrencia) => {
+    void deleteRecord('ocorrencias', oc.id)
+      .then(() => {
+        if (selectedId === oc.id) setSelectedId(null);
+        void onRefresh();
+        onNotify('Pendência excluída.');
+      })
+      .catch((err) =>
+        onNotify(formatFirestoreErrorMessage(err, 'Erro ao excluir pendência.'), 'error'),
+      );
+  };
+
+  const estornoMinuta = estornoTarget ? minutaById.get(estornoTarget.oc.minutaId) ?? null : null;
   const estornoHasOtherActive = estornoTarget
     ? data.ocorrencias.some(
         (o) =>
@@ -378,451 +644,672 @@ export function OcorrenciasScreen({
   const detailManifesto = detailOcc ? manifestoByMinutaId.get(detailOcc.minutaId) ?? null : null;
 
   return (
-    <div className="space-y-3">
-      <PageHeader
-        code="510"
-        moduleName="SAC"
-        title="Ocorrências de Entrega"
-        description="Gestão, tratativa, correção e estorno com auditoria das anomalias vinculadas às minutas."
-        actions={
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              disabled={filteredOccs.length === 0}
-              className={btnSecondaryCls}
-            >
-              <Download className="w-3.5 h-3.5" />
-              Exportar CSV
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (!minutaId) {
-                  const first = data.minutas.find(
-                    (m) => m.status !== 'cancelada' && (m.status !== 'entregue' || canEditDelivered),
-                  );
-                  if (first) setMinutaId(first.id);
-                }
-                setMinutaSearch('');
-                setModalOpen(true);
-              }}
-              disabled={data.minutas.length === 0}
-              className={btnPrimaryCls}
-            >
-              <Plus className="w-4 h-4" />
-              Registrar ocorrência
-            </button>
-          </div>
-        }
-      />
+    <div className="bg-[#DCE6F2] border border-[#7F9DB9] rounded-[2px] shadow-sm overflow-hidden text-[#0F172A]">
+      {/* Barra de título clássica */}
+      <div className="bg-gradient-to-b from-[#E6EEF8] to-[#CBD9EC] border-b border-[#8FA5BF] px-2.5 py-1 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <span className="w-4 h-4 rounded-full bg-[#D93848] text-white text-[10px] font-black inline-flex items-center justify-center leading-none">
+            b
+          </span>
+          <span className="text-[11px] font-semibold text-[#1E3A5F]">
+            Gestão de Pendências ::{' '}
+            {activeFilial && !activeFilial.isTodas
+              ? activeFilial.nome
+              : 'Todas as Filiais'}
+          </span>
+        </div>
+        {!canEditDelivered && (
+          <span className="inline-flex items-center gap-1 text-[10px] text-amber-900 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-[2px]">
+            <Lock className="w-3 h-3" />
+            Estorno/correção restrito a Admin / Gerência
+          </span>
+        )}
+      </div>
 
-      {/* Resumo rápido (KPIs clicáveis) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+      {/* Barra de ferramentas superior */}
+      <div className="bg-[#C9D8EC] border-b border-[#8FA5BF] px-2 py-1 flex flex-wrap items-center gap-1 relative">
+        <button
+          type="button"
+          onClick={() => void onRefresh()}
+          title="Atualizar pendências"
+          className="p-1 bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#7A4E1D] cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5 rotate-180" />
+        </button>
+        <button
+          type="button"
+          onClick={() => void onRefresh()}
+          title="Pesquisar / Atualizar"
+          className="p-1 bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#1565C0] cursor-pointer"
+        >
+          <Search className="w-3.5 h-3.5" />
+        </button>
         <button
           type="button"
           onClick={clearFilters}
-          className="bg-white border border-[#CBD5E1] hover:border-[#232E36] rounded-lg px-3.5 py-2.5 text-left transition-colors cursor-pointer"
+          title="Limpar filtros"
+          className="p-1 bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#B45309] cursor-pointer"
         >
-          <div className="text-[11px] font-semibold text-slate-500">Total de Ocorrências</div>
-          <div className="mt-1 flex items-end justify-between">
-            <span className="text-2xl font-black font-mono tabular-nums text-[#232E36] leading-none">
-              {counts.todas}
-            </span>
-            <AlertTriangle className="w-4 h-4 text-slate-400" />
-          </div>
+          <Filter className="w-3.5 h-3.5" />
         </button>
-
         <button
           type="button"
-          onClick={() => {
-            setFilter('pendentes');
-            setOriginFilter('todas');
-          }}
-          className={`bg-white border rounded-lg px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
-            filter === 'pendentes' && originFilter === 'todas'
-              ? 'border-amber-500 ring-1 ring-amber-400 bg-amber-50/30'
-              : 'border-[#CBD5E1] hover:border-amber-400'
-          }`}
+          onClick={handleOpenCreate}
+          disabled={data.minutas.length === 0}
+          title="Registrar nova pendência / ocorrência"
+          className="p-1 bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#1D4ED8] disabled:opacity-40 cursor-pointer"
         >
-          <div className="text-[11px] font-semibold text-amber-800">Pendentes de Tratativa</div>
-          <div className="mt-1 flex items-end justify-between">
-            <span className="text-2xl font-black font-mono tabular-nums text-amber-700 leading-none">
-              {counts.pendentes}
-            </span>
-            <AlertTriangle className="w-4 h-4 text-amber-600" />
-          </div>
+          <FilePlus2 className="w-3.5 h-3.5" />
         </button>
-
         <button
           type="button"
-          onClick={() => {
-            setFilter('pendentes');
-            setOriginFilter('motorista');
-          }}
-          className={`bg-white border rounded-lg px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
-            originFilter === 'motorista'
-              ? 'border-[#F26522] ring-1 ring-[#F26522] bg-orange-50/40'
-              : 'border-[#CBD5E1] hover:border-[#F26522]'
-          }`}
+          onClick={() =>
+            onNotify(`${kpiCounts.aguardando} pendência(s) aguardando solução no momento.`)
+          }
+          title="Resumo de alertas"
+          className="p-1 bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#D97706] cursor-pointer"
         >
-          <div className="text-[11px] font-semibold text-[#C2410C]">Abertas pelo Motorista</div>
-          <div className="mt-1 flex items-end justify-between">
-            <span className="text-2xl font-black font-mono tabular-nums text-[#F26522] leading-none">
-              {counts.motoristaAtivas}
-            </span>
-            <Smartphone className="w-4 h-4 text-[#F26522]" />
-          </div>
+          <Bell className="w-3.5 h-3.5" />
         </button>
-
         <button
           type="button"
-          onClick={() => {
-            setFilter('resolvidas');
-            setOriginFilter('todas');
-          }}
-          className={`bg-white border rounded-lg px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
-            filter === 'resolvidas'
-              ? 'border-emerald-500 ring-1 ring-emerald-400 bg-emerald-50/30'
-              : 'border-[#CBD5E1] hover:border-emerald-400'
-          }`}
+          onClick={handleExportCsv}
+          disabled={filteredOccs.length === 0}
+          title="Exportar CSV"
+          className="p-1 bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#334155] disabled:opacity-40 cursor-pointer"
         >
-          <div className="text-[11px] font-semibold text-emerald-800">
-            Resolvidas <span className="text-slate-400 font-normal">· {counts.estornadas} estornadas</span>
-          </div>
-          <div className="mt-1 flex items-end justify-between">
-            <span className="text-2xl font-black font-mono tabular-nums text-emerald-700 leading-none">
-              {counts.resolvidas}
-            </span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-          </div>
+          <Settings className="w-3.5 h-3.5" />
         </button>
-      </div>
 
-      {/* Barra de filtros e busca */}
-      <div className="bg-white border border-[#CBD5E1] rounded-lg p-3 space-y-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              { id: 'todas', label: 'Todas', count: counts.todas },
-              { id: 'pendentes', label: 'Pendentes', count: counts.pendentes },
-              { id: 'resolvidas', label: 'Resolvidas', count: counts.resolvidas },
-              { id: 'estornadas', label: 'Estornadas', count: counts.estornadas },
-            ] as Array<{ id: OccFilter; label: string; count: number }>
-          ).map((tab) => {
-            const active = filter === tab.id;
-            return (
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setOptionsOpen((v) => !v)}
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-[#1E293B] bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] cursor-pointer"
+          >
+            Opções <ChevronDown className="w-3 h-3" />
+          </button>
+          {optionsOpen && (
+            <div className="absolute left-0 top-full mt-0.5 z-30 w-48 bg-white border border-[#7F9DB9] shadow-md rounded-[2px] py-1 text-[11px]">
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => setFilter(tab.id)}
-                className={`px-3 py-1.5 text-xs font-semibold border rounded transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#232E36] text-white border-[#232E36]'
-                    : 'bg-[#F8FAFC] text-[#232E36] border-[#CBD5E1] hover:bg-slate-100'
-                }`}
+                onClick={() => {
+                  setOptionsOpen(false);
+                  handleOpenCreate();
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-[#EBF3FB] flex items-center gap-2 cursor-pointer"
               >
-                {tab.label} ({tab.count})
+                <FilePlus2 className="w-3.5 h-3.5 text-[#1D4ED8]" /> Nova Pendência
               </button>
-            );
-          })}
-          {!canEditDelivered && (
-            <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded">
-              <Lock className="w-3 h-3" />
-              Estorno/correção restrito a Admin / Gerência
-            </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setOptionsOpen(false);
+                  handleExportCsv();
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-[#EBF3FB] flex items-center gap-2 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-700" /> Exportar CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOptionsOpen(false);
+                  setShowEstornadas((v) => !v);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-[#EBF3FB] flex items-center gap-2 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-orange-700" />
+                {showEstornadas ? 'Ocultar estornadas' : `Exibir estornadas (${kpiCounts.estornadas})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOptionsOpen(false);
+                  clearFilters();
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-[#EBF3FB] flex items-center gap-2 cursor-pointer border-t border-slate-200 mt-0.5 pt-1.5"
+              >
+                <Eraser className="w-3.5 h-3.5 text-slate-600" /> Limpar filtros
+              </button>
+            </div>
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-          <div className="relative sm:col-span-6">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar minuta, NF-e, cliente, destino, motivo ou responsável..."
-              className={`${inputCls} pl-8`}
-            />
-          </div>
-          <div className="sm:col-span-2">
-            <select
-              value={originFilter}
-              onChange={(e) => setOriginFilter(e.target.value as OriginFilter)}
-              className={inputCls}
-            >
-              <option value="todas">Todas origens</option>
-              <option value="motorista">App Motorista</option>
-              <option value="interno">Interno / SAC</option>
-            </select>
-          </div>
-          <div className="sm:col-span-3">
-            <select
-              value={codeFilter}
-              onChange={(e) => setCodeFilter(e.target.value)}
-              className={inputCls}
-            >
-              <option value="todos">Todos os códigos</option>
-              {OCORRENCIA_CODIGOS.map((oc) => (
-                <option key={oc.codigo} value={oc.codigo}>
-                  {oc.codigo} — {oc.motivo}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="sm:col-span-1 flex items-center">
-            {hasActiveFilters ? (
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="w-full h-full min-h-[34px] inline-flex items-center justify-center gap-1 px-2 text-[11px] font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 border border-[#CBD5E1] rounded cursor-pointer"
-                title="Limpar filtros"
-              >
-                <X className="w-3.5 h-3.5" />
-                Limpar
-              </button>
-            ) : (
-              <span className="text-[11px] font-mono text-slate-500 w-full text-center">
-                {filteredOccs.length} reg.
-              </span>
-            )}
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={() => void onRefresh()}
+          className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold text-[#1E3A5F] bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] cursor-pointer"
+        >
+          <RefreshCw className="w-3 h-3" /> Atualizar
+        </button>
       </div>
 
-      <Panel>
-        {filteredOccs.length === 0 ? (
-          <EmptyState
-            title="Nenhuma ocorrência encontrada"
-            description={
-              data.minutas.length === 0
-                ? 'Emita uma minuta na tela 001 antes de registrar chamados de ocorrência.'
-                : hasActiveFilters
-                  ? 'Nenhum registro corresponde aos filtros e busca atuais.'
-                  : 'Todas as entregas seguem sem anomalias abertas no momento.'
-            }
-          />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-[#232E36] text-white text-[11px] font-semibold">
-                  <th className="py-2.5 px-3">Minuta / Cliente</th>
-                  <th className="py-2.5 px-3">Código / Motivo</th>
-                  <th className="py-2.5 px-3">Descrição / Tratativa</th>
-                  <th className="py-2.5 px-3">Responsável</th>
-                  <th className="py-2.5 px-3">Registro</th>
-                  <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3 text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EEF2F6] text-xs">
-                {filteredOccs.map((oc) => {
-                  const st = OCORRENCIA_STATUS_META[oc.status];
-                  const isDriver = isDriverOccurrence(oc);
-                  const isEstornada = oc.status === 'estornada';
-                  const min = minutaById.get(oc.minutaId);
-                  const minMeta = min ? MINUTA_STATUS_META[min.status] : null;
-                  return (
-                    <tr
-                      key={oc.id}
-                      onClick={() => setDetailOcc(oc)}
-                      className={`cursor-pointer transition-colors ${
-                        isEstornada
-                          ? 'bg-slate-50/75 text-slate-500 hover:bg-slate-100/80'
-                          : isOcorrenciaAtiva(oc.status) && isDriver
-                            ? 'bg-orange-50/25 hover:bg-[#FFF7F3]'
-                            : 'hover:bg-[#FFF7F3]'
-                      }`}
-                    >
-                      <td className="py-2.5 px-3 align-top">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono font-bold text-[#F26522] whitespace-nowrap">
-                            {oc.minutaNumero}
-                          </span>
-                          {minMeta && (
-                            <span
-                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 ${minMeta.colorClass}`}
-                            >
-                              {minMeta.label}
-                            </span>
-                          )}
-                        </div>
-                        {(min?.destinatario || oc.clienteNome) && (
-                          <div className="text-[11px] font-medium text-[#232E36] truncate max-w-[190px] mt-0.5">
-                            {min?.destinatario || oc.clienteNome}
-                          </div>
-                        )}
-                        {min?.destino && (
-                          <div className="text-[10px] text-slate-500 truncate max-w-[190px] flex items-center gap-0.5">
-                            <MapPin className="w-2.5 h-2.5 shrink-0" />
-                            {min.destino}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 align-top">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#EEF2F6] text-[#232E36] border border-[#CBD5E1]">
-                            {oc.codigo}
-                          </span>
-                          <span
-                            className={`font-semibold ${isEstornada ? 'line-through text-slate-500' : 'text-[#232E36]'}`}
-                          >
-                            {oc.motivo}
-                          </span>
-                        </div>
-                        {isDriver && (
-                          <span className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold bg-orange-50 text-[#C2410C] border border-orange-300 rounded">
-                            <Smartphone className="w-2.5 h-2.5" />
-                            App Motorista
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 align-top text-slate-600 max-w-[300px]">
-                        <div className={`line-clamp-2 ${isEstornada ? 'line-through text-slate-400' : ''}`}>
-                          {oc.descricao}
-                        </div>
-                        {isEstornada ? (
-                          <div className="text-[11px] text-[#9A3412] mt-1 bg-orange-50 border border-orange-200 rounded px-1.5 py-0.5">
-                            Estornada{oc.estornadaPor ? ` por ${oc.estornadaPor}` : ''}
-                            {oc.estornadaEm ? ` em ${new Date(oc.estornadaEm).toLocaleString('pt-BR')}` : ''}
-                            {oc.estornadaMotivo ? ` — ${oc.estornadaMotivo}` : ''}
-                          </div>
-                        ) : (
-                          oc.resolucao && (
-                            <div className="text-[11px] text-emerald-800 mt-1 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5 line-clamp-2">
-                              <strong>Solução:</strong> {oc.resolucao}
-                            </div>
-                          )
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 align-top text-slate-700 whitespace-nowrap">
-                        {oc.responsavel || '—'}
-                      </td>
-                      <td className="py-2.5 px-3 align-top font-mono tabular-nums text-[11px] text-slate-500 whitespace-nowrap">
-                        {formatTimestampBR(oc.createdAt)}
-                      </td>
-                      <td className="py-2.5 px-3 align-top whitespace-nowrap">
-                        <StatusText label={st.label} colorClass={st.colorClass} />
-                      </td>
-                      <td
-                        className="py-2.5 px-3 align-top text-right whitespace-nowrap"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            title="Ver detalhes completos"
-                            onClick={() => setDetailOcc(oc)}
-                            className="p-1 text-slate-500 hover:text-[#232E36] hover:bg-slate-100 rounded cursor-pointer"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
-                          {isOcorrenciaAtiva(oc.status) && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setResolving(oc);
-                                setResolucao('');
-                              }}
-                              className="px-2 py-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded cursor-pointer"
-                            >
-                              Resolver
-                            </button>
-                          )}
-                          {oc.status === 'resolvida' && (
-                            <button
-                              type="button"
-                              title="Reabrir ocorrência para nova tratativa"
-                              onClick={() =>
-                                void updateRecord('ocorrencias', oc.id, {
-                                  status: 'em_tratativa',
-                                  etapaCrm: 'em_analise',
-                                })
-                                  .then(() => {
-                                    void onRefresh();
-                                    onNotify(`Ocorrência ${oc.minutaNumero} reaberta.`);
-                                  })
-                                  .catch((err) =>
-                                    onNotify(
-                                      formatFirestoreErrorMessage(err, 'Erro ao reabrir ocorrência.'),
-                                      'error',
-                                    ),
-                                  )
-                              }
-                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded cursor-pointer"
-                            >
-                              <RotateCcw className="w-3 h-3" />
-                              Reabrir
-                            </button>
-                          )}
-                          {!isEstornada &&
-                            (canEditDelivered ? (
-                              <>
-                                <button
-                                  type="button"
-                                  title="Corrigir dados da ocorrência"
-                                  onClick={() => setEstornoTarget({ oc, mode: 'corrigir' })}
-                                  className="inline-flex items-center gap-1 px-1.5 py-1 text-[11px] font-semibold text-[#1565C0] hover:bg-blue-50 rounded cursor-pointer"
-                                >
-                                  <Edit3 className="w-3.5 h-3.5" />
-                                  Corrigir
-                                </button>
-                                <button
-                                  type="button"
-                                  title="Estornar ocorrência e reverter status"
-                                  onClick={() => setEstornoTarget({ oc, mode: 'estornar' })}
-                                  className="inline-flex items-center gap-1 px-1.5 py-1 text-[11px] font-semibold text-[#C2410C] hover:bg-orange-50 rounded cursor-pointer"
-                                >
-                                  <RotateCcw className="w-3.5 h-3.5" />
-                                  Estornar
-                                </button>
-                              </>
-                            ) : (
-                              <span
-                                title="Somente Admin / Gerência / Proprietário pode corrigir ou estornar"
-                                className="inline-flex items-center gap-0.5 text-slate-400 cursor-not-allowed px-1"
-                              >
-                                <Lock className="w-3.5 h-3.5" />
-                              </span>
-                            ))}
-                          {oc.status === 'aberta' && (
-                            <button
-                              type="button"
-                              aria-label={`Excluir ocorrência ${oc.minutaNumero}`}
-                              onClick={() =>
-                                void deleteRecord('ocorrencias', oc.id)
-                                  .then(() => {
-                                    void onRefresh();
-                                    onNotify('Ocorrência excluída.');
-                                  })
-                                  .catch((err) =>
-                                    onNotify(
-                                      formatFirestoreErrorMessage(err, 'Erro ao excluir ocorrência.'),
-                                      'error',
-                                    ),
-                                  )
-                              }
-                              className="p-1 text-red-600 hover:text-red-800 hover:bg-red-50 rounded inline-flex align-middle cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+      {/* 4 Cards KPI coloridos iguais à imagem */}
+      <div className="p-2.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-[#DCE6F2]">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('aguardando');
+            setFAcaoBanner('');
+          }}
+          className={`h-[96px] bg-[#33383C] text-white px-5 flex items-center justify-between transition-all cursor-pointer rounded-[1px] shadow-sm ${
+            activeTab === 'aguardando' && fAcaoBanner === ''
+              ? 'ring-2 ring-amber-400'
+              : 'hover:brightness-110'
+          }`}
+        >
+          <div className="w-14 h-14 rounded-full bg-white border-[4px] border-[#C93B47] flex items-center justify-center shrink-0">
+            <Clock className="w-8 h-8 text-[#33383C] stroke-[2.2]" />
           </div>
-        )}
-      </Panel>
+          <div className="text-right">
+            <div className="text-[36px] font-extrabold leading-none font-mono tabular-nums">
+              {kpiCounts.aguardando}
+            </div>
+            <div className="text-[13px] font-bold mt-1.5 leading-none">Aguardando Solução</div>
+          </div>
+        </button>
 
-      {/* Modal: Detalhes da Ocorrência */}
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('aguardando');
+            setFAcaoBanner((prev) => (prev === 'reentregar' ? '' : 'reentregar'));
+          }}
+          className={`h-[96px] bg-[#52A5B5] text-white px-5 flex items-center justify-between transition-all cursor-pointer rounded-[1px] shadow-sm ${
+            fAcaoBanner === 'reentregar' ? 'ring-2 ring-[#1E293B]' : 'hover:brightness-105'
+          }`}
+        >
+          <div className="w-14 h-14 rounded-full border-[4px] border-white flex items-center justify-center shrink-0">
+            <Check className="w-9 h-9 text-white stroke-[3]" />
+          </div>
+          <div className="text-right">
+            <div className="text-[36px] font-extrabold leading-none font-mono tabular-nums">
+              {kpiCounts.reentregar}
+            </div>
+            <div className="text-[13px] font-bold mt-1.5 leading-none">(Re)Entregar</div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('aguardando');
+            setFAcaoBanner((prev) => (prev === 'devolver' ? '' : 'devolver'));
+          }}
+          className={`h-[96px] bg-[#EC4C56] text-white px-5 flex items-center justify-between transition-all cursor-pointer rounded-[1px] shadow-sm ${
+            fAcaoBanner === 'devolver' ? 'ring-2 ring-[#1E293B]' : 'hover:brightness-105'
+          }`}
+        >
+          <div className="w-14 h-14 flex items-center justify-center shrink-0">
+            <Undo2 className="w-12 h-12 text-white stroke-[2.6] -scale-y-100" />
+          </div>
+          <div className="text-right">
+            <div className="text-[36px] font-extrabold leading-none font-mono tabular-nums">
+              {kpiCounts.devolver}
+            </div>
+            <div className="text-[13px] font-bold mt-1.5 leading-none">Devolver</div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('aguardando');
+            setFAcaoBanner((prev) => (prev === 'liberar' ? '' : 'liberar'));
+          }}
+          className={`h-[96px] bg-[#2196D9] text-white px-5 flex items-center justify-between transition-all cursor-pointer rounded-[1px] shadow-sm ${
+            fAcaoBanner === 'liberar' ? 'ring-2 ring-[#1E293B]' : 'hover:brightness-105'
+          }`}
+        >
+          <div className="w-14 h-14 flex items-center justify-center shrink-0">
+            <CopyCheck className="w-12 h-12 text-white stroke-[2.2]" />
+          </div>
+          <div className="text-right">
+            <div className="text-[36px] font-extrabold leading-none font-mono tabular-nums">
+              {kpiCounts.liberar}
+            </div>
+            <div className="text-[13px] font-bold mt-1.5 leading-none">Liberar</div>
+          </div>
+        </button>
+      </div>
+
+      {/* Filtros */}
+      <div className="px-2 pb-1.5">
+        <fieldset className="border border-[#94A8BF] bg-[#DCE6F2] px-2 pb-2 pt-1">
+          <legend className="px-1 text-[10px] font-semibold text-[#1E3A5F]">Filtros</legend>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-1.5">
+            <div className="lg:col-span-3">
+              <label className={labelCls}>Cliente:</label>
+              <div className="flex items-center gap-0.5">
+                <select
+                  value={fCliente}
+                  onChange={(e) => setFCliente(e.target.value)}
+                  className={fieldCls}
+                >
+                  <option value="">Todos...</option>
+                  {clientesUnicos.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                {fCliente && (
+                  <button
+                    type="button"
+                    onClick={() => setFCliente('')}
+                    className="h-[22px] px-1 bg-[#E8EFF7] border border-[#94A8BF] text-[10px] text-[#1E3A5F] cursor-pointer"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="lg:col-span-2">
+              <label className={labelCls}>Filial Emissão Documento:</label>
+              <div className="flex items-center gap-0.5">
+                <select
+                  value={fFilial}
+                  onChange={(e) => setFFilial(e.target.value)}
+                  className={fieldCls}
+                >
+                  <option value="">Todas...</option>
+                  {filiaisUnicas.map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+                </select>
+                {fFilial && (
+                  <button
+                    type="button"
+                    onClick={() => setFFilial('')}
+                    className="h-[22px] px-1 bg-[#E8EFF7] border border-[#94A8BF] text-[10px] text-[#1E3A5F] cursor-pointer"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="lg:col-span-3">
+              <label className={labelCls}>Ocorrência:</label>
+              <div className="flex items-center gap-0.5">
+                <select
+                  value={fOcorrencia}
+                  onChange={(e) => setFOcorrencia(e.target.value)}
+                  className={fieldCls}
+                >
+                  <option value="">Todas...</option>
+                  {OCORRENCIA_CODIGOS.map((oc) => (
+                    <option key={oc.codigo} value={oc.codigo}>
+                      {oc.codigo} - {oc.motivo}
+                    </option>
+                  ))}
+                </select>
+                {fOcorrencia && (
+                  <button
+                    type="button"
+                    onClick={() => setFOcorrencia('')}
+                    className="h-[22px] px-1 bg-[#E8EFF7] border border-[#94A8BF] text-[10px] text-[#1E3A5F] cursor-pointer"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="lg:col-span-2">
+              <label className={labelCls}>Número:</label>
+              <input
+                value={fNumero}
+                onChange={(e) => setFNumero(e.target.value)}
+                className={`${fieldCls} font-mono`}
+              />
+            </div>
+
+            <div className="lg:col-span-2">
+              <label className={labelCls}>Pedido:</label>
+              <input
+                value={fPedido}
+                onChange={(e) => setFPedido(e.target.value)}
+                className={`${fieldCls} font-mono`}
+              />
+            </div>
+
+            <div className="lg:col-span-2">
+              <label className={labelCls}>Abertura Pendência de:</label>
+              <input
+                type="datetime-local"
+                value={fAberturaDe}
+                onChange={(e) => setFAberturaDe(e.target.value)}
+                className={`${fieldCls} font-mono text-[10px]`}
+              />
+            </div>
+            <div className="lg:col-span-2">
+              <label className={labelCls}>Até:</label>
+              <input
+                type="datetime-local"
+                value={fAberturaAte}
+                onChange={(e) => setFAberturaAte(e.target.value)}
+                className={`${fieldCls} font-mono text-[10px]`}
+              />
+            </div>
+            <div className="lg:col-span-2">
+              <label className={labelCls}>Data de Emissão:</label>
+              <input
+                type="date"
+                value={fEmissaoDe}
+                onChange={(e) => setFEmissaoDe(e.target.value)}
+                className={`${fieldCls} font-mono text-[10px]`}
+              />
+            </div>
+            <div className="lg:col-span-2">
+              <label className={labelCls}>Até:</label>
+              <input
+                type="date"
+                value={fEmissaoAte}
+                onChange={(e) => setFEmissaoAte(e.target.value)}
+                className={`${fieldCls} font-mono text-[10px]`}
+              />
+            </div>
+            <div className="lg:col-span-2">
+              <label className={labelCls}>Solução Pendência:</label>
+              <select
+                value={fSolucao}
+                onChange={(e) => setFSolucao(e.target.value)}
+                className={fieldCls}
+              >
+                <option value="">Todas...</option>
+                <option value="reentregar">(Re)Entregar</option>
+                <option value="devolver">Devolver</option>
+                <option value="liberar">Liberar</option>
+              </select>
+            </div>
+            <div className="lg:col-span-2 flex items-end pb-0.5">
+              <label className="inline-flex items-center gap-1.5 text-[10px] font-medium text-[#1E3A5F] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={fSomenteAberto}
+                  onChange={(e) => setFSomenteAberto(e.target.checked)}
+                  className="accent-[#1565C0]"
+                />
+                Somente Ocorrência em Aberto
+              </label>
+            </div>
+          </div>
+        </fieldset>
+      </div>
+
+      {/* Ações */}
+      <div className="px-2 pb-1.5">
+        <fieldset className="border border-[#94A8BF] bg-[#DCE6F2] px-2 pb-1.5 pt-0.5">
+          <legend className="px-1 text-[10px] font-semibold text-[#1E3A5F]">Ações</legend>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!selectedOcc || !isOcorrenciaAtiva(selectedOcc.status)}
+              onClick={() => {
+                if (!selectedOcc) return;
+                setResolving(selectedOcc);
+                setResolucao('');
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-bold text-[#1E293B] hover:bg-white/70 border border-transparent hover:border-[#94A8BF] rounded-[2px] disabled:opacity-40 cursor-pointer"
+            >
+              <Check className="w-4 h-4 text-[#2E9E3E] stroke-[3]" />
+              Concluir
+            </button>
+
+            <span className="h-4 w-px bg-[#94A8BF]" />
+
+            <button
+              type="button"
+              disabled={!selectedOcc || !isOcorrenciaAtiva(selectedOcc.status)}
+              onClick={() => selectedOcc && handleSetAcao(selectedOcc, 'reentregar')}
+              className="px-2 py-0.5 text-[10px] font-bold bg-[#E0F4F7] hover:bg-[#CBEBF0] border border-[#52A5B5] text-[#155E75] rounded-[2px] disabled:opacity-40 cursor-pointer"
+            >
+              (Re)Entregar
+            </button>
+            <button
+              type="button"
+              disabled={!selectedOcc || !isOcorrenciaAtiva(selectedOcc.status)}
+              onClick={() => selectedOcc && handleSetAcao(selectedOcc, 'devolver')}
+              className="px-2 py-0.5 text-[10px] font-bold bg-[#FDECEE] hover:bg-[#FAD6DB] border border-[#EC4C56] text-[#9F1239] rounded-[2px] disabled:opacity-40 cursor-pointer"
+            >
+              Devolver
+            </button>
+            <button
+              type="button"
+              disabled={!selectedOcc || !isOcorrenciaAtiva(selectedOcc.status)}
+              onClick={() => selectedOcc && handleSetAcao(selectedOcc, 'liberar')}
+              className="px-2 py-0.5 text-[10px] font-bold bg-[#E6F4FC] hover:bg-[#CBE8F8] border border-[#2196D9] text-[#0C4A6E] rounded-[2px] disabled:opacity-40 cursor-pointer"
+            >
+              Liberar
+            </button>
+
+            <span className="h-4 w-px bg-[#94A8BF]" />
+
+            <button
+              type="button"
+              disabled={!selectedOcc}
+              onClick={() => selectedOcc && setDetailOcc(selectedOcc)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] text-[#1E293B] rounded-[2px] disabled:opacity-40 cursor-pointer"
+            >
+              <Eye className="w-3 h-3" /> Detalhes
+            </button>
+
+            {selectedOcc?.status === 'resolvida' && (
+              <button
+                type="button"
+                onClick={() => handleReabrir(selectedOcc)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-emerald-50 hover:bg-emerald-100 border border-emerald-400 text-emerald-900 rounded-[2px] cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" /> Reabrir
+              </button>
+            )}
+
+            {selectedOcc && selectedOcc.status !== 'estornada' && canEditDelivered && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setEstornoTarget({ oc: selectedOcc, mode: 'corrigir' })}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-blue-50 hover:bg-blue-100 border border-blue-300 text-[#1565C0] rounded-[2px] cursor-pointer"
+                >
+                  <Edit3 className="w-3 h-3" /> Corrigir
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEstornoTarget({ oc: selectedOcc, mode: 'estornar' })}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-orange-50 hover:bg-orange-100 border border-orange-300 text-[#C2410C] rounded-[2px] cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" /> Estornar
+                </button>
+              </>
+            )}
+
+            {selectedOcc?.status === 'aberta' && (
+              <button
+                type="button"
+                onClick={() => handleDelete(selectedOcc)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-red-50 hover:bg-red-100 border border-red-300 text-red-700 rounded-[2px] cursor-pointer"
+              >
+                <Trash2 className="w-3 h-3" /> Excluir
+              </button>
+            )}
+          </div>
+        </fieldset>
+      </div>
+
+      {/* Abas: Pendências Resolvidas | Aguardando Solução */}
+      <div className="px-2 pt-0.5 flex items-end gap-0.5 bg-[#DCE6F2] border-b border-[#94A8BF]">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('resolvidas');
+            setFAcaoBanner('');
+          }}
+          className={`inline-flex items-center gap-1.5 px-3 py-1 text-[11px] rounded-t-[2px] border border-b-0 cursor-pointer ${
+            activeTab === 'resolvidas'
+              ? 'bg-[#FFF5CC] border-[#D4B85A] font-bold text-[#1E293B]'
+              : 'bg-[#E8EFF7] border-[#94A8BF] text-[#334155] hover:bg-white'
+          }`}
+        >
+          <span className="w-3.5 h-3.5 rounded-[2px] bg-[#43A047] text-white inline-flex items-center justify-center">
+            <Check className="w-2.5 h-2.5 stroke-[3]" />
+          </span>
+          Pendências Resolvidas
+          {kpiCounts.resolvidas > 0 && (
+            <span className="font-mono text-[10px] text-slate-600">({kpiCounts.resolvidas})</span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('aguardando')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1 text-[11px] rounded-t-[2px] border border-b-0 cursor-pointer ${
+            activeTab === 'aguardando'
+              ? 'bg-[#FFF5CC] border-[#D4B85A] font-bold text-[#1E293B]'
+              : 'bg-[#E8EFF7] border-[#94A8BF] text-[#334155] hover:bg-white'
+          }`}
+        >
+          <AlertCircle className="w-3.5 h-3.5 text-[#D95312]" />
+          Aguardando Solução
+          {kpiCounts.aguardando > 0 && (
+            <span className="font-mono text-[10px] text-slate-600">({kpiCounts.aguardando})</span>
+          )}
+        </button>
+      </div>
+
+      {/* Grade principal (11 colunas idênticas à referência) */}
+      <div className="bg-white overflow-x-auto min-h-[280px]">
+        <table className="w-full border-collapse text-[11px] min-w-[980px]">
+          <thead>
+            <tr className="bg-[#EEF3F9] border-b border-[#B9C8DA] text-[#1E293B] text-[10px] font-semibold">
+              <th className="py-1 px-2 text-left border-r border-[#CBD5E1] whitespace-nowrap">Ação Pendência</th>
+              <th className="py-1 px-2 text-center border-r border-[#CBD5E1] whitespace-nowrap">Sit.</th>
+              <th className="py-1 px-2 text-left border-r border-[#CBD5E1] whitespace-nowrap">Motivo Solução</th>
+              <th className="py-1 px-2 text-left border-r border-[#CBD5E1] whitespace-nowrap">Pendência</th>
+              <th className="py-1 px-2 text-left border-r border-[#CBD5E1] whitespace-nowrap">Definido Em</th>
+              <th className="py-1 px-2 text-left border-r border-[#CBD5E1] whitespace-nowrap">Número</th>
+              <th className="py-1 px-2 text-left border-r border-[#CBD5E1] whitespace-nowrap">Definido Por</th>
+              <th className="py-1 px-2 text-left border-r border-[#CBD5E1] whitespace-nowrap">Responsável</th>
+              <th className="py-1 px-2 text-right border-r border-[#CBD5E1] whitespace-nowrap">Dias Até Definição</th>
+              <th className="py-1 px-2 text-right border-r border-[#CBD5E1] whitespace-nowrap">Dias Até Concluir</th>
+              <th className="py-1 px-2 text-left whitespace-nowrap">Cliente</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#EEF2F6]">
+            {filteredOccs.length === 0 ? (
+              <tr>
+                <td colSpan={11} className="py-24 text-center text-[11px] text-[#94A3B8]">
+                  &lt;Nada para exibir &gt;
+                </td>
+              </tr>
+            ) : (
+              filteredOccs.map((oc) => {
+                const meta = metaMap[oc.id] ?? {};
+                const acao = meta.acao ?? '';
+                const min = minutaById.get(oc.minutaId);
+                const isSelected = selectedId === oc.id;
+                const isDriver = isDriverOccurrence(oc);
+                const isEstornada = oc.status === 'estornada';
+                const createdMs = toDateMs(oc.createdAt);
+                const defMs = meta.definidoEm ? Date.parse(meta.definidoEm) : null;
+                const concMs = meta.concluidoEm ? Date.parse(meta.concluidoEm) : null;
+                const stMeta = OCORRENCIA_STATUS_META[oc.status];
+
+                return (
+                  <tr
+                    key={oc.id}
+                    onClick={() => setSelectedId(oc.id)}
+                    onDoubleClick={() => setDetailOcc(oc)}
+                    className={`cursor-pointer select-none ${
+                      isSelected
+                        ? 'bg-[#0078D7] text-white'
+                        : isEstornada
+                          ? 'bg-slate-50 text-slate-400 hover:bg-slate-100'
+                          : 'hover:bg-[#EBF4FD]'
+                    }`}
+                  >
+                    <td className="py-1 px-2 border-r border-[#E2E8F0] whitespace-nowrap">
+                      {acao ? (
+                        <span
+                          className={`inline-block px-1.5 py-0 text-[10px] font-bold border rounded-[2px] ${
+                            isSelected ? 'bg-white/20 text-white border-white/50' : ACAO_META[acao].badgeCls
+                          }`}
+                        >
+                          {ACAO_META[acao].label}
+                        </span>
+                      ) : (
+                        <span className={isSelected ? 'text-white/70' : 'text-slate-400'}>—</span>
+                      )}
+                    </td>
+                    <td className="py-1 px-2 border-r border-[#E2E8F0] text-center whitespace-nowrap">
+                      <span
+                        className={`text-[10px] font-semibold ${
+                          isSelected ? 'text-white' : stMeta.colorClass
+                        }`}
+                      >
+                        {stMeta.label}
+                      </span>
+                    </td>
+                    <td className="py-1 px-2 border-r border-[#E2E8F0] max-w-[200px] truncate">
+                      {isEstornada
+                        ? `Estornada: ${oc.estornadaMotivo || ''}`
+                        : oc.resolucao || '—'}
+                    </td>
+                    <td className="py-1 px-2 border-r border-[#E2E8F0] whitespace-nowrap">
+                      <span className={`font-mono font-bold mr-1 ${isSelected ? 'text-white' : 'text-[#1E3A5F]'}`}>
+                        {oc.codigo}
+                      </span>
+                      <span className={isEstornada ? 'line-through' : ''}>{oc.motivo}</span>
+                      {isDriver && (
+                        <Smartphone
+                          className={`inline w-3 h-3 ml-1 ${isSelected ? 'text-amber-200' : 'text-[#F26522]'}`}
+                        />
+                      )}
+                    </td>
+                    <td className="py-1 px-2 border-r border-[#E2E8F0] font-mono whitespace-nowrap">
+                      {formatShortDateTime(meta.definidoEm)}
+                    </td>
+                    <td className={`py-1 px-2 border-r border-[#E2E8F0] font-mono font-bold whitespace-nowrap ${isSelected ? 'text-white' : 'text-[#D95312]'}`}>
+                      {oc.minutaNumero}
+                    </td>
+                    <td className="py-1 px-2 border-r border-[#E2E8F0] whitespace-nowrap">
+                      {meta.definidoPor || ''}
+                    </td>
+                    <td className="py-1 px-2 border-r border-[#E2E8F0] whitespace-nowrap">
+                      {oc.responsavel || '—'}
+                    </td>
+                    <td className="py-1 px-2 border-r border-[#E2E8F0] text-right font-mono tabular-nums">
+                      {diffDays(createdMs, defMs)}
+                    </td>
+                    <td className="py-1 px-2 border-r border-[#E2E8F0] text-right font-mono tabular-nums">
+                      {diffDays(createdMs, concMs)}
+                    </td>
+                    <td className="py-1 px-2 truncate max-w-[200px]">
+                      {min?.destinatario || oc.clienteNome || '—'}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Rodapé de contagem */}
+      <div className="bg-[#EEF3F9] border-t border-[#94A8BF] px-2.5 py-0.5 flex items-center justify-between text-[10px] text-[#1E3A5F]">
+        <span className="font-mono font-bold">{filteredOccs.length}</span>
+        <span>
+          Dica: clique em uma linha para habilitar as Ações acima ou dê duplo clique para abrir os detalhes.
+        </span>
+      </div>
+
+      {/* Modal: Detalhes da Pendência / Ocorrência */}
       <ModalShell
         open={Boolean(detailOcc)}
-        title={`Ocorrência ${detailOcc?.codigo ?? ''} — ${detailOcc?.minutaNumero ?? ''}`}
+        title={`Pendência ${detailOcc?.codigo ?? ''} — ${detailOcc?.minutaNumero ?? ''}`}
         onClose={() => setDetailOcc(null)}
         maxWidth="max-w-xl"
       >
@@ -859,7 +1346,10 @@ export function OcorrenciasScreen({
                 </div>
                 <div>
                   <div className="text-[10px] font-semibold uppercase text-slate-500">Destino</div>
-                  <div className="text-slate-700">{detailMinuta.destino}</div>
+                  <div className="text-slate-700 flex items-center gap-1">
+                    <MapPin className="w-3 h-3 shrink-0" />
+                    {detailMinuta.destino}
+                  </div>
                 </div>
                 <div>
                   <div className="text-[10px] font-semibold uppercase text-slate-500">NF-e / Status atual</div>
@@ -939,7 +1429,7 @@ export function OcorrenciasScreen({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded cursor-pointer"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    Resolver
+                    Concluir
                   </button>
                 )}
                 {detailOcc.status !== 'estornada' && canEditDelivered && (
@@ -971,8 +1461,8 @@ export function OcorrenciasScreen({
         )}
       </ModalShell>
 
-      {/* Modal: Registrar Ocorrência */}
-      <ModalShell open={modalOpen} title="Registrar Ocorrência SAC" onClose={() => setModalOpen(false)}>
+      {/* Modal: Nova Pendência / Ocorrência */}
+      <ModalShell open={modalOpen} title="Registrar Pendência / Ocorrência" onClose={() => setModalOpen(false)}>
         <form onSubmit={handleCreate} className="space-y-4">
           <div className="space-y-2">
             <div className="relative">
@@ -1053,16 +1543,16 @@ export function OcorrenciasScreen({
               Cancelar
             </button>
             <button type="submit" disabled={saving} className={btnPrimaryCls}>
-              {saving ? 'Salvando...' : 'Abrir ocorrência'}
+              {saving ? 'Salvando...' : 'Abrir pendência'}
             </button>
           </div>
         </form>
       </ModalShell>
 
-      {/* Modal: Resolver Ocorrência */}
+      {/* Modal: Concluir Pendência */}
       <ModalShell
         open={Boolean(resolving)}
-        title={`Resolver ocorrência (${resolving?.minutaNumero ?? ''})`}
+        title={`Concluir pendência (${resolving?.minutaNumero ?? ''})`}
         onClose={() => setResolving(null)}
         maxWidth="max-w-lg"
       >
@@ -1075,7 +1565,7 @@ export function OcorrenciasScreen({
               <div className="text-slate-600">{resolving.descricao}</div>
             </div>
           )}
-          <Field label="Parecer / Solução aplicada" required>
+          <Field label="Parecer / Motivo da Solução" required>
             <textarea
               required
               rows={3}
@@ -1091,7 +1581,7 @@ export function OcorrenciasScreen({
               Cancelar
             </button>
             <button type="submit" disabled={saving} className={btnPrimaryCls}>
-              {saving ? 'Salvando...' : 'Concluir tratativa'}
+              {saving ? 'Salvando...' : 'Concluir pendência'}
             </button>
           </div>
         </form>

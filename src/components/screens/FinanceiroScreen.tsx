@@ -28,6 +28,7 @@ import {
   btnSecondaryCls,
   inputCls,
 } from '../UiPrimitives';
+import { resolveFilialFields, useFilial } from '../FilialContext';
 
 export function FinanceiroScreen({
   uid,
@@ -46,6 +47,7 @@ export function FinanceiroScreen({
   isFavorite?: boolean;
   onToggleFavorite?: () => void;
 }) {
+  const { filiais: ctxFiliais, activeFilial } = useFilial();
   const isReceber = kind === 'receber';
   const [modalOpen, setModalOpen] = useState(false);
   const [sortBy, setSortBy] = useState<'numero' | 'vencimento' | 'valor' | 'status'>('vencimento');
@@ -108,6 +110,7 @@ export function FinanceiroScreen({
         vencimento: clampStr(vencimento, 20),
         valor: clampNum(valor, 100000000),
         status: 'aberto',
+        ...resolveFilialFields(activeFilial, ctxFiliais),
       });
       if (isReceber) {
         await bumpWorkspaceCounter(uid, 'proximoFatura', seqFat + 1).catch(() => {});

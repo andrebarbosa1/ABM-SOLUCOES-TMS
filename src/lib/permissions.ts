@@ -44,11 +44,17 @@ export const ROLE_META: Record<
     colorClass: 'bg-[#232E36] text-white border-[#232E36]',
     defaultScreens: [...ALL_SCREEN_CODES],
   },
+  ti: {
+    label: 'TI / Suporte',
+    description: 'Gestão de usuários, acessos, permissões, integrações, auditoria e configurações.',
+    colorClass: 'bg-cyan-50 text-cyan-900 border-cyan-300',
+    defaultScreens: [...ALL_SCREEN_CODES],
+  },
   gerente: {
     label: 'Gerente',
-    description: 'Acesso gerencial a todas as rotinas operacionais, comerciais e financeiras.',
+    description: 'Acesso gerencial a todas as rotinas operacionais, comerciais, financeiras e gestão de usuários.',
     colorClass: 'bg-blue-50 text-[#1565C0] border-blue-300',
-    defaultScreens: ALL_SCREEN_CODES.filter((c) => c !== '910'),
+    defaultScreens: [...ALL_SCREEN_CODES],
   },
   operacional: {
     label: 'Operacional',
@@ -90,6 +96,7 @@ export const ROLE_META: Record<
 
 export const ROLE_ORDER: AppUserRole[] = [
   'admin',
+  'ti',
   'gerente',
   'operacional',
   'comercial',
@@ -141,6 +148,9 @@ export function getEffectiveScreens(
   if (!canAccessGerencia(profile.cargo, isWorkspaceOwner)) {
     base.delete('000');
   }
+  if (!canManageUsers(profile.cargo, isWorkspaceOwner)) {
+    base.delete('910');
+  }
   return ALL_SCREEN_CODES.filter((code) => base.has(code));
 }
 
@@ -169,4 +179,37 @@ export function canModifyDeliveredDoc(
 ): boolean {
   return Boolean(isOwner || role === 'admin' || role === 'gerente');
 }
+
+/**
+ * Somente Proprietário, Administrador, TI e Gerente podem visualizar,
+ * criar ou editar dados de acesso de usuários do sistema (#910 e Cadastro/Funcionários).
+ */
+export function canManageUsers(
+  role?: AppUserRole | null,
+  isOwner?: boolean,
+): boolean {
+  return Boolean(isOwner || role === 'admin' || role === 'ti' || role === 'gerente');
+}
+
+/**
+ * Somente Proprietário ou Administrador pode excluir contas ou alterar contas admin.
+ */
+export function isWorkspaceAdminRole(
+  role?: AppUserRole | null,
+  isOwner?: boolean,
+): boolean {
+  return Boolean(isOwner || role === 'admin');
+}
+
+/**
+ * Somente Proprietário, Administrador, TI e Gerente podem alternar entre todas as filiais
+ * no seletor do topo para consultar e ajustar viagens, documentos e cadastros.
+ */
+export function canSwitchFiliais(
+  role?: AppUserRole | null,
+  isOwner?: boolean,
+): boolean {
+  return Boolean(isOwner || role === 'admin' || role === 'ti' || role === 'gerente');
+}
+
 

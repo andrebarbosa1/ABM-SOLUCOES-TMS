@@ -75,6 +75,7 @@ export type FinanceiroStatus = 'aberto' | 'pago' | 'vencido' | 'cancelado';
 export type FinanceiroKind = 'receber' | 'pagar';
 export type AppUserRole =
   | 'admin'
+  | 'ti'
   | 'gerente'
   | 'operacional'
   | 'comercial'
@@ -328,6 +329,8 @@ export interface Cotacao {
   coletaNumero?: string;
   aprovadoPorCanal?: CotacaoApprovalChannel | '';
   observacoes?: string;
+  filialId?: string;
+  filialNome?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -362,6 +365,8 @@ export interface Coleta {
   observacoes?: string;
   filialInclusao?: string;
   filialColeta?: string;
+  filialId?: string;
+  filialNome?: string;
   numeroAct?: string;
   serieAct?: string;
   servico?: string;
@@ -432,6 +437,8 @@ export interface Minuta {
   recebedorDoc?: string;
   dataEntrega?: string;
   comprovanteNome?: string;
+  filialId?: string;
+  filialNome?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -468,6 +475,8 @@ export interface Manifesto {
   status: ManifestoStatus;
   motoristaCiente?: boolean;
   motoristaCienteEm?: string;
+  filialId?: string;
+  filialNome?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -492,6 +501,8 @@ export interface Ocorrencia {
   estornadaMotivo?: string;
   estornadaPor?: string;
   estornadaEm?: string;
+  filialId?: string;
+  filialNome?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -531,6 +542,8 @@ export interface FinanceiroEntry {
   vencimento: string;
   valor: number;
   status: FinanceiroStatus;
+  filialId?: string;
+  filialNome?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
