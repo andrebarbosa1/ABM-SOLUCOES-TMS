@@ -1,5 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  loadPodProofCloud,
+  savePodProofCloud,
+  syncLiveTrackingIfPublished,
+} from '../../lib/cloudStore';
+import {
   AlertTriangle,
   ArrowLeft,
   Bell,
@@ -636,6 +641,13 @@ export function AppMotoristaScreen({
     setPodPhotoUrl(getCanhotoPreviewLocal(m.id));
     setPodSigUrl(getSignaturePreviewLocal(m.id));
     setGpsText('');
+    const ownerId = m.ownerId || uid;
+    void loadPodProofCloud(ownerId, m.id, 'photo').then((url) => {
+      if (url) setPodPhotoUrl(url);
+    });
+    void loadPodProofCloud(ownerId, m.id, 'signature').then((url) => {
+      if (url) setPodSigUrl(url);
+    });
   };
 
   const handleConfirmPod = async (e: React.FormEvent) => {
@@ -675,12 +687,31 @@ export function AppMotoristaScreen({
           comprovanteNome: podPhotoName || (podSigUrl ? 'assinatura-digital.png' : ''),
         },
       );
-      if (podPhotoUrl) saveCanhotoPreviewLocal(podMinuta.id, podPhotoUrl);
-      if (podSigUrl) saveSignaturePreviewLocal(podMinuta.id, podSigUrl);
+      if (podPhotoUrl) {
+        saveCanhotoPreviewLocal(podMinuta.id, podPhotoUrl);
+        await savePodProofCloud(targetOwnerId, podMinuta.id, 'photo', podPhotoUrl, podPhotoName);
+      }
+      if (podSigUrl) {
+        saveSignaturePreviewLocal(podMinuta.id, podSigUrl);
+        await savePodProofCloud(targetOwnerId, podMinuta.id, 'signature', podSigUrl, 'assinatura-digital.png');
+      }
+      void syncLiveTrackingIfPublished(
+        targetOwnerId,
+        {
+          ...podMinuta,
+          status: 'entregue',
+          recebedorNome: recebedorNome.trim(),
+          recebedorDoc: recebedorDoc.trim(),
+          dataEntrega: today,
+          comprovanteNome: podPhotoName || (podSigUrl ? 'assinatura-digital.png' : ''),
+        },
+        [],
+        null,
+      );
       const remainingEntregas = entregasPendentes.filter((item) => item.id !== podMinuta.id).length;
       setPodMinuta(null);
       await onRefresh();
-      onNotify(`Entrega ${podMinuta.numero} baixada com sucesso!`);
+      onNotify(`Entrega ${podMinuta.numero} baixada e comprovante salvo na nuvem!`);
       if (remainingEntregas === 0 && coletasPendentes.length === 0) {
         setTaskDonePrompt({
           title: 'Todas as tarefas concluídas!',

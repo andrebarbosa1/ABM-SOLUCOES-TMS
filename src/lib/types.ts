@@ -93,8 +93,8 @@ export interface AppUser {
   username: string;
   email: string;
   cargo: AppUserRole;
-  permissoesExtras: ScreenCode[];
-  permissoesBloqueadas: ScreenCode[];
+  permissoesExtras: string[];
+  permissoesBloqueadas: string[];
   ativo: boolean;
   primeiroNome?: string;
   dataNascimento?: string;

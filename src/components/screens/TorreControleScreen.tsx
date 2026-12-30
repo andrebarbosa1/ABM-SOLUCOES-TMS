@@ -8,6 +8,7 @@ import {
 } from 'firebase/firestore';
 import {
   AlertTriangle,
+  MapPin,
   Package,
   Radio,
   RefreshCw,
@@ -33,6 +34,7 @@ import {
   TmsDataState,
   Vehicle,
 } from '../../lib/types';
+import { TorreLiveMap } from '../maps/TorreLiveMap';
 
 function formatClock(d: Date): string {
   return new Intl.DateTimeFormat('pt-BR', {
@@ -81,6 +83,7 @@ export function TorreControleScreen({
   const [channelStatus, setChannelStatus] = useState<'live' | 'syncing' | 'error'>('live');
   const [lastUpdate, setLastUpdate] = useState<Date>(() => new Date());
   const [manualSyncing, setManualSyncing] = useState(false);
+  const [showMap, setShowMap] = useState(true);
 
   // Mantém sincronizado com o estado inicial do App quando recarregado externamente
   useEffect(() => {
@@ -222,15 +225,29 @@ export function TorreControleScreen({
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={handleManualSync}
-          disabled={manualSyncing}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-[#F8FAFC] border border-[#CBD5E1] rounded-[3px] text-[12px] font-semibold text-[#1E293B] shadow-2xs cursor-pointer disabled:opacity-60 transition-colors"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 text-[#475569] ${manualSyncing ? 'animate-spin' : ''}`} />
-          <span>Sincronizar Agora</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowMap((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 border rounded-[3px] text-[12px] font-semibold shadow-2xs cursor-pointer transition-colors ${
+              showMap
+                ? 'bg-[#E8F1FD] border-[#0B5ED7] text-[#0B5ED7] hover:bg-[#D5E6FC]'
+                : 'bg-white border-[#CBD5E1] text-[#1E293B] hover:bg-[#F8FAFC]'
+            }`}
+          >
+            <MapPin className="w-3.5 h-3.5 shrink-0" />
+            <span>{showMap ? 'Ocultar mapa' : 'Mostrar mapa'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleManualSync}
+            disabled={manualSyncing}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-[#F8FAFC] border border-[#CBD5E1] rounded-[3px] text-[12px] font-semibold text-[#1E293B] shadow-2xs cursor-pointer disabled:opacity-60 transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-[#475569] ${manualSyncing ? 'animate-spin' : ''}`} />
+            <span>Sincronizar Agora</span>
+          </button>
+        </div>
       </div>
 
       {/* 6 KPI Cards horizontais com borda superior colorida */}
@@ -325,6 +342,17 @@ export function TorreControleScreen({
           </div>
         </button>
       </div>
+
+      {showMap && (
+        <div className="mb-3">
+          <TorreLiveMap
+            manifestos={metrics.manifestosAtivos}
+            coletas={metrics.coletasPendentes}
+            ocorrencias={metrics.ocorrenciasAbertas}
+            today={today}
+          />
+        </div>
+      )}
 
       {/* Grid 2x2 de tabelas operacionais */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">

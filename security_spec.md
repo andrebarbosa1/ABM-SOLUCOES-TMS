@@ -32,3 +32,16 @@
 10. **Cross-tenant List Scrape**: User A queries `/clients` without matching `ownerId == "user-A"`.
 11. **Unbounded Array Bomb**: User A creates `/manifestos/mdf-1` with 120 items in `minutaIds`.
 12. **Subcollection Parent Bypass**: User A creates `/minutas/minuta-of-B/eventos/ev-1` with `{ ownerId: "user-A" }`.
+13. **Cross-tenant Public Tracking Spoof**: User A creates `/public_tracking/token123456789012345` referencing `minutaId` owned by User B (blocked by `exists()` + parent `ownerId` match).
+14. **Short / Guessable Tracking Token**: User A creates or reads `/public_tracking/abc123` with fewer than 18 chars (blocked by `trackingToken.size() >= 18`).
+15. **Public Tracking Enumeration**: Anonymous visitor runs a `list` query on `/public_tracking` (blocked by `allow list: if false`).
+16. **POD Cross-minuta / Wrong ID Binding**: User A creates `/workspaces/ws-A/pod/fake_id` where `proofId != minutaId + '_' + kind` or `minutaId` belongs to another workspace (blocked on `create`).
+17. **Arbitrary KV Namespace Injection**: User A writes to `/workspaces/ws-A/kv/evil_namespace` outside the explicit allowlist (blocked by `namespace in [...]`).
+18. **Malformed URL Tracking Hash**: Visitor opens `#rastreio=<base64-with-status-invalid>` (sanitized to allowed `MinutaStatus` and bounded strings/arrays in `parsePublicTrackingHash`).
+19. **Oversized / DOCTYPE XML Import**: User uploads an XML file `> 2 MB` or containing `<!DOCTYPE` / `<!ENTITY` (rejected before `DOMParser.parseFromString`).
+
+## 3. Additional Cloud Invariants
+12. `workspaces/{workspaceId}/kv/{namespace}` accepts only explicitly allowlisted namespaces, enforces `ownerId == workspaceId`, and bounds `payloadJson` to 700,000 chars.
+13. `workspaces/{workspaceId}/pod/{proofId}` enforces `proofId == minutaId + '_' + kind`, valid `data:image/(png|jpeg|jpg|webp);base64,` URI `<= 450,000` chars, and parent `minuta` ownership on create.
+14. `public_tracking/{trackingToken}` stores zero PII (no CPF/CNPJ, phone, email, address, or freight value), blocks all `list` queries, requires unguessable 18+ char tokens for `get`, and verifies parent `minuta` ownership on create.
+

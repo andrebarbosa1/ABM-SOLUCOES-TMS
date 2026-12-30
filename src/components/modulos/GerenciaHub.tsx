@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { loadWorkspaceKv, saveWorkspaceKv } from '../../lib/cloudStore';
 import {
   BarChart3,
   Building2,
@@ -11,6 +12,9 @@ import {
 import { exportToCsv } from '../../lib/tmsUtils';
 import { ScreenCode, TmsDataState } from '../../lib/types';
 import { DashboardScreen } from '../screens/DashboardScreen';
+import { RelatoriosGerenciaisView } from '../gerencia/RelatoriosGerenciaisView';
+import { MetasFilialView } from '../gerencia/MetasFilialView';
+import { usePermissions } from '../PermissionsContext';
 import { ModuleMenuTab, ModuleTopNav } from './ModuleTopNav';
 
 const GERENCIA_TABS: ModuleMenuTab[] = [
@@ -81,7 +85,23 @@ export function GerenciaHub({
   onNavigate: (code: ScreenCode) => void;
   onNotify: (msg: string, tone?: 'success' | 'error' | 'ok' | 'err') => void;
 }) {
+  const { canAccessSubArea } = usePermissions();
   const [active, setActive] = useState({ group: 'funcionarios', code: '665', label: '665 - Cargos e Funções' });
+  const allowedGerenciaTabs = useMemo(
+    () => GERENCIA_TABS.filter((t) => canAccessSubArea('000', t.key)),
+    [canAccessSubArea],
+  );
+  const effectiveActive = useMemo(() => {
+    if (allowedGerenciaTabs.some((t) => t.key === active.group)) return active;
+    const first = allowedGerenciaTabs[0];
+    if (!first) return active;
+    const firstItem = first.items?.[0];
+    return {
+      group: first.key,
+      code: firstItem?.code || first.key,
+      label: firstItem?.label || first.label,
+    };
+  }, [allowedGerenciaTabs, active]);
 
   const [cargos, setCargos] = useState<CargoRow[]>(() => loadCargos(uid));
   const [searchBy, setSearchBy] = useState<'nome' | 'cod'>('nome');
@@ -90,13 +110,24 @@ export function GerenciaHub({
   const [adding, setAdding] = useState(false);
   const [newNome, setNewNome] = useState('');
 
+  useEffect(() => {
+    let active = true;
+    void loadWorkspaceKv<CargoRow[]>(
+      uid,
+      'cargos',
+      DEFAULT_CARGOS,
+      `tms_cargos_${uid}`,
+    ).then((cloud) => {
+      if (active && Array.isArray(cloud) && cloud.length > 0) setCargos(cloud);
+    });
+    return () => {
+      active = false;
+    };
+  }, [uid]);
+
   const persistCargos = (next: CargoRow[]) => {
     setCargos(next);
-    try {
-      localStorage.setItem(`tms_cargos_${uid}`, JSON.stringify(next));
-    } catch {
-      // ignore storage errors
-    }
+    void saveWorkspaceKv(uid, 'cargos', next, `tms_cargos_${uid}`);
   };
 
   const filteredCargos = useMemo(() => {
@@ -125,7 +156,11 @@ export function GerenciaHub({
   };
 
   const renderContent = () => {
-    if (active.group === 'graficos' || active.group === 'metas') {
+    if (effectiveActive.group === 'metas') {
+      return <MetasFilialView uid={uid} data={data} onNotify={onNotify} />;
+    }
+
+    if (effectiveActive.group === 'graficos') {
       return (
         <DashboardScreen
           data={data}
@@ -136,7 +171,7 @@ export function GerenciaHub({
       );
     }
 
-    if (active.group === 'seguro') {
+    if (effectiveActive.group === 'seguro') {
       return (
         <div className="bg-white border border-[#C8C8C8] p-4 max-w-xl mx-auto text-[#222]">
           <h2 className="text-[13px] font-bold border-b border-dotted border-[#888] pb-1 mb-3">
@@ -157,11 +192,11 @@ export function GerenciaHub({
       );
     }
 
-    if (active.group === 'unidades') {
+    if (effectiveActive.group === 'unidades') {
       return (
         <div className="bg-white border border-[#C8C8C8] p-4 max-w-2xl mx-auto text-[#222]">
           <h2 className="text-[13px] font-bold border-b border-dotted border-[#888] pb-1 mb-3">
-            {active.label}
+            {effectiveActive.label}
           </h2>
           <table className="w-full border-collapse text-[11px] border border-[#B0B0B0]">
             <thead>
@@ -185,25 +220,20 @@ export function GerenciaHub({
       );
     }
 
-    if (active.group === 'relatorios') {
+    if (effectiveActive.group === 'relatorios') {
       return (
-        <div className="bg-white border border-[#C8C8C8] p-4 max-w-2xl mx-auto text-[#222] space-y-3">
-          <h2 className="text-[13px] font-bold border-b border-dotted border-[#888] pb-1">Relatórios Gerenciais</h2>
-          <button
-            type="button"
-            onClick={() => {
-              exportToCsv(
-                'cargos_funcoes.csv',
-                ['COD', 'NOME', 'STATUS'],
-                cargos.map((c) => [String(c.cod), c.nome, c.status]),
-              );
-              onNotify('Relatório de Cargos e Funções exportado.');
-            }}
-            className="h-[30px] px-4 bg-white border border-[#16A34A] text-[#15803D] text-[11px] font-bold cursor-pointer"
-          >
-            Exportar Cargos e Funções (CSV)
-          </button>
-        </div>
+        <RelatoriosGerenciaisView
+          data={data}
+          onNotify={onNotify}
+          onExportCargos={() => {
+            exportToCsv(
+              'cargos_funcoes.csv',
+              ['COD', 'NOME', 'STATUS'],
+              cargos.map((c) => [String(c.cod), c.nome, c.status]),
+            );
+            onNotify('Relatório de Cargos e Funções exportado.');
+          }}
+        />
       );
     }
 
@@ -320,12 +350,20 @@ export function GerenciaHub({
   return (
     <div className="flex flex-col min-h-full bg-[#E2E2E2]">
       <ModuleTopNav
-        tabs={GERENCIA_TABS}
-        activeGroup={active.group}
-        activeCode={active.code}
+        tabs={allowedGerenciaTabs}
+        activeGroup={effectiveActive.group}
+        activeCode={effectiveActive.code}
         onSelect={(group, code, label) => setActive({ group, code, label })}
       />
-      <div className="p-2.5 flex-1">{renderContent()}</div>
+      <div className="p-2.5 flex-1">
+        {allowedGerenciaTabs.length === 0 ? (
+          <div className="bg-white border border-[#C8C8C8] p-6 text-center text-xs text-slate-600">
+            Nenhuma área do módulo <strong>Gerência</strong> está liberada para o seu usuário.
+          </div>
+        ) : (
+          renderContent()
+        )}
+      </div>
     </div>
   );
 }

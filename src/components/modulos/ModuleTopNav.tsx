@@ -41,7 +41,7 @@ export function ModuleTopNav({
   const bar = (
     <div
       ref={navRef}
-      className="bg-white border-b border-[#CCCCCC] px-2 sm:px-4 h-[34px] flex items-center justify-between gap-1 text-[11px] sm:text-[12px] text-[#555555] relative z-50 shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.06)] overflow-x-auto sm:overflow-visible"
+      className="bg-[#F6F9FC] border-b border-[#9CB2CC] px-2 sm:px-3.5 h-[36px] flex items-center justify-between gap-1 text-[11px] sm:text-[12px] text-[#354E68] relative z-50 shrink-0 shadow-[0_1px_2px_rgba(15,36,56,0.06)] overflow-x-auto sm:overflow-visible"
     >
       {tabs.map((tab) => {
         const isActive = activeGroup === tab.key;
@@ -56,8 +56,10 @@ export function ModuleTopNav({
                 setOpenKey(null);
                 onSelect(tab.key, tab.key, tab.label);
               }}
-              className={`h-[34px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer hover:text-[#111] whitespace-nowrap transition-colors shrink-0 ${
-                isActive ? 'font-bold text-[#111] bg-[#F3F4F6]' : ''
+              className={`h-[36px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer hover:text-[#0F2438] hover:bg-[#E8F1FA] whitespace-nowrap transition-colors shrink-0 border-b-2 ${
+                isActive
+                  ? 'font-bold text-[#0F2438] bg-white border-[#F26522]'
+                  : 'border-transparent'
               }`}
             >
               {tab.icon}
@@ -71,8 +73,10 @@ export function ModuleTopNav({
             <button
               type="button"
               onClick={() => setOpenKey((cur) => (cur === tab.key ? null : tab.key))}
-              className={`h-[34px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer hover:text-[#111] whitespace-nowrap transition-colors ${
-                isActive || isOpen ? 'font-bold text-[#111] bg-[#F3F4F6]' : ''
+              className={`h-[36px] px-2.5 inline-flex items-center gap-1.5 cursor-pointer hover:text-[#0F2438] hover:bg-[#E8F1FA] whitespace-nowrap transition-colors border-b-2 ${
+                isActive || isOpen
+                  ? 'font-bold text-[#0F2438] bg-white border-[#F26522]'
+                  : 'border-transparent'
               }`}
             >
               {tab.icon}
@@ -83,7 +87,7 @@ export function ModuleTopNav({
               <div
                 className={`absolute top-full ${
                   tab.alignRight ? 'right-0' : 'left-0'
-                } min-w-[215px] max-w-[280px] max-h-[70vh] overflow-y-auto bg-white border border-[#CFCFCF] shadow-xl py-1 z-50`}
+                } min-w-[220px] max-w-[290px] max-h-[70vh] overflow-y-auto brudam-scroll bg-white border border-[#8FA6C2] rounded-[2px] shadow-xl py-1 z-50`}
               >
                 {tab.items.map((item) => {
                   const selected = isActive && activeCode === item.code;
@@ -97,8 +101,8 @@ export function ModuleTopNav({
                       }}
                       className={`w-full text-left px-3.5 py-2 text-[12px] cursor-pointer transition-colors leading-snug ${
                         selected
-                          ? 'bg-[#EAF2FA] text-[#0F2C4C] font-bold'
-                          : 'text-[#555] hover:bg-[#F3F3F3] hover:text-[#111]'
+                          ? 'bg-[#EAF2FA] text-[#0F2438] font-bold'
+                          : 'text-[#354E68] hover:bg-[#F3F8FD] hover:text-[#0F2438]'
                       }`}
                     >
                       {item.label}

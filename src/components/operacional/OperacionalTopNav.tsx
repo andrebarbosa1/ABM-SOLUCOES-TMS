@@ -146,10 +146,12 @@ function getMenuIcon(key: OperacionalGroupKey) {
 export function OperacionalTopNav({
   activeGroup,
   activeCode,
+  allowedGroups,
   onSelect,
 }: {
   activeGroup: OperacionalGroupKey;
   activeCode: string;
+  allowedGroups?: OperacionalGroupKey[];
   onSelect: (group: OperacionalGroupKey, code: string, label: string) => void;
 }) {
   const [openKey, setOpenKey] = useState<OperacionalGroupKey | null>(null);
@@ -170,7 +172,7 @@ export function OperacionalTopNav({
       ref={navRef}
       className="bg-white border-b border-[#CCCCCC] px-2 sm:px-4 h-[34px] flex items-center justify-between gap-1 text-[11px] sm:text-[12px] text-[#555555] relative z-50 shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.06)] overflow-x-auto sm:overflow-visible"
     >
-      {OPERACIONAL_MENUS.map((menu) => {
+      {OPERACIONAL_MENUS.filter((menu) => !allowedGroups || allowedGroups.includes(menu.key)).map((menu) => {
         const isActive = activeGroup === menu.key;
         const isOpen = openKey === menu.key;
         const alignRight =

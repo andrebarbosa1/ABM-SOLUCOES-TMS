@@ -33,6 +33,8 @@ import {
   addDaysISO,
   clampNum,
   clampStr,
+  findActiveTripForDriver,
+  findDriverByPlate,
   formatBRL,
   formatDateBR,
   formatKg,
@@ -209,9 +211,14 @@ export function CriarViagemScreen({
     matchedVehicle?.capacidadeKg && totals.pesoKg > matchedVehicle.capacidadeKg,
   );
 
+  const activeTripForSelectedDriver = useMemo(
+    () => findActiveTripForDriver(data.manifestos, motoristaNome),
+    [data.manifestos, motoristaNome],
+  );
+
   /**
-   * Busca o veículo cadastrado e o último motorista vinculado à placa
-   * (em Manifestos/Viagens ou Coletas, além de cache local).
+   * Busca o veículo cadastrado e o motorista vinculado à placa
+   * (Manifesto anterior, Coleta anterior ou Proprietário do veículo).
    */
   const resolveDriverByPlate = (
     rawPlate: string,
@@ -224,47 +231,36 @@ export function CriarViagemScreen({
       return;
     }
 
-    const vehicle =
+    const res = findDriverByPlate({
+      rawPlate,
+      vehicles: data.vehicles,
+      drivers: data.drivers,
+      manifestos: data.manifestos,
+      coletas: data.coletas,
+    });
+    const fullVehicle =
       data.vehicles.find((v) => normalizePlate(v.placa) === norm) ?? null;
-    setMatchedVehicle(vehicle);
+    setMatchedVehicle(fullVehicle);
 
-    // 1. Última viagem / manifesto com essa placa
-    const latestManifesto = [...data.manifestos]
-      .sort((a, b) => (b.dataSaida || '').localeCompare(a.dataSaida || ''))
-      .find(
-        (m) =>
-          normalizePlate(m.veiculoPlaca) === norm && m.motoristaNome.trim().length > 0,
-      );
-
-    // 2. Última coleta com essa placa
-    const latestColeta = latestManifesto
-      ? null
-      : [...data.coletas]
-          .sort((a, b) => (b.dataColeta || '').localeCompare(a.dataColeta || ''))
-          .find(
-            (c) =>
-              normalizePlate(c.veiculoPlaca ?? '') === norm &&
-              (c.motoristaNome ?? '').trim().length > 0,
-          );
-
-    const foundDriver =
-      latestManifesto?.motoristaNome?.trim() ||
-      latestColeta?.motoristaNome?.trim() ||
-      '';
-
-    if (foundDriver) {
-      setMotoristaNome(foundDriver);
+    if (res.motoristaNome) {
+      setMotoristaNome(res.motoristaNome);
+      const conflict = findActiveTripForDriver(data.manifestos, res.motoristaNome);
       setAutoFillInfo({
-        tone: 'ok',
-        text: `Motorista preenchido automaticamente (${latestManifesto ? `última viagem ${latestManifesto.numero}` : `última coleta ${latestColeta?.numero}`})${vehicle ? ` · ${vehicle.modelo} (${vehicle.tipoVeiculo})` : ''}.`,
+        tone: conflict ? 'warn' : 'ok',
+        text: conflict
+          ? `Motorista "${res.motoristaNome}" vinculado (${res.sourceLabel}), mas já está na viagem ${conflict.numero} (${conflict.veiculoPlaca}) em trânsito.`
+          : `Motorista preenchido automaticamente (${res.sourceLabel})${fullVehicle ? ` · ${fullVehicle.modelo} (${fullVehicle.tipoVeiculo})` : ''}.`,
       });
       if (moveFocusOnEnter) {
-        window.setTimeout(() => scanInputRef.current?.focus(), 20);
+        window.setTimeout(
+          () => (conflict ? driverInputRef.current?.focus() : scanInputRef.current?.focus()),
+          20,
+        );
       }
-    } else if (vehicle) {
+    } else if (fullVehicle) {
       setAutoFillInfo({
         tone: 'warn',
-        text: `Veículo encontrado: ${vehicle.modelo} (${vehicle.tipoVeiculo} · ${formatKg(vehicle.capacidadeKg)}). Nenhum motorista anterior vinculado — selecione o motorista.`,
+        text: `Veículo encontrado: ${fullVehicle.modelo} (${fullVehicle.tipoVeiculo} · ${formatKg(fullVehicle.capacidadeKg)}). Nenhum motorista vinculado — selecione o motorista.`,
       });
       if (moveFocusOnEnter) {
         window.setTimeout(() => driverInputRef.current?.focus(), 20);
@@ -445,6 +441,15 @@ export function CriarViagemScreen({
       driverInputRef.current?.focus();
       return;
     }
+    const conflict = findActiveTripForDriver(data.manifestos, motoristaNome);
+    if (conflict) {
+      onNotify(
+        `O motorista ${motoristaNome.trim()} já possui a viagem ${conflict.numero} (${conflict.veiculoPlaca}) em trânsito. Finalize-a antes de criar outra viagem.`,
+        'error',
+      );
+      driverInputRef.current?.focus();
+      return;
+    }
     if (!origem.trim() || !destino.trim()) {
       onNotify('Informe origem e destino da viagem.', 'error');
       return;
@@ -457,6 +462,15 @@ export function CriarViagemScreen({
   };
 
   const executeCreateTrip = async (targetStatus: 'aberto' | 'em_viagem', kmSaida?: number) => {
+    const conflict = findActiveTripForDriver(data.manifestos, motoristaNome);
+    if (conflict) {
+      onNotify(
+        `O motorista ${motoristaNome.trim()} já possui a viagem ${conflict.numero} (${conflict.veiculoPlaca}) em trânsito. Finalize-a antes de criar outra viagem.`,
+        'error',
+      );
+      setDispatchKmOpen(false);
+      return;
+    }
     setSaving(true);
     try {
       const id = generateDocId('MDF');
@@ -690,7 +704,19 @@ export function CriarViagemScreen({
                 </div>
               </div>
 
-              {autoFillInfo && (
+              {activeTripForSelectedDriver && (
+                <div className="px-3 py-2 rounded border bg-red-50 border-red-300 text-red-900 text-xs font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
+                  <span>
+                    Motorista bloqueado: <strong>{motoristaNome.trim()}</strong> já está na viagem{' '}
+                    <strong className="font-mono">{activeTripForSelectedDriver.numero}</strong> (placa{' '}
+                    <strong className="font-mono">{activeTripForSelectedDriver.veiculoPlaca}</strong>) em trânsito.
+                    Finalize-a antes de criar outra viagem.
+                  </span>
+                </div>
+              )}
+
+              {autoFillInfo && !activeTripForSelectedDriver && (
                 <div
                   className={`px-3 py-2 rounded border text-xs font-medium flex items-center gap-2 ${
                     autoFillInfo.tone === 'ok'

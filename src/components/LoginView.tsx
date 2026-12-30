@@ -1,7 +1,11 @@
-import React, { useState } from 'react';
-import { signInWithEmailAndPassword, signInWithPopup } from 'firebase/auth';
-import { ArrowRight, Eye, EyeOff, Lock, ShieldCheck, User } from 'lucide-react';
-import hubImageUrl from '../assets/images/brudam_login_hub_1797619600082.jpg';
+import React, { useEffect, useState } from 'react';
+import {
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+} from 'firebase/auth';
+import { ArrowRight, Eye, EyeOff, Lock, User } from 'lucide-react';
+import hubImageUrl from '../assets/images/login_warehouse_bg_1798669795217.jpg';
 import {
   BrandingConfig,
   formatBrandTabTitle,
@@ -12,19 +16,34 @@ import {
 import { auth, formatAuthErrorPtBr, googleProvider } from '../lib/firebase';
 import { resolveLoginEmail } from '../lib/permissions';
 
+const REMEMBER_USER_KEY = 'tms_login_remembered_user';
+
 export function LoginView({ branding }: { branding: BrandingConfig }) {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberUser, setRememberUser] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [loadingMode, setLoadingMode] = useState<'none' | 'credentials' | 'google'>('none');
+  const [loadingMode, setLoadingMode] = useState<'none' | 'credentials' | 'google' | 'reset'>('none');
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
 
-  const primary = sanitizeHexColor(branding.corPrimaria);
-  const primaryLight = shiftHexColor(primary, 0.14);
-  const primaryDark = shiftHexColor(primary, -0.14);
-  const primaryBorder = shiftHexColor(primary, -0.22);
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(REMEMBER_USER_KEY);
+      if (saved) {
+        setIdentifier(saved);
+        setRememberUser(true);
+      }
+    } catch {
+      // ignora erro de leitura local
+    }
+  }, []);
+
+  const primary = sanitizeHexColor(branding.corPrimaria || '#FF7A0A');
+  const accentTop = shiftHexColor(primary, 0.22);
+  const accentBottom = shiftHexColor(primary, -0.1);
   const initial = getBrandInitial(branding.nomeEmpresa);
   const hasLogo = Boolean(branding.logoUrl) && !logoFailed;
   const authTitle = formatBrandTabTitle(branding, 'Autenticação');
@@ -32,6 +51,7 @@ export function LoginView({ branding }: { branding: BrandingConfig }) {
   const handleCredentialsSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setInfo(null);
     const email = resolveLoginEmail(identifier);
     if (!email) {
       setError('Informe seu usuário ou e-mail.');
@@ -44,6 +64,15 @@ export function LoginView({ branding }: { branding: BrandingConfig }) {
     setLoadingMode('credentials');
     try {
       await signInWithEmailAndPassword(auth, email, password);
+      try {
+        if (rememberUser) {
+          window.localStorage.setItem(REMEMBER_USER_KEY, identifier.trim());
+        } else {
+          window.localStorage.removeItem(REMEMBER_USER_KEY);
+        }
+      } catch {
+        // ignora erro de gravação local
+      }
     } catch (err) {
       const msg = formatAuthErrorPtBr(err);
       if (msg) setError(msg);
@@ -52,8 +81,29 @@ export function LoginView({ branding }: { branding: BrandingConfig }) {
     }
   };
 
+  const handleForgotPassword = async () => {
+    setError(null);
+    setInfo(null);
+    const email = resolveLoginEmail(identifier);
+    if (!email || !email.includes('@')) {
+      setError('Digite seu e-mail no campo "Usuário ou e-mail" e clique novamente em "Esqueci minha senha?".');
+      return;
+    }
+    setLoadingMode('reset');
+    try {
+      await sendPasswordResetEmail(auth, email);
+      setInfo(`Enviamos um link de redefinição de senha para ${email}.`);
+    } catch (err) {
+      const msg = formatAuthErrorPtBr(err);
+      setError(msg || 'Não foi possível enviar o e-mail de redefinição agora.');
+    } finally {
+      setLoadingMode('none');
+    }
+  };
+
   const handleGoogleSignIn = async () => {
     setError(null);
+    setInfo(null);
     setLoadingMode('google');
     try {
       await signInWithPopup(auth, googleProvider);
@@ -68,48 +118,66 @@ export function LoginView({ branding }: { branding: BrandingConfig }) {
   const busy = loadingMode !== 'none';
 
   return (
-    <div className="relative min-h-screen bg-[#081526] flex flex-col items-center justify-center p-4 overflow-hidden">
+    <div className="relative min-h-screen bg-[#051224] flex flex-col items-center justify-center p-4 overflow-hidden select-none">
+      {/* Plano de fundo logístico escuro em azul profundo */}
       {!imgFailed && (
         <img
           src={hubImageUrl}
           alt="Centro de distribuição logística"
           referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
-          className="absolute inset-0 w-full h-full object-cover brightness-50 contrast-110"
+          className="absolute inset-0 w-full h-full object-cover object-center scale-[1.02] brightness-[0.82] contrast-[1.08]"
         />
       )}
-      {/* Degradê azul escuro para alto contraste com o card branco */}
-      <div className="absolute inset-0 bg-gradient-to-br from-[#061121]/88 via-[#0B203B]/78 to-[#050E1C]/92" />
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 bg-gradient-to-br from-[#061831]/65 via-[#071D38]/48 to-[#030D1B]/72"
+      />
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(12,35,64,0.18)_0%,rgba(2,10,22,0.72)_100%)]"
+      />
 
-      {/* Card centralizado de autenticação */}
-      <div className="relative z-10 w-full max-w-[420px] bg-white rounded-[3px] overflow-hidden border border-[#243B55] shadow-2xl">
-        <div className="bg-[#0F233A] px-3.5 py-2 flex items-center gap-2 select-none">
+      {/* Janela central escura translúcida de autenticação */}
+      <div className="relative z-10 w-full max-w-[440px] rounded-[8px] overflow-hidden border border-[#2F4E70]/85 bg-[#0B1C30]/86 backdrop-blur-[10px] shadow-[0_26px_70px_rgba(0,0,0,0.68),0_0_0_1px_rgba(255,255,255,0.04)_inset]">
+        {/* Barra de título superior */}
+        <div className="bg-[#0A1A2C]/92 px-3.5 py-2.5 flex items-center gap-2.5">
           {hasLogo ? (
             <img
               src={branding.logoUrl}
               alt={branding.nomeEmpresa}
               onError={() => setLogoFailed(true)}
-              className="w-5 h-5 rounded-[2px] object-contain bg-white p-[1px] shrink-0"
+              className="w-5 h-5 rounded-[3px] object-contain bg-white p-[1px] shrink-0"
             />
           ) : (
             <span
-              className="w-5 h-5 rounded-[2px] text-white text-[10px] font-extrabold flex items-center justify-center shrink-0"
-              style={{ backgroundColor: primary }}
+              className="w-5 h-5 rounded-[3px] text-white text-[11px] font-bold flex items-center justify-center shrink-0"
+              style={{
+                background: `linear-gradient(180deg, ${accentTop} 0%, ${accentBottom} 100%)`,
+              }}
             >
               {initial}
             </span>
           )}
-          <span className="text-[12px] font-bold tracking-tight text-white truncate">
+          <span className="text-[13px] font-semibold tracking-tight text-white truncate">
             {authTitle}
           </span>
         </div>
-        <div className="h-[3px]" style={{ backgroundColor: primary }} />
 
-        <div className="px-6 pt-5 pb-5 bg-[#F8FAFC]">
-          {/* Cabeçalho dinâmico da empresa */}
-          <div className="flex items-center gap-3 pb-4 mb-4 border-b border-[#CBD5E1]">
+        {/* Filete laranja de destaque */}
+        <div
+          className="h-[2.5px] w-full"
+          style={{
+            background: `linear-gradient(90deg, ${accentTop} 0%, ${primary} 50%, ${accentTop} 100%)`,
+          }}
+        />
+
+        {/* Corpo do card */}
+        <div className="px-6 pt-5 pb-5">
+          {/* Cabeçalho da marca */}
+          <div className="flex items-center gap-3.5 mb-5">
             {hasLogo ? (
-              <div className="w-12 h-12 rounded-[3px] bg-white border border-[#CBD5E1] flex items-center justify-center p-1 shrink-0 overflow-hidden">
+              <div className="w-[52px] h-[52px] rounded-[6px] bg-white/95 flex items-center justify-center p-1.5 shrink-0 shadow-md overflow-hidden">
                 <img
                   src={branding.logoUrl}
                   alt={branding.nomeEmpresa}
@@ -119,41 +187,47 @@ export function LoginView({ branding }: { branding: BrandingConfig }) {
               </div>
             ) : (
               <div
-                className="w-12 h-12 rounded-[3px] text-white flex items-center justify-center font-extrabold text-2xl tracking-tight shrink-0 border"
-                style={{ backgroundColor: primary, borderColor: primaryBorder }}
+                className="w-[52px] h-[52px] rounded-[6px] text-white flex items-center justify-center font-bold text-[28px] leading-none shrink-0 shadow-[0_4px_14px_rgba(255,122,10,0.28)]"
+                style={{
+                  background: `linear-gradient(180deg, ${accentTop} 0%, ${accentBottom} 100%)`,
+                }}
               >
                 {initial}
               </div>
             )}
-            <div className="leading-tight min-w-0">
-              <div className="text-xl font-extrabold tracking-tight text-[#0F233A] truncate">
+            <div className="min-w-0 leading-tight">
+              <h1 className="text-[20px] font-bold tracking-tight text-white truncate">
                 {branding.nomeEmpresa}
-              </div>
+              </h1>
               {branding.nomeSistema && (
-                <div className="text-[11px] font-bold truncate" style={{ color: primary }}>
+                <div
+                  className="text-[12.5px] font-semibold truncate mt-0.5"
+                  style={{ color: accentTop }}
+                >
                   {branding.nomeSistema}
                 </div>
               )}
-              <div className="text-[11px] text-[#475569] truncate">
+              <div className="text-[11.5px] text-[#BACCE0] truncate mt-0.5">
                 {branding.subtitulo || 'Sistema Integrado de Gestão de Transportes'}
               </div>
             </div>
           </div>
 
+          {/* Formulário */}
           <form
             onSubmit={(e) => void handleCredentialsSignIn(e)}
             autoComplete="off"
-            className="space-y-3"
+            className="space-y-3.5 select-text"
           >
             <div>
               <label
                 htmlFor="tms-login-user"
-                className="block text-[11px] font-bold text-[#1E3A5F] mb-1"
+                className="block text-[12px] font-semibold text-white mb-1.5"
               >
                 Usuário ou e-mail
               </label>
               <div className="relative">
-                <User className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <User className="w-[15px] h-[15px] text-[#A2B6CC] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="tms-login-user"
                   name="tms_user_identifier"
@@ -165,9 +239,10 @@ export function LoginView({ branding }: { branding: BrandingConfig }) {
                   onChange={(e) => {
                     setIdentifier(e.target.value);
                     if (error) setError(null);
+                    if (info) setInfo(null);
                   }}
                   placeholder="Digite seu usuário ou e-mail"
-                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-white text-[#0F172A] border border-[#94A3B8] rounded-[2px] focus:outline-none focus:ring-1 focus:ring-[#0F233A]/30 focus:border-[#0F233A]"
+                  className="w-full h-[36px] pl-9 pr-3 text-[12px] bg-[#102237]/82 text-white placeholder-[#7F95AE] border border-[#3B5573] rounded-[4px] focus:outline-none focus:border-[#FF851B] focus:ring-1 focus:ring-[#FF851B]/40 transition-colors"
                 />
               </div>
             </div>
@@ -175,12 +250,12 @@ export function LoginView({ branding }: { branding: BrandingConfig }) {
             <div>
               <label
                 htmlFor="tms-login-pass"
-                className="block text-[11px] font-bold text-[#1E3A5F] mb-1"
+                className="block text-[12px] font-semibold text-white mb-1.5"
               >
                 Senha
               </label>
               <div className="relative">
-                <Lock className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Lock className="w-[15px] h-[15px] text-[#A2B6CC] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="tms-login-pass"
                   name="tms_user_password"
@@ -190,56 +265,91 @@ export function LoginView({ branding }: { branding: BrandingConfig }) {
                   onChange={(e) => {
                     setPassword(e.target.value);
                     if (error) setError(null);
+                    if (info) setInfo(null);
                   }}
                   placeholder="Digite sua senha"
-                  className="w-full pl-8 pr-9 py-1.5 text-xs bg-white text-[#0F172A] border border-[#94A3B8] rounded-[2px] focus:outline-none focus:ring-1 focus:ring-[#0F233A]/30 focus:border-[#0F233A]"
+                  className="w-full h-[36px] pl-9 pr-9 text-[12px] bg-[#102237]/82 text-white placeholder-[#7F95AE] border border-[#3B5573] rounded-[4px] focus:outline-none focus:border-[#FF851B] focus:ring-1 focus:ring-[#FF851B]/40 transition-colors"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
                   aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F233A] cursor-pointer"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#C2D3E5] hover:text-white cursor-pointer transition-colors"
                 >
-                  {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  {showPassword ? <EyeOff className="w-[15px] h-[15px]" /> : <Eye className="w-[15px] h-[15px]" />}
                 </button>
               </div>
+            </div>
+
+            {/* Lembrar usuário + Esqueci minha senha */}
+            <div className="flex items-center justify-between pt-0.5 text-[11.5px] select-none">
+              <label className="inline-flex items-center gap-2 text-[#E2ECF7] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={rememberUser}
+                  onChange={(e) => setRememberUser(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded-[2px] border border-[#5B7694] bg-transparent accent-[#FF7A0A] cursor-pointer"
+                />
+                <span>Lembrar meu usuário</span>
+              </label>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleForgotPassword()}
+                style={{ color: accentTop }}
+                className="font-medium hover:underline cursor-pointer disabled:opacity-60"
+              >
+                {loadingMode === 'reset' ? 'Enviando...' : 'Esqueci minha senha?'}
+              </button>
             </div>
 
             {error && (
               <div
                 role="alert"
-                className="p-2 text-[11px] leading-snug text-red-800 bg-red-50 border border-red-300 rounded-[2px]"
+                className="px-3 py-2 text-[11.5px] leading-snug text-red-200 bg-red-950/60 border border-red-400/50 rounded-[4px]"
               >
                 {error}
               </div>
             )}
 
+            {info && (
+              <div
+                role="status"
+                className="px-3 py-2 text-[11.5px] leading-snug text-emerald-200 bg-emerald-950/60 border border-emerald-400/50 rounded-[4px]"
+              >
+                {info}
+              </div>
+            )}
+
+            {/* Botão Entrar */}
             <button
               type="submit"
               disabled={busy}
               style={{
-                background: `linear-gradient(to bottom, ${primaryLight}, ${primaryDark})`,
-                borderColor: primaryBorder,
+                background: `linear-gradient(180deg, ${accentTop} 0%, ${primary} 55%, ${accentBottom} 100%)`,
+                boxShadow: '0 6px 20px rgba(255, 115, 0, 0.25), inset 0 1px 0 rgba(255,255,255,0.28)',
               }}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white border rounded-[2px] shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] hover:brightness-95 transition cursor-pointer disabled:opacity-60"
+              className="w-full h-[38px] flex items-center justify-center gap-2 px-4 text-[13.5px] font-semibold text-white rounded-[5px] border border-white/15 hover:brightness-105 active:brightness-95 transition cursor-pointer disabled:opacity-60"
             >
-              <Lock className="w-3.5 h-3.5" />
-              <span>{loadingMode === 'credentials' ? 'Entrando...' : 'Entrar com Usuário e Senha'}</span>
-              {loadingMode !== 'credentials' && <ArrowRight className="w-3.5 h-3.5" />}
+              <Lock className="w-[15px] h-[15px]" />
+              <span>{loadingMode === 'credentials' ? 'Entrando...' : 'Entrar'}</span>
+              {loadingMode !== 'credentials' && <ArrowRight className="w-[15px] h-[15px]" />}
             </button>
           </form>
 
-          <div className="my-3.5 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wide text-[#64748B]">
-            <span className="h-[1px] flex-1 bg-[#CBD5E1]" />
-            <span>ou</span>
-            <span className="h-[1px] flex-1 bg-[#CBD5E1]" />
+          {/* Separador OU */}
+          <div className="my-3.5 flex items-center gap-3 text-[11px] font-medium uppercase tracking-wider text-[#B8CBE0]">
+            <span className="h-[1px] flex-1 bg-[#324B67]" />
+            <span>OU</span>
+            <span className="h-[1px] flex-1 bg-[#324B67]" />
           </div>
 
+          {/* Botão Google */}
           <button
             type="button"
             onClick={() => void handleGoogleSignIn()}
             disabled={busy}
-            className="w-full flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-[#0F233A] bg-white hover:bg-[#EFF6FF] border border-[#94A3B8] rounded-[2px] transition-colors cursor-pointer disabled:opacity-60"
+            className="w-full h-[38px] flex items-center justify-center gap-2.5 px-4 text-[13px] font-semibold text-white bg-[#0D1E32]/75 hover:bg-[#162F4B]/85 border border-[#3B5573] rounded-[5px] transition-colors cursor-pointer disabled:opacity-60"
           >
             <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -261,29 +371,15 @@ export function LoginView({ branding }: { branding: BrandingConfig }) {
             </svg>
             <span>{loadingMode === 'google' ? 'Autenticando...' : 'Entrar com Google'}</span>
           </button>
-
-          <div className="mt-4 pt-3 border-t border-[#CBD5E1] grid grid-cols-2 gap-y-1.5 text-[11px] text-[#1E3A5F]">
-            <div>
-              <span className="font-mono font-bold" style={{ color: primary }}>#001</span> Emitir Minuta / CT-e
-            </div>
-            <div>
-              <span className="font-mono font-bold" style={{ color: primary }}>#126</span> Rastreamento
-            </div>
-            <div>
-              <span className="font-mono font-bold" style={{ color: primary }}>#130</span> Controle de Viagens
-            </div>
-            <div>
-              <span className="font-mono font-bold" style={{ color: primary }}>#910</span> Usuários &amp; Acesso
-            </div>
-          </div>
         </div>
 
-        <div className="px-4 py-2 bg-[#E2E8F0] border-t border-[#CBD5E1] flex items-center justify-between text-[11px] text-[#334155]">
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
-            Acesso autenticado
+        {/* Rodapé do card */}
+        <div className="px-5 py-2.5 bg-[#081626]/82 border-t border-[#263F5B] flex items-center justify-between text-[11px] text-[#A8BDD4]">
+          <span className="inline-flex items-center gap-1.5">
+            <Lock className="w-3.5 h-3.5 text-[#8BA3BE]" />
+            Acesso restrito
           </span>
-          <span className="font-mono text-[#475569]">Ctrl + Espaço</span>
+          <span className="text-[#BACCE0]">Versão 4.2.1</span>
         </div>
       </div>
     </div>

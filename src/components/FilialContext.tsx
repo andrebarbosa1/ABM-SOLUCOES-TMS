@@ -51,6 +51,39 @@ export function useFilial(): FilialContextValue {
 }
 
 /**
+ * Returns only real selectable units/branches (excludes the "Todas as Filiais" aggregate option).
+ */
+export function getSelectableFiliais(filiais: FilialOption[]): FilialOption[] {
+  return filiais.filter((f) => !f.isTodas);
+}
+
+/**
+ * Matches a stored user `unidadePrincipal` string against registered Filial options.
+ */
+export function matchFilialByValue(
+  filiais: FilialOption[],
+  raw?: string | null,
+): FilialOption | undefined {
+  const value = (raw || '').trim().toLowerCase();
+  if (!value) return undefined;
+  const selectable = getSelectableFiliais(filiais);
+  return selectable.find((f) => {
+    const id = f.id.trim().toLowerCase();
+    const nome = f.nome.trim().toLowerCase();
+    const sigla = (f.sigla || '').trim().toLowerCase();
+    const cidadeUf = (f.cidadeUf || '').trim().toLowerCase();
+    const full = sigla ? `${nome} (${sigla})` : nome;
+    return (
+      id === value ||
+      nome === value ||
+      (Boolean(sigla) && sigla === value) ||
+      full === value ||
+      (Boolean(cidadeUf) && cidadeUf === value)
+    );
+  });
+}
+
+/**
  * Checks whether a record belongs to the currently selected Filial.
  * - `Todas as Filiais`: matches everything.
  * - `Matriz`: matches explicit MATRIZ_FILIAL_ID OR legacy records without branch tags.

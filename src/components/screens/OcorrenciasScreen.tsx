@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { loadWorkspaceKv, saveWorkspaceKv } from '../../lib/cloudStore';
 import {
   Check,
   CheckCircle2,
@@ -134,6 +135,7 @@ export function OcorrenciasScreen({
   const [metaMap, setMetaMap] = useState<Record<string, PendenciaMeta>>({});
 
   useEffect(() => {
+    let active = true;
     try {
       const raw = window.localStorage.getItem(storageKey);
       if (raw) {
@@ -143,16 +145,23 @@ export function OcorrenciasScreen({
     } catch {
       // ignora erro de leitura local
     }
-  }, [storageKey]);
+    void loadWorkspaceKv<Record<string, PendenciaMeta>>(
+      uid,
+      'ocorrencia_meta',
+      {},
+      storageKey,
+    ).then((cloud) => {
+      if (active && cloud && typeof cloud === 'object') setMetaMap(cloud);
+    });
+    return () => {
+      active = false;
+    };
+  }, [uid, storageKey]);
 
   const updateMetaLocal = (occId: string, patch: Partial<PendenciaMeta>) => {
     setMetaMap((prev) => {
       const next = { ...prev, [occId]: { ...(prev[occId] ?? {}), ...patch } };
-      try {
-        window.localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // ignora quota cheia
-      }
+      void saveWorkspaceKv(uid, 'ocorrencia_meta', next, storageKey);
       return next;
     });
   };

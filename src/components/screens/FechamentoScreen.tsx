@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Banknote, CheckSquare } from 'lucide-react';
-import { Driver, Manifesto, Minuta, ScreenCode } from '../../lib/types';
+import { Banknote, CheckSquare, Plus, Printer, Trash2 } from 'lucide-react';
+import { Driver, Manifesto, Minuta, ScreenCode, Workspace } from '../../lib/types';
 import {
   addDaysISO,
   clampStr,
@@ -10,8 +10,10 @@ import {
   generateSeqCode,
 } from '../../lib/tmsUtils';
 import { createRecord } from '../../lib/tmsService';
+import { ReciboAcertoModal, ReciboDesconto } from '../documentos/ReciboAcertoModal';
 import {
   btnPrimaryCls,
+  btnSecondaryCls,
   EmptyState,
   Field,
   inputCls,
@@ -21,6 +23,7 @@ import {
 
 export function FechamentoScreen({
   uid,
+  workspace,
   drivers,
   minutas,
   manifestos,
@@ -31,6 +34,7 @@ export function FechamentoScreen({
   onToggleFavorite,
 }: {
   uid: string;
+  workspace?: Workspace | null;
   drivers: Driver[];
   minutas: Minuta[];
   manifestos: Manifesto[];
@@ -45,6 +49,10 @@ export function FechamentoScreen({
   const [valorFixoEntrega, setValorFixoEntrega] = useState('0');
   const [vencimento, setVencimento] = useState(addDaysISO(5));
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [descontos, setDescontos] = useState<ReciboDesconto[]>([]);
+  const [descLabel, setDescLabel] = useState('');
+  const [descValor, setDescValor] = useState('');
+  const [reciboOpen, setReciboOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Itens elegíveis para fechamento: minutas entregues + manifestos encerrados
@@ -105,7 +113,21 @@ export function FechamentoScreen({
   const somaBase = selectedItems.reduce((s, i) => s + i.valorBase, 0);
   const pctNum = Math.max(0, Number(String(percentual).replace(',', '.')) || 0);
   const fixoNum = Math.max(0, Number(String(valorFixoEntrega).replace(',', '.')) || 0);
-  const totalRepasse = Number(((somaBase * pctNum) / 100 + selectedItems.length * fixoNum).toFixed(2));
+  const totalBruto = Number(((somaBase * pctNum) / 100 + selectedItems.length * fixoNum).toFixed(2));
+  const totalDescontos = Number(descontos.reduce((s, d) => s + d.valor, 0).toFixed(2));
+  const totalRepasse = Math.max(0, Number((totalBruto - totalDescontos).toFixed(2)));
+  const matchedDriver = drivers.find((d) => d.nome.trim().toLowerCase() === parceiro.trim().toLowerCase());
+
+  const handleAddDesconto = () => {
+    const val = Math.max(0, Number(String(descValor).replace(',', '.')) || 0);
+    if (!descLabel.trim() || val <= 0) {
+      onNotify('Informe descrição e valor do desconto/adiantamento.', 'err');
+      return;
+    }
+    setDescontos((prev) => [...prev, { descricao: descLabel.trim(), valor: val }]);
+    setDescLabel('');
+    setDescValor('');
+  };
 
   const handleGerarTitulo = async () => {
     if (!parceiro.trim()) {
@@ -117,19 +139,20 @@ export function FechamentoScreen({
       return;
     }
     if (totalRepasse <= 0) {
-      onNotify('O valor calculado de repasse deve ser maior que zero.', 'err');
+      onNotify('O valor líquido de repasse deve ser maior que zero.', 'err');
       return;
     }
     setSaving(true);
     try {
       const refs = selectedItems.map((i) => i.numero).join(', ');
+      const descTxt = totalDescontos > 0 ? ` | Desc.: ${formatBRL(totalDescontos)}` : '';
       await createRecord('financeiro', generateDocId('FIN'), uid, {
         numero: generateSeqCode('REP'),
         kind: 'pagar',
         categoria: 'Comissão / Repasse',
         parceiro: clampStr(parceiro, 140),
         descricao: clampStr(
-          `Fechamento (${selectedItems.length} item/ns · ${pctNum}% + R$ ${fixoNum.toFixed(2)}/un): ${refs}`,
+          `Fechamento (${selectedItems.length} item/ns · ${pctNum}% + R$ ${fixoNum.toFixed(2)}/un${descTxt}): ${refs}`,
           240,
         ),
         referencia: clampStr(selectedItems[0]?.numero, 40),
@@ -138,8 +161,9 @@ export function FechamentoScreen({
         status: 'aberto',
       });
       setSelectedIds([]);
+      setDescontos([]);
       await onChanged();
-      onNotify(`Repasse de ${formatBRL(totalRepasse)} enviado ao Contas a Pagar (#620)!`);
+      onNotify(`Repasse líquido de ${formatBRL(totalRepasse)} enviado ao Contas a Pagar (#620)!`);
       onNavigate('620');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao gerar fechamento.', 'err');
@@ -286,6 +310,56 @@ export function FechamentoScreen({
             />
           </Field>
 
+          {/* Descontos e Adiantamentos */}
+          <div className="border-t border-[#E2E8F0] pt-2.5 space-y-2">
+            <div className="text-[11px] font-bold text-[#232E36]">Descontos / Adiantamentos</div>
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={descLabel}
+                onChange={(e) => setDescLabel(e.target.value)}
+                placeholder="Ex.: Vale combustível, adiantamento"
+                className={`${inputCls} flex-1 text-[11px]`}
+              />
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={descValor}
+                onChange={(e) => setDescValor(e.target.value)}
+                placeholder="R$"
+                className={`${inputCls} w-20 font-mono text-[11px]`}
+              />
+              <button
+                type="button"
+                onClick={handleAddDesconto}
+                className={`${btnSecondaryCls} px-2`}
+                title="Adicionar desconto"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {descontos.length > 0 && (
+              <div className="space-y-1 text-[11px]">
+                {descontos.map((d, idx) => (
+                  <div key={`${d.descricao}-${idx}`} className="flex items-center justify-between bg-red-50/70 border border-red-200 px-2 py-1 rounded-[2px]">
+                    <span className="truncate">{d.descricao}</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="font-mono font-semibold text-red-700">- {formatBRL(d.valor)}</span>
+                      <button
+                        type="button"
+                        onClick={() => setDescontos((p) => p.filter((_, i) => i !== idx))}
+                        className="text-slate-400 hover:text-red-700 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="bg-[#EEF1F4] border border-[#D4DCE4] rounded p-3 space-y-1.5 text-xs">
             <div className="flex justify-between">
               <span className="text-slate-600">Itens selecionados:</span>
@@ -295,11 +369,31 @@ export function FechamentoScreen({
               <span className="text-slate-600">Base de cálculo:</span>
               <span className="font-mono font-semibold">{formatBRL(somaBase)}</span>
             </div>
+            <div className="flex justify-between">
+              <span className="text-slate-600">Total bruto (repasse):</span>
+              <span className="font-mono font-semibold">{formatBRL(totalBruto)}</span>
+            </div>
+            {totalDescontos > 0 && (
+              <div className="flex justify-between text-red-700">
+                <span>Descontos / adiant.:</span>
+                <span className="font-mono font-semibold">- {formatBRL(totalDescontos)}</span>
+              </div>
+            )}
             <div className="flex justify-between border-t border-[#CBD5E1] pt-1.5 text-sm font-bold text-[#232E36]">
-              <span>Total do repasse:</span>
+              <span>Líquido a pagar:</span>
               <span className="font-mono text-[#F26522]">{formatBRL(totalRepasse)}</span>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setReciboOpen(true)}
+            disabled={selectedItems.length === 0}
+            className={`${btnSecondaryCls} w-full py-2 justify-center`}
+          >
+            <Printer className="w-4 h-4" />
+            Gerar Recibo de Acerto (PDF)
+          </button>
 
           <button
             type="button"
@@ -312,6 +406,23 @@ export function FechamentoScreen({
           </button>
         </Panel>
       </div>
+
+      <ReciboAcertoModal
+        open={reciboOpen}
+        workspace={workspace}
+        beneficiario={parceiro}
+        cpf={matchedDriver?.cpf}
+        vinculo={matchedDriver?.vinculo}
+        percentual={pctNum}
+        valorFixoEntrega={fixoNum}
+        vencimento={vencimento}
+        itens={selectedItems}
+        descontos={descontos}
+        totalBruto={totalBruto}
+        totalDescontos={totalDescontos}
+        totalLiquido={totalRepasse}
+        onClose={() => setReciboOpen(false)}
+      />
     </div>
   );
 }

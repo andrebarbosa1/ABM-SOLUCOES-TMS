@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { loadWorkspaceKv, saveWorkspaceKv } from '../../lib/cloudStore';
 import {
   BadgeDollarSign,
   CalendarClock,
@@ -33,6 +34,7 @@ import {
   btnSecondaryCls,
   inputCls,
 } from '../UiPrimitives';
+import { usePermissions } from '../PermissionsContext';
 
 type RhTab = 'painel' | 'colaboradores' | 'motoristas' | 'ponto' | 'folha' | 'ferias';
 
@@ -63,11 +65,7 @@ function loadPonto(uid: string): PontoRegistro[] {
 }
 
 function savePonto(uid: string, list: PontoRegistro[]) {
-  try {
-    localStorage.setItem(`tms_rh_ponto_${uid}`, JSON.stringify(list.slice(0, 500)));
-  } catch {
-    // ignore storage quota errors
-  }
+  void saveWorkspaceKv(uid, 'rh_ponto', list.slice(0, 500), `tms_rh_ponto_${uid}`);
 }
 
 function statusBadgeCls(st?: string): string {
@@ -91,6 +89,7 @@ export function RhHub({
   onNotify: (msg: string, tone?: 'success' | 'error' | 'ok' | 'err') => void;
   onNavigate: (code: ScreenCode) => void;
 }) {
+  const { canAccessSubArea } = usePermissions();
   const [tab, setTab] = useState<RhTab>('painel');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('TODOS');
@@ -107,6 +106,21 @@ export function RhHub({
 
   // Ponto & Frequência
   const [pontos, setPontos] = useState<PontoRegistro[]>(() => loadPonto(uid));
+
+  useEffect(() => {
+    let active = true;
+    void loadWorkspaceKv<PontoRegistro[]>(
+      uid,
+      'rh_ponto',
+      [],
+      `tms_rh_ponto_${uid}`,
+    ).then((cloud) => {
+      if (active && Array.isArray(cloud)) setPontos(cloud);
+    });
+    return () => {
+      active = false;
+    };
+  }, [uid]);
   const [pData, setPData] = useState(todayISO());
   const [pColabId, setPColabId] = useState('');
   const [pEntrada, setPEntrada] = useState('08:00');
@@ -314,37 +328,52 @@ export function RhHub({
       />
 
       {/* Navegação de abas RH */}
-      <div className="flex flex-wrap items-center gap-1 bg-white border border-[#94ACC7] p-1.5 rounded-[2px]">
-        {([
+      {(() => {
+        const allRhTabs: Array<{ id: RhTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
           { id: 'painel', label: 'Painel RH', icon: Users },
           { id: 'colaboradores', label: `Colaboradores (${colaboradores.length})`, icon: UserCheck },
           { id: 'motoristas', label: `Motoristas & CNH (${data.drivers.length})`, icon: Truck },
           { id: 'ponto', label: 'Ponto & Frequência', icon: Clock },
           { id: 'folha', label: 'Folha & Pagamentos', icon: BadgeDollarSign },
           { id: 'ferias', label: 'Férias & Afastamentos', icon: CalendarClock },
-        ] as const).map((item) => {
-          const Icon = item.icon;
-          const active = tab === item.id;
+        ];
+        const allowedRhTabs = allRhTabs.filter((item) => canAccessSubArea('350', item.id));
+        const activeRhTab: RhTab | null = allowedRhTabs.some((t) => t.id === tab)
+          ? tab
+          : (allowedRhTabs[0]?.id ?? null);
+        if (allowedRhTabs.length === 0 || !activeRhTab) {
           return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={`px-2.5 py-1.5 text-[11px] font-bold rounded-[2px] border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                active
-                  ? 'bg-[#0F2C4C] text-white border-[#0F2C4C]'
-                  : 'bg-[#F8FAFC] text-[#1E3B59] border-[#CBD5E1] hover:bg-[#EAF2FA]'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              {item.label}
-            </button>
+            <div className="bg-white border border-[#C8C8C8] p-6 text-center text-xs text-slate-600">
+              Nenhuma área do módulo <strong>RH</strong> está liberada para o seu usuário.
+            </div>
           );
-        })}
-      </div>
+        }
+        return (
+          <>
+            <div className="flex flex-wrap items-center gap-1 bg-white border border-[#94ACC7] p-1.5 rounded-[2px]">
+              {allowedRhTabs.map((item) => {
+                const Icon = item.icon;
+                const active = activeRhTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setTab(item.id)}
+                    className={`px-2.5 py-1.5 text-[11px] font-bold rounded-[2px] border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#0F2C4C] text-white border-[#0F2C4C]'
+                        : 'bg-[#F8FAFC] text-[#1E3B59] border-[#CBD5E1] hover:bg-[#EAF2FA]'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
 
-      {/* ABA 1: PAINEL RH */}
-      {tab === 'painel' && (
+            {/* ABA 1: PAINEL RH */}
+            {activeRhTab === 'painel' && (
         <div className="space-y-3">
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5">
             <Panel className="p-3 border-l-4 border-l-[#0F2C4C]">
@@ -449,7 +478,7 @@ export function RhHub({
       )}
 
       {/* ABA 2: COLABORADORES */}
-      {tab === 'colaboradores' && (
+      {activeRhTab === 'colaboradores' && (
         <div className="space-y-2.5">
           <Panel className="p-2.5 flex flex-wrap items-center gap-2 bg-[#F8FAFC]">
             <div className="relative flex-1 min-w-[200px]">
@@ -551,7 +580,7 @@ export function RhHub({
       )}
 
       {/* ABA 3: MOTORISTAS & CNH */}
-      {tab === 'motoristas' && (
+      {activeRhTab === 'motoristas' && (
         <Panel className="p-3 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D5E1EF] pb-2">
             <div className="text-xs font-bold text-[#0F2C4C]">
@@ -607,7 +636,7 @@ export function RhHub({
       )}
 
       {/* ABA 4: PONTO & FREQUÊNCIA */}
-      {tab === 'ponto' && (
+      {activeRhTab === 'ponto' && (
         <div className="space-y-2.5">
           <Panel className="p-3">
             <form onSubmit={handleAddPonto} className="grid grid-cols-2 md:grid-cols-8 gap-2 items-end">
@@ -702,7 +731,7 @@ export function RhHub({
       )}
 
       {/* ABA 5: FOLHA & PAGAMENTOS */}
-      {tab === 'folha' && (
+      {activeRhTab === 'folha' && (
         <div className="space-y-2.5">
           <Panel className="p-3 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D5E1EF] pb-2">
@@ -816,7 +845,7 @@ export function RhHub({
       )}
 
       {/* ABA 6: FÉRIAS & AFASTAMENTOS */}
-      {tab === 'ferias' && (
+      {activeRhTab === 'ferias' && (
         <Panel className="p-3 space-y-2.5">
           <div className="text-xs font-bold text-[#0F2C4C] border-b border-[#D5E1EF] pb-2">
             Controle Rápido de Situação (Ativo, Férias, Afastado, Desligado)
@@ -866,7 +895,9 @@ export function RhHub({
           )}
         </Panel>
       )}
-
+          </>
+        );
+      })()}
     </div>
   );
 }

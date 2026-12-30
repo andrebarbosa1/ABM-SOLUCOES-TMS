@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { CheckCircle2, Copy, FileCheck2, MapPin, Package, Search, Truck } from 'lucide-react';
-import { Minuta, MinutaEvento } from '../../lib/types';
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, Copy, FileCheck2, Link2, MapPin, MessageCircle, Package, Printer, Search, Truck } from 'lucide-react';
+import { loadPodProofCloud, publishLivePublicTracking } from '../../lib/cloudStore';
+import { Minuta, MinutaEvento, Workspace } from '../../lib/types';
 import {
   formatBRL,
   formatDateBR,
@@ -10,7 +11,14 @@ import {
   getSignaturePreviewLocal,
   MINUTA_STATUS_META,
 } from '../../lib/tmsUtils';
+import {
+  buildLivePublicTrackingUrl,
+  buildPublicTrackingSnapshot,
+  buildPublicTrackingUrl,
+} from '../../lib/publicTrackingLink';
 import { listMinutaEventos } from '../../lib/tmsService';
+import { PodPrintModal } from '../documentos/PodPrintModal';
+import { ShipmentRouteMap } from '../maps/ShipmentRouteMap';
 import { btnPrimaryCls, btnSecondaryCls, inputCls, PageHeader, Panel } from '../UiPrimitives';
 
 const STEPS: Array<{ key: Minuta['status']; label: string }> = [
@@ -30,12 +38,14 @@ function getStepIndex(status: Minuta['status']): number {
 export function PortalRastreioScreen({
   uid,
   minutas,
+  workspace,
   onNotify,
   isFavorite,
   onToggleFavorite,
 }: {
   uid: string;
   minutas: Minuta[];
+  workspace?: Workspace | null;
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
   isFavorite?: boolean;
   onToggleFavorite?: () => void;
@@ -45,6 +55,34 @@ export function PortalRastreioScreen({
   const [searched, setSearched] = useState(false);
   const [eventos, setEventos] = useState<MinutaEvento[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(false);
+  const [podOpen, setPodOpen] = useState(false);
+  const [cloudPreviewUrl, setCloudPreviewUrl] = useState<string | null>(null);
+  const [cloudSigUrl, setCloudSigUrl] = useState<string | null>(null);
+  const [liveTokenUrl, setLiveTokenUrl] = useState<string>('');
+  const [publishingLink, setPublishingLink] = useState(false);
+
+  useEffect(() => {
+    if (!found) {
+      setCloudPreviewUrl(null);
+      setCloudSigUrl(null);
+      setLiveTokenUrl('');
+      return;
+    }
+    let active = true;
+    const ownerId = found.ownerId || uid;
+    setCloudPreviewUrl(getCanhotoPreviewLocal(found.id));
+    setCloudSigUrl(getSignaturePreviewLocal(found.id));
+    setLiveTokenUrl('');
+    void loadPodProofCloud(ownerId, found.id, 'photo').then((url) => {
+      if (active && url) setCloudPreviewUrl(url);
+    });
+    void loadPodProofCloud(ownerId, found.id, 'signature').then((url) => {
+      if (active && url) setCloudSigUrl(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [found, uid]);
 
   const handleSearch = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -89,8 +127,45 @@ export function PortalRastreioScreen({
     }
   };
 
-  const previewUrl = found ? getCanhotoPreviewLocal(found.id) : null;
-  const sigUrl = found ? getSignaturePreviewLocal(found.id) : null;
+  const previewUrl = cloudPreviewUrl ?? (found ? getCanhotoPreviewLocal(found.id) : null);
+  const sigUrl = cloudSigUrl ?? (found ? getSignaturePreviewLocal(found.id) : null);
+
+  const fallbackTrackingUrl = found
+    ? buildPublicTrackingUrl(buildPublicTrackingSnapshot(found, eventos, workspace))
+    : '';
+  const publicTrackingUrl = liveTokenUrl || fallbackTrackingUrl;
+
+  const handleCopyPublicLink = async () => {
+    if (!found) return;
+    setPublishingLink(true);
+    try {
+      const token = await publishLivePublicTracking(found.ownerId || uid, found, eventos, workspace);
+      const urlToCopy = token ? buildLivePublicTrackingUrl(token) : fallbackTrackingUrl;
+      if (token) setLiveTokenUrl(urlToCopy);
+      await navigator.clipboard.writeText(urlToCopy);
+      onNotify(
+        token
+          ? 'Link público em tempo real copiado! O cliente verá atualizações automáticas sem login.'
+          : 'Link público de rastreio copiado! O cliente pode abrir sem login.',
+      );
+    } catch {
+      onNotify('Não foi possível copiar o link automaticamente.', 'err');
+    } finally {
+      setPublishingLink(false);
+    }
+  };
+
+  const whatsappHref = found
+    ? `https://wa.me/?text=${encodeURIComponent(
+        `Acompanhamento ${found.numero} (${MINUTA_STATUS_META[found.status].label})\n` +
+          `NF-e: ${found.numeroNfe || '—'}\n` +
+          `Rota: ${found.origem} → ${found.destino}\n` +
+          `Previsão: ${formatDateBR(found.previsaoEntrega)}` +
+          (found.recebedorNome ? `\nRecebedor: ${found.recebedorNome}` : '') +
+          (found.dataEntrega ? ` em ${formatDateBR(found.dataEntrega)}` : '') +
+          (publicTrackingUrl ? `\n\nAcompanhe no mapa:\n${publicTrackingUrl}` : ''),
+      )}`
+    : '#';
 
   return (
     <div>
@@ -217,10 +292,39 @@ export function PortalRastreioScreen({
                   {found.remetente} <span className="mx-1 text-slate-400">→</span> {found.destinatario}
                 </div>
               </div>
-              <button type="button" onClick={handleCopySummary} className={btnSecondaryCls}>
-                <Copy className="w-3.5 h-3.5" />
-                Copiar resumo
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={publishingLink}
+                  onClick={() => { void handleCopyPublicLink(); }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[3px] border border-[#0B5ED7] bg-[#E8F1FD] hover:bg-[#D5E6FC] text-[#0B5ED7] text-xs font-semibold cursor-pointer transition-colors disabled:opacity-60"
+                  title="Copiar link externo de rastreio em tempo real (atualiza automaticamente sem login)"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  {publishingLink ? 'Gerando...' : 'Link público'}
+                </button>
+                <a
+                  href={whatsappHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[3px] border border-[#16A34A] bg-[#F0FDF4] hover:bg-[#DCFCE7] text-[#15803D] text-xs font-semibold transition-colors"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  WhatsApp
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPodOpen(true)}
+                  className={btnSecondaryCls}
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Imprimir POD (PDF)
+                </button>
+                <button type="button" onClick={handleCopySummary} className={btnSecondaryCls}>
+                  <Copy className="w-3.5 h-3.5" />
+                  Copiar resumo
+                </button>
+              </div>
             </div>
 
             {/* Stepper visual */}
@@ -281,6 +385,12 @@ export function PortalRastreioScreen({
               </div>
             </div>
           </Panel>
+
+          <ShipmentRouteMap
+            origem={found.origem}
+            destino={found.destino}
+            status={found.status}
+          />
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <Panel className="lg:col-span-2 p-4">
@@ -358,6 +468,16 @@ export function PortalRastreioScreen({
           </div>
         </div>
       )}
+
+      <PodPrintModal
+        open={podOpen}
+        minuta={found}
+        eventos={eventos}
+        workspace={workspace}
+        sigUrl={sigUrl}
+        previewUrl={previewUrl}
+        onClose={() => setPodOpen(false)}
+      />
     </div>
   );
 }

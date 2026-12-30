@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Trash2, CheckCircle2, Download } from 'lucide-react';
+import { Plus, Trash2, CheckCircle2, Download, Printer } from 'lucide-react';
 import {
   DESPESA_CATEGORIAS,
   FINANCEIRO_STATUS_META,
@@ -29,6 +29,7 @@ import {
   inputCls,
 } from '../UiPrimitives';
 import { resolveFilialFields, useFilial } from '../FilialContext';
+import { FaturaPdfModal } from '../financeiro/FaturaPdfModal';
 
 export function FinanceiroScreen({
   uid,
@@ -59,6 +60,8 @@ export function FinanceiroScreen({
   const [vencimento, setVencimento] = useState(addDaysISO(15));
   const [valor, setValor] = useState('');
   const [saving, setSaving] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [pdfEntries, setPdfEntries] = useState<FinanceiroEntry[]>([]);
 
   const toggleSort = (col: typeof sortBy) => {
     if (sortBy === col) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -154,6 +157,18 @@ export function FinanceiroScreen({
         onToggleFavorite={onToggleFavorite}
         actions={
           <>
+            {isReceber && selectedIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setPdfEntries(items.filter((i) => selectedIds.includes(i.id)))
+                }
+                className={btnSecondaryCls}
+              >
+                <Printer className="w-3.5 h-3.5 text-[#1565C0]" />
+                Fatura consolidada ({selectedIds.length})
+              </button>
+            )}
             <button
               type="button"
               disabled={items.length === 0}
@@ -228,6 +243,20 @@ export function FinanceiroScreen({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-[#232E36] text-white text-[11px] font-semibold">
+                  {isReceber && (
+                    <th className="py-2.5 px-3 w-9 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label="Selecionar todos"
+                        checked={items.length > 0 && selectedIds.length === items.length}
+                        onChange={() =>
+                          setSelectedIds((prev) =>
+                            prev.length === items.length ? [] : items.map((i) => i.id),
+                          )
+                        }
+                      />
+                    </th>
+                  )}
                   <th className="py-2.5 px-4">
                     <SortHeader label="Título" active={sortBy === 'numero'} dir={sortDir} onClick={() => toggleSort('numero')} />
                   </th>
@@ -250,8 +279,24 @@ export function FinanceiroScreen({
                 {items.map((item) => {
                   const st = FINANCEIRO_STATUS_META[item.status];
                   return (
-                    <tr key={item.id} className="hover:bg-[#FFF7F3]">
-                      <td className="py-2.5 px-4 font-mono font-semibold text-[#F26522] whitespace-nowrap">
+                    <tr key={item.id} className={selectedIds.includes(item.id) ? 'bg-[#DCEBFA]/70' : 'hover:bg-[#F3F8FD]'}>
+                      {isReceber && (
+                        <td className="py-2.5 px-3 text-center">
+                          <input
+                            type="checkbox"
+                            aria-label={`Selecionar ${item.numero}`}
+                            checked={selectedIds.includes(item.id)}
+                            onChange={() =>
+                              setSelectedIds((prev) =>
+                                prev.includes(item.id)
+                                  ? prev.filter((id) => id !== item.id)
+                                  : [...prev, item.id],
+                              )
+                            }
+                          />
+                        </td>
+                      )}
+                      <td className="py-2.5 px-4 font-mono font-semibold text-[#1565C0] whitespace-nowrap">
                         {item.numero}
                       </td>
                       <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
@@ -278,6 +323,17 @@ export function FinanceiroScreen({
                         <StatusText label={st.label} colorClass={st.colorClass} />
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-2.5">
+                        {isReceber && (
+                          <button
+                            type="button"
+                            onClick={() => setPdfEntries([item])}
+                            title="Visualizar e salvar fatura em PDF"
+                            className="inline-flex items-center gap-1 text-[#1565C0] hover:underline font-semibold cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            PDF
+                          </button>
+                        )}
                         {item.status !== 'pago' && item.status !== 'cancelado' && (
                           <button
                             type="button"
@@ -310,10 +366,10 @@ export function FinanceiroScreen({
               </tbody>
               <tfoot className="bg-[#EEF1F4] border-t border-[#CBD5E1] text-[11px] font-semibold text-[#232E36]">
                 <tr>
-                  <td colSpan={5} className="py-2 px-4">
+                  <td colSpan={isReceber ? 6 : 5} className="py-2 px-4">
                     Total ({items.length} títulos · em aberto {formatBRL(totals.emAberto)})
                   </td>
-                  <td className="py-2 px-4 text-right font-mono tabular-nums text-[#F26522]">
+                  <td className="py-2 px-4 text-right font-mono tabular-nums text-[#0F2438]">
                     {formatBRL(totals.geral)}
                   </td>
                   <td colSpan={2} />
@@ -423,6 +479,13 @@ export function FinanceiroScreen({
           </div>
         </form>
       </ModalShell>
+
+      <FaturaPdfModal
+        open={pdfEntries.length > 0}
+        entries={pdfEntries}
+        data={data}
+        onClose={() => setPdfEntries([])}
+      />
     </div>
   );
 }

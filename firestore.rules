@@ -89,8 +89,8 @@ service cloud.firestore {
 
     function isValidScreenCodeList(listVal) {
       return listVal is list
-        && listVal.size() <= 30
-        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 6));
+        && listVal.size() <= 150
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 40));
     }
 
     function ownerMatchesAuth(data) {
@@ -247,6 +247,71 @@ service cloud.firestore {
         && isOptNum(data, 'proximoManifesto', 9999999)
         && isOptNum(data, 'proximoFatura', 9999999)
         && data.seeded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceKv(data, workspaceId, namespace) {
+      return data.keys().hasAll(['ownerId', 'namespace', 'payloadJson', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'namespace', 'payloadJson', 'createdAt', 'updatedAt'])
+        && data.ownerId == workspaceId
+        && data.namespace == namespace
+        && data.namespace in [
+          'cotacao_meta', 'metas_filial', 'preventive_plans', 'viagem_meta', 'viagem_extras',
+          'fluxo_saldo', 'cargos', 'rh_ponto', 'volume_logs', 'fiscal_lotes', 'ocorrencia_meta',
+          'comercial_extras', 'frota_extras', 'sistema_config', 'public_tracking_tokens'
+        ]
+        && isStr(data.payloadJson, 2, 700000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPodProof(data, workspaceId) {
+      return data.keys().hasAll(['ownerId', 'minutaId', 'kind', 'dataUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'minutaId', 'kind', 'dataUrl', 'fileName', 'createdAt', 'updatedAt'])
+        && data.ownerId == workspaceId
+        && isValidId(data.minutaId)
+        && data.kind in ['photo', 'signature']
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 20
+        && data.dataUrl.size() <= 450000
+        && data.dataUrl.matches('^data:image/(png|jpeg|jpg|webp);base64,.*')
+        && isOptStr(data, 'fileName', 140)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicTracking(data, trackingToken) {
+      return data.keys().hasAll([
+          'ownerId', 'trackingToken', 'minutaId', 'empresa', 'numero', 'status',
+          'origem', 'destino', 'nfeFinal', 'volumes', 'pesoKg', 'previsaoEntrega',
+          'eventosJson', 'geradoEm', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'trackingToken', 'minutaId', 'empresa', 'numero', 'status',
+          'origem', 'destino', 'nfeFinal', 'volumes', 'pesoKg', 'previsaoEntrega',
+          'dataEntrega', 'recebedorPrimeiroNome', 'eventosJson', 'geradoEm',
+          'createdAt', 'updatedAt'
+        ])
+        && ownerMatchesAuth(data)
+        && data.trackingToken == trackingToken
+        && trackingToken.size() >= 18
+        && trackingToken.size() <= 64
+        && trackingToken.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidId(data.minutaId)
+        && isStr(data.empresa, 1, 120)
+        && isStr(data.numero, 1, 30)
+        && data.status in ['emitida', 'em_transito', 'saiu_entrega', 'entregue', 'ocorrencia', 'cancelada']
+        && isStr(data.origem, 1, 90)
+        && isStr(data.destino, 1, 90)
+        && isStr(data.nfeFinal, 0, 44)
+        && isNonNegNum(data.volumes, 100000)
+        && isNonNegNum(data.pesoKg, 500000)
+        && isStr(data.previsaoEntrega, 0, 30)
+        && isOptStr(data, 'dataEntrega', 30)
+        && isOptStr(data, 'recebedorPrimeiroNome', 60)
+        && isStr(data.eventosJson, 2, 20000)
+        && isStr(data.geradoEm, 1, 40)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -857,6 +922,73 @@ service cloud.firestore {
           )
         );
       allow delete: if false;
+
+      // Subcollection: cloud-synced workspace KV state (Master Gate via workspaceId)
+      match /kv/{namespace} {
+        allow get: if isValidId(workspaceId) && isValidId(namespace) && isWorkspaceMember(workspaceId);
+        allow list: if isSignedIn() && isValidId(workspaceId) && isWorkspaceMember(workspaceId);
+        allow create: if isSignedIn() && isValidId(workspaceId) && isValidId(namespace)
+          && isWorkspaceMember(workspaceId)
+          && isValidWorkspaceKv(incoming(), workspaceId, namespace)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(workspaceId) && isValidId(namespace)
+          && isWorkspaceMember(workspaceId)
+          && isValidWorkspaceKv(incoming(), workspaceId, namespace)
+          && ownerAndCreatedImmutable()
+          && incoming().namespace == existing().namespace
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['payloadJson', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(namespace) && isWorkspaceAdmin(workspaceId);
+      }
+
+      // Subcollection: cloud-stored POD photos and signatures (Master Gate via workspaceId + parent minuta ownership)
+      match /pod/{proofId} {
+        allow get: if isValidId(workspaceId) && isValidId(proofId) && isWorkspaceMember(workspaceId);
+        allow list: if isSignedIn() && isValidId(workspaceId) && isWorkspaceMember(workspaceId);
+        allow create: if isSignedIn() && isValidId(workspaceId) && isValidId(proofId)
+          && isWorkspaceMember(workspaceId)
+          && isValidPodProof(incoming(), workspaceId)
+          && proofId == incoming().minutaId + '_' + incoming().kind
+          && exists(/databases/$(database)/documents/minutas/$(incoming().minutaId))
+          && get(/databases/$(database)/documents/minutas/$(incoming().minutaId)).data.ownerId == workspaceId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(workspaceId) && isValidId(proofId)
+          && isWorkspaceMember(workspaceId)
+          && isValidPodProof(incoming(), workspaceId)
+          && ownerAndCreatedImmutable()
+          && incoming().minutaId == existing().minutaId
+          && incoming().kind == existing().kind
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['dataUrl', 'fileName', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(proofId) && isWorkspaceAdmin(workspaceId);
+      }
+    }
+
+    // Public read-only tracking snapshot (NO PII, get by unguessable 18+ char token only, no list)
+    match /public_tracking/{trackingToken} {
+      allow get: if isValidId(trackingToken) && trackingToken.size() >= 18;
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(trackingToken)
+        && isValidPublicTracking(incoming(), trackingToken)
+        && exists(/databases/$(database)/documents/minutas/$(incoming().minutaId))
+        && get(/databases/$(database)/documents/minutas/$(incoming().minutaId)).data.ownerId == incoming().ownerId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(trackingToken)
+        && isValidPublicTracking(incoming(), trackingToken)
+        && isWorkspaceMember(existing().ownerId)
+        && ownerAndCreatedImmutable()
+        && incoming().trackingToken == existing().trackingToken
+        && incoming().minutaId == existing().minutaId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'empresa', 'numero', 'status', 'origem', 'destino', 'nfeFinal',
+          'volumes', 'pesoKg', 'previsaoEntrega', 'dataEntrega',
+          'recebedorPrimeiroNome', 'eventosJson', 'geradoEm', 'updatedAt'
+        ]);
+      allow delete: if isValidId(trackingToken) && isWorkspaceMember(existing().ownerId);
     }
 
     match /branding/{brandingId} {

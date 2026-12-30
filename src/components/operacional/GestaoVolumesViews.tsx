@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { saveWorkspaceKv } from '../../lib/cloudStore';
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -74,11 +75,7 @@ function loadVolumeLogs(uid: string): VolumeLogEntry[] {
 }
 
 function saveVolumeLogs(uid: string, logs: VolumeLogEntry[]) {
-  try {
-    localStorage.setItem(`tms_volume_logs_${uid}`, JSON.stringify(logs.slice(0, 300)));
-  } catch {
-    // ignore storage quota errors
-  }
+  void saveWorkspaceKv(uid, 'volume_logs', logs.slice(0, 300), `tms_volume_logs_${uid}`);
 }
 
 function extractVolumeCode(raw: string): string {

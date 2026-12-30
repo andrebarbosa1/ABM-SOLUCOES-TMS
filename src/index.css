@@ -160,4 +160,61 @@
     overflow: visible !important;
     background: #ffffff !important;
   }
+  body.printing-fatura * {
+    visibility: hidden !important;
+  }
+  body.printing-fatura #fatura-pdf-print-area,
+  body.printing-fatura #fatura-pdf-print-area * {
+    visibility: visible !important;
+  }
+  body.printing-fatura #fatura-pdf-print-area {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 16mm 14mm !important;
+    background: #ffffff !important;
+    border: none !important;
+    box-shadow: none !important;
+    z-index: 99999 !important;
+    overflow: visible !important;
+  }
+  body.printing-pod * {
+    visibility: hidden !important;
+  }
+  body.printing-pod #pod-pdf-print-area,
+  body.printing-pod #pod-pdf-print-area * {
+    visibility: visible !important;
+  }
+  body.printing-pod #pod-pdf-print-area {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 14mm 12mm !important;
+    background: #ffffff !important;
+    border: none !important;
+    box-shadow: none !important;
+    z-index: 99999 !important;
+    overflow: visible !important;
+  }
+  body.printing-recibo * {
+    visibility: hidden !important;
+  }
+  body.printing-recibo #recibo-pdf-print-area,
+  body.printing-recibo #recibo-pdf-print-area * {
+    visibility: visible !important;
+  }
+  body.printing-recibo #recibo-pdf-print-area {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 14mm 12mm !important;
+    background: #ffffff !important;
+    border: none !important;
+    box-shadow: none !important;
+    z-index: 99999 !important;
+    overflow: visible !important;
+  }
 }

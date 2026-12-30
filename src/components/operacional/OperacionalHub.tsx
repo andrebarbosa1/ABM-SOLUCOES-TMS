@@ -30,7 +30,8 @@ import {
   ProcessosVolumesView,
 } from './GestaoVolumesViews';
 import { AppConferenteScreen } from '../screens/AppConferenteScreen';
-import { OperacionalGroupKey, OperacionalTopNav } from './OperacionalTopNav';
+import { usePermissions } from '../PermissionsContext';
+import { OPERACIONAL_MENUS, OperacionalGroupKey, OperacionalTopNav } from './OperacionalTopNav';
 
 interface ActiveSubView {
   group: OperacionalGroupKey;
@@ -65,6 +66,7 @@ export function OperacionalHub({
   canEditDelivered?: boolean;
   operatorName?: string;
 }) {
+  const { canAccessSubArea } = usePermissions();
   const [active, setActive] = useState<ActiveSubView>({
     group: initialGroup,
     code: initialCode,
@@ -72,9 +74,33 @@ export function OperacionalHub({
   });
   const [copyColeta, setCopyColeta] = useState<Coleta | null>(null);
 
+  const allowedGroups = React.useMemo(
+    () =>
+      OPERACIONAL_MENUS.map((m) => m.key).filter((k) =>
+        canAccessSubArea('382', k),
+      ),
+    [canAccessSubArea],
+  );
+
+  const effectiveActive = React.useMemo<ActiveSubView>(() => {
+    if (allowedGroups.includes(active.group)) return active;
+    const firstKey = allowedGroups[0];
+    if (!firstKey) return active;
+    const menu = OPERACIONAL_MENUS.find((m) => m.key === firstKey);
+    const firstItem = menu?.items?.[0];
+    return {
+      group: firstKey,
+      code: firstItem?.code || firstKey,
+      label: firstItem?.label || menu?.label || firstKey,
+    };
+  }, [allowedGroups, active]);
+
   const handleSelect = (group: OperacionalGroupKey, code: string, label: string) => {
     if (group === 'dashboard') {
       onNavigate('000');
+      return;
+    }
+    if (!canAccessSubArea('382', group)) {
       return;
     }
     if (group === 'emissao' && code === '128') {
@@ -96,7 +122,14 @@ export function OperacionalHub({
   };
 
   const renderContent = () => {
-    const { group, code, label } = active;
+    if (allowedGroups.length === 0) {
+      return (
+        <div className="bg-white border border-[#C8C8C8] p-6 text-center text-xs text-slate-600">
+          Nenhuma área do módulo <strong>Operacional</strong> está liberada para o seu usuário.
+        </div>
+      );
+    }
+    const { group, code, label } = effectiveActive;
 
     if (group === 'painel') {
       return (
@@ -401,8 +434,9 @@ export function OperacionalHub({
   return (
     <div className="flex flex-col min-h-full bg-[#E2E2E2]">
       <OperacionalTopNav
-        activeGroup={active.group}
-        activeCode={active.code}
+        activeGroup={effectiveActive.group}
+        activeCode={effectiveActive.code}
+        allowedGroups={allowedGroups}
         onSelect={handleSelect}
       />
       <div className="p-2 flex-1">{renderContent()}</div>

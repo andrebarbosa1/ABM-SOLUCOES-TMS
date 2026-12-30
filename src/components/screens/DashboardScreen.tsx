@@ -28,6 +28,7 @@ import {
   formatDateBR,
   isOcorrenciaAtiva,
 } from '../../lib/tmsUtils';
+import { buildWorkspaceAlerts } from '../../lib/alerts';
 import { MinutaStatus, ModalType, ScreenCode, TmsDataState } from '../../lib/types';
 import { GaugeMeter } from '../GaugeMeter';
 import {
@@ -100,6 +101,7 @@ export function DashboardScreen({
 }) {
   const [period, setPeriod] = useState<PeriodFilter>('tudo');
   const [modalFilter, setModalFilter] = useState<'todos' | ModalType>('todos');
+  const alertsSummary = useMemo(() => buildWorkspaceAlerts(data), [data]);
 
   const filteredMinutas = useMemo(
     () =>
@@ -631,9 +633,76 @@ export function DashboardScreen({
         </Panel>
       </div>
 
+      {/* Central de Alertas e Vencimentos Próximos */}
+      <Panel className="overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#F2F6FB] border-b border-[#C5D5E8]">
+          <div className="flex items-center gap-2 text-xs font-bold text-[#0F2438]">
+            <span>Alertas e vencimentos próximos</span>
+            <span className="font-mono tabular-nums text-[11px] font-semibold text-[#45607B]">
+              · {alertsSummary.totalCount} pendente(s)
+              {alertsSummary.criticalCount > 0 && (
+                <span className="text-red-700"> · {alertsSummary.criticalCount} crítico(s)</span>
+              )}
+            </span>
+          </div>
+          <div className="flex items-center gap-3 text-[11px]">
+            <button
+              type="button"
+              onClick={() => onNavigate('437')}
+              className="font-semibold text-[#1565C0] hover:underline cursor-pointer"
+            >
+              Vencimentos ({alertsSummary.vencimentosCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('610')}
+              className="font-semibold text-[#1565C0] hover:underline cursor-pointer"
+            >
+              Financeiro ({alertsSummary.financeiroCount})
+            </button>
+          </div>
+        </div>
+        {alertsSummary.items.length === 0 ? (
+          <div className="py-5 px-4 text-center text-xs text-slate-500">
+            Nenhum vencimento de licenciamento, seguro, SLA ou título em atraso.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 divide-y md:divide-y-0 md:gap-px bg-[#E4ECF5]">
+            {alertsSummary.items.slice(0, 6).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onNavigate(item.target)}
+                className="bg-white hover:bg-[#F3F8FD] px-3.5 py-2.5 text-left transition-colors cursor-pointer"
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-[12px] font-bold text-[#0F2438] truncate">
+                    {item.title}
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold shrink-0 whitespace-nowrap ${
+                      item.severity === 'critico'
+                        ? 'text-red-700'
+                        : item.severity === 'atencao'
+                          ? 'text-amber-700'
+                          : 'text-[#1565C0]'
+                    }`}
+                  >
+                    {item.kindLabel}
+                  </span>
+                </div>
+                <div className="text-[11px] text-[#45607B] truncate mt-0.5">
+                  {item.detail}
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </Panel>
+
       {/* Recent Remessas Grid with Brudam Status Icons */}
       <Panel>
-        <div className="flex items-center justify-between px-4 py-2.5 bg-[#F8FAFC] border-b border-[#D4DCE4]">
+        <div className="flex items-center justify-between px-4 py-2.5 bg-[#F2F6FB] border-b border-[#C5D5E8]">
           <div className="text-xs font-bold text-[#232E36]">
             Últimas remessas e minutas emitidas
           </div>

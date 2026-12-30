@@ -17,6 +17,7 @@ import { TmsDataState } from '../../lib/types';
 import { ClientesScreen, MotoristasScreen } from '../screens/CadastrosScreens';
 import { AbastecimentosScreen, ManutencoesScreen } from '../screens/FrotaExtraScreens';
 import { VeiculosCadastroView } from '../screens/VeiculosCadastroView';
+import { usePermissions } from '../PermissionsContext';
 import { ModuleMenuTab, ModuleTopNav } from './ModuleTopNav';
 
 const FROTA_TABS: ModuleMenuTab[] = [
@@ -239,20 +240,47 @@ export function FrotaHub({
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error' | 'ok' | 'err') => void;
 }) {
+  const { canAccessSubArea } = usePermissions();
   const [active, setActive] = useState({ group: initialGroup, code: initialCode, label: initialLabel });
   const plates = useMemo(() => data.vehicles.map((v) => v.placa), [data.vehicles]);
 
+  const allowedFrotaTabs = useMemo(
+    () => FROTA_TABS.filter((t) => canAccessSubArea('437', t.key)),
+    [canAccessSubArea],
+  );
+
+  const effectiveActive = useMemo(() => {
+    if (allowedFrotaTabs.some((t) => t.key === active.group)) return active;
+    const first = allowedFrotaTabs[0];
+    if (!first) return active;
+    const firstItem = first.items?.[0];
+    return {
+      group: first.key,
+      code: firstItem?.code || first.key,
+      label: firstItem?.label || first.label,
+    };
+  }, [allowedFrotaTabs, active]);
+
   const renderContent = () => {
-    if (active.group === 'cadastro' && active.code === '437') {
+    if (allowedFrotaTabs.length === 0) {
+      return (
+        <div className="bg-white border border-[#C8C8C8] p-6 text-center text-xs text-slate-600">
+          Nenhuma área do módulo <strong>Frota</strong> está liberada para o seu usuário.
+        </div>
+      );
+    }
+    const activeGroup = effectiveActive.group;
+    const activeCode = effectiveActive.code;
+    if (activeGroup === 'cadastro' && activeCode === '437') {
       return <VeiculosCadastroView uid={uid} data={data} onRefresh={onRefresh} onNotify={onNotify} />;
     }
-    if (active.group === 'cadastro' && active.code === '450') {
+    if (activeGroup === 'cadastro' && activeCode === '450') {
       return <MotoristasScreen uid={uid} data={data} onRefresh={onRefresh} onNotify={onNotify} />;
     }
-    if (active.group === 'cadastro' && active.code === '410') {
+    if (activeGroup === 'cadastro' && activeCode === '410') {
       return <ClientesScreen uid={uid} data={data} onRefresh={onRefresh} onNotify={onNotify} />;
     }
-    if (active.group === 'abastecimento') {
+    if (activeGroup === 'abastecimento') {
       return (
         <AbastecimentosScreen
           uid={uid}
@@ -263,7 +291,7 @@ export function FrotaHub({
         />
       );
     }
-    if (active.group === 'manutencao' || active.group === 'pedagio') {
+    if (activeGroup === 'manutencao' || activeGroup === 'pedagio') {
       return (
         <ManutencoesScreen
           uid={uid}
@@ -274,7 +302,7 @@ export function FrotaHub({
         />
       );
     }
-    if (active.group === 'relatorios') {
+    if (activeGroup === 'relatorios') {
       return (
         <div className="bg-white border border-[#C8C8C8] p-4 text-[#222]">
           <h2 className="text-[14px] font-bold border-b border-[#666] pb-1.5 mb-3">Relatórios da Frota</h2>
@@ -329,15 +357,15 @@ export function FrotaHub({
       );
     }
 
-    const isAuxCatalog = active.group === 'cadastro';
+    const isAuxCatalog = activeGroup === 'cadastro';
     return (
       <FrotaAuxTableView
-        key={`${active.group}-${active.code}-${uid}`}
-        storageKey={`tms_frota_${uid}_${active.group}_${active.code}`}
-        title={active.label}
+        key={`${activeGroup}-${activeCode}-${uid}`}
+        storageKey={`tms_frota_${uid}_${activeGroup}_${activeCode}`}
+        title={effectiveActive.label}
         plates={plates}
         showPlaca={!isAuxCatalog}
-        showValor={!isAuxCatalog || active.code === '458' || active.code === '719'}
+        showValor={!isAuxCatalog || activeCode === '458' || activeCode === '719'}
         onNotify={onNotify}
       />
     );
@@ -346,9 +374,9 @@ export function FrotaHub({
   return (
     <div className="flex flex-col min-h-full bg-[#E2E2E2]">
       <ModuleTopNav
-        tabs={FROTA_TABS}
-        activeGroup={active.group}
-        activeCode={active.code}
+        tabs={allowedFrotaTabs}
+        activeGroup={effectiveActive.group}
+        activeCode={effectiveActive.code}
         onSelect={(group, code, label) => setActive({ group, code, label })}
       />
       <div className="p-2 flex-1">{renderContent()}</div>

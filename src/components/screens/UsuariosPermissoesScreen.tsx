@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Ban,
+  Building2,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -21,15 +22,18 @@ import { formatAuthErrorPtBr } from '../../lib/firebase';
 import {
   ALL_SCREEN_CODES,
   getEffectiveScreens,
-  getScreenPermissionState,
+  isSubAreaCode,
+  normalizePermissionDraft,
   resolveLoginEmail,
   ROLE_META,
   ROLE_ORDER,
   sanitizeUsername,
   USERNAME_EMAIL_DOMAIN,
 } from '../../lib/permissions';
+import { getSelectableFiliais, matchFilialByValue, useFilial } from '../FilialContext';
+import { PermissionsMatrix } from '../PermissionsMatrix';
 import { BrandingConfig } from '../../lib/branding';
-import { SCREEN_MODULES, SCREENS } from '../../lib/tmsUtils';
+import { SCREENS } from '../../lib/tmsUtils';
 import { AppUser, AppUserRole, Client, ScreenCode, Workspace } from '../../lib/types';
 import {
   createWorkspaceUserAccount,
@@ -100,6 +104,14 @@ export function UsuariosPermissoesScreen({
   isFavorite,
   onToggleFavorite,
 }: UsuariosPermissoesScreenProps) {
+  const { filiais: ctxFiliais, activeFilial } = useFilial();
+  const selectableFiliais = useMemo(() => getSelectableFiliais(ctxFiliais), [ctxFiliais]);
+  const defaultUnidade = useMemo(() => {
+    if (activeFilial && !activeFilial.isTodas) return activeFilial.nome.slice(0, 60);
+    if (selectableFiliais.length === 1) return selectableFiliais[0].nome.slice(0, 60);
+    return '';
+  }, [activeFilial, selectableFiliais]);
+
   const effectiveIsAdminOrOwner = isAdminOrOwner ?? isWorkspaceOwner;
   const assignableRoles = useMemo(
     () => (effectiveIsAdminOrOwner ? ROLE_ORDER : ROLE_ORDER.filter((r) => r !== 'admin')),
@@ -120,13 +132,15 @@ export function UsuariosPermissoesScreen({
   const [newPassword, setNewPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [newCargo, setNewCargo] = useState<AppUserRole>('operacional');
+  const [newUnidade, setNewUnidade] = useState('');
   const [createError, setCreateError] = useState('');
   const [creating, setCreating] = useState(false);
 
   // Permissions modal state
   const [permUser, setPermUser] = useState<AppUser | null>(null);
-  const [draftExtras, setDraftExtras] = useState<ScreenCode[]>([]);
-  const [draftBlocked, setDraftBlocked] = useState<ScreenCode[]>([]);
+  const [draftExtras, setDraftExtras] = useState<string[]>([]);
+  const [draftBlocked, setDraftBlocked] = useState<string[]>([]);
+  const [draftUnidade, setDraftUnidade] = useState('');
   const [savingPerms, setSavingPerms] = useState(false);
 
   // Delete confirmation modal
@@ -171,6 +185,7 @@ export function UsuariosPermissoesScreen({
         u.nome.toLowerCase().includes(q) ||
         u.username.toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q) ||
+        (u.unidadePrincipal ?? '').toLowerCase().includes(q) ||
         ROLE_META[u.cargo].label.toLowerCase().includes(q)
       );
     });
@@ -193,6 +208,7 @@ export function UsuariosPermissoesScreen({
     setNewPassword('');
     setShowNewPassword(false);
     setNewCargo('operacional');
+    setNewUnidade(defaultUnidade);
     setCreateError('');
     setCreateOpen(true);
   };
@@ -219,6 +235,11 @@ export function UsuariosPermissoesScreen({
       setCreateError('A senha inicial deve ter pelo menos 6 caracteres.');
       return;
     }
+    const unidadeClean = newUnidade.trim().slice(0, 60);
+    if (!unidadeClean) {
+      setCreateError('Selecione a Unidade / Filial à qual o usuário pertence.');
+      return;
+    }
 
     setCreating(true);
     try {
@@ -228,6 +249,7 @@ export function UsuariosPermissoesScreen({
         loginIdentifier: loginClean,
         password: newPassword,
         cargo: newCargo,
+        unidadePrincipal: unidadeClean,
       });
       setUsers((prev) =>
         [...prev, created].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
@@ -264,6 +286,23 @@ export function UsuariosPermissoesScreen({
     }
   };
 
+  const handleUnidadeChange = async (user: AppUser, nextUnidade: string) => {
+    const clean = nextUnidade.trim().slice(0, 60);
+    if (!clean || (user.unidadePrincipal ?? '').trim() === clean) return;
+    setBusyId(user.id);
+    try {
+      await updateWorkspaceUser(user.id, { unidadePrincipal: clean });
+      setUsers((prev) =>
+        prev.map((u) => (u.id === user.id ? { ...u, unidadePrincipal: clean } : u)),
+      );
+      onNotify(`Unidade de ${user.nome} definida para "${clean}".`);
+    } catch {
+      onNotify('Não foi possível alterar a unidade do usuário.', 'err');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleToggleActive = async (user: AppUser) => {
     const nextAtivo = !user.ativo;
     setBusyId(user.id);
@@ -285,31 +324,11 @@ export function UsuariosPermissoesScreen({
   };
 
   const openPermissionsModal = (user: AppUser) => {
+    const matched = matchFilialByValue(ctxFiliais, user.unidadePrincipal);
     setPermUser(user);
     setDraftExtras([...(user.permissoesExtras ?? [])]);
     setDraftBlocked([...(user.permissoesBloqueadas ?? [])]);
-  };
-
-  const toggleScreenPermission = (code: ScreenCode) => {
-    if (!permUser) return;
-    const inRole = ROLE_META[permUser.cargo].defaultScreens.includes(code);
-    if (inRole) {
-      // Toggle between role default and blocked
-      if (draftBlocked.includes(code)) {
-        setDraftBlocked((prev) => prev.filter((c) => c !== code));
-      } else {
-        setDraftBlocked((prev) => [...prev, code]);
-        setDraftExtras((prev) => prev.filter((c) => c !== code));
-      }
-    } else {
-      // Toggle between none and extra
-      if (draftExtras.includes(code)) {
-        setDraftExtras((prev) => prev.filter((c) => c !== code));
-      } else {
-        setDraftExtras((prev) => [...prev, code]);
-        setDraftBlocked((prev) => prev.filter((c) => c !== code));
-      }
-    }
+    setDraftUnidade(matched ? matched.nome.slice(0, 60) : (user.unidadePrincipal ?? '').slice(0, 60));
   };
 
   const resetToRoleDefaults = () => {
@@ -328,15 +347,16 @@ export function UsuariosPermissoesScreen({
     if (!permUser) return;
     setSavingPerms(true);
     try {
-      const cleanExtras = draftExtras.filter(
-        (c) => !ROLE_META[permUser.cargo].defaultScreens.includes(c),
+      const { extras: cleanExtras, blocked: cleanBlocked } = normalizePermissionDraft(
+        permUser.cargo,
+        draftExtras,
+        draftBlocked,
       );
-      const cleanBlocked = draftBlocked.filter((c) =>
-        ROLE_META[permUser.cargo].defaultScreens.includes(c),
-      );
+      const unidadeClean = draftUnidade.trim().slice(0, 60);
       await updateWorkspaceUser(permUser.id, {
         permissoesExtras: cleanExtras,
         permissoesBloqueadas: cleanBlocked,
+        ...(unidadeClean ? { unidadePrincipal: unidadeClean } : {}),
       });
       setUsers((prev) =>
         prev.map((u) =>
@@ -345,6 +365,7 @@ export function UsuariosPermissoesScreen({
                 ...u,
                 permissoesExtras: cleanExtras,
                 permissoesBloqueadas: cleanBlocked,
+                ...(unidadeClean ? { unidadePrincipal: unidadeClean } : {}),
               }
             : u,
         ),
@@ -541,7 +562,7 @@ export function UsuariosPermissoesScreen({
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Buscar por nome, usuário, e-mail ou cargo..."
+            placeholder="Buscar por nome, usuário, e-mail, unidade ou cargo..."
             className={`${inputCls} pl-7`}
           />
         </div>
@@ -614,6 +635,7 @@ export function UsuariosPermissoesScreen({
                 <tr className="bg-[#232E36] text-white text-[11px] uppercase tracking-wide">
                   <th className="px-3 py-2 font-semibold">Nome</th>
                   <th className="px-3 py-2 font-semibold">Usuário / E-mail</th>
+                  <th className="px-3 py-2 font-semibold">Unidade / Filial</th>
                   <th className="px-3 py-2 font-semibold">Cargo inicial</th>
                   <th className="px-3 py-2 font-semibold">Status</th>
                   <th className="px-3 py-2 font-semibold">Acesso às telas</th>
@@ -626,10 +648,10 @@ export function UsuariosPermissoesScreen({
                   const roleScreens = ROLE_META[u.cargo].defaultScreens;
                   const effective = getEffectiveScreens(u, false);
                   const extrasCount = (u.permissoesExtras ?? []).filter(
-                    (c) => !roleScreens.includes(c),
+                    (c) => isSubAreaCode(c) || !roleScreens.includes(c as ScreenCode),
                   ).length;
-                  const blockedCount = (u.permissoesBloqueadas ?? []).filter((c) =>
-                    roleScreens.includes(c),
+                  const blockedCount = (u.permissoesBloqueadas ?? []).filter(
+                    (c) => isSubAreaCode(c) || roleScreens.includes(c as ScreenCode),
                   ).length;
                   const busy = busyId === u.id;
 
@@ -660,6 +682,53 @@ export function UsuariosPermissoesScreen({
                               : u.email}
                           </div>
                         )}
+                      </td>
+
+                      <td className="px-3 py-2.5 align-middle">
+                        {(() => {
+                          const matchedFilial = matchFilialByValue(ctxFiliais, u.unidadePrincipal);
+                          const currentVal = matchedFilial
+                            ? matchedFilial.nome.slice(0, 60)
+                            : (u.unidadePrincipal ?? '').slice(0, 60);
+                          const isUnset = !currentVal;
+                          const isLegacyValue =
+                            Boolean(currentVal) && !matchedFilial;
+                          return (
+                            <select
+                              value={currentVal}
+                              disabled={busy}
+                              onChange={(e) => void handleUnidadeChange(u, e.target.value)}
+                              className={`px-2 py-1 text-[11px] font-semibold rounded-[2px] border focus:outline-none focus:ring-1 focus:ring-[#F26522] focus:border-[#F26522] min-w-[165px] max-w-[210px] shrink-0 disabled:opacity-60 ${
+                                isUnset
+                                  ? 'bg-amber-50 text-amber-900 border-amber-400'
+                                  : 'bg-white text-[#0F172A] border-[#8EA4BE]'
+                              }`}
+                              title={
+                                isUnset
+                                  ? 'Usuário sem unidade definida — selecione a filial correta'
+                                  : `Unidade / Filial vinculada: ${currentVal}`
+                              }
+                            >
+                              {isUnset && (
+                                <option value="" disabled>
+                                  Selecionar unidade...
+                                </option>
+                              )}
+                              {isLegacyValue && (
+                                <option value={currentVal}>{currentVal} (atual)</option>
+                              )}
+                              {selectableFiliais.map((f) => {
+                                const optVal = f.nome.slice(0, 60);
+                                const optLabel = f.sigla ? `${f.nome} (${f.sigla})` : f.nome;
+                                return (
+                                  <option key={f.id} value={optVal}>
+                                    {optLabel}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          );
+                        })()}
                       </td>
 
                       <td className="px-3 py-2.5 align-middle">
@@ -863,6 +932,37 @@ export function UsuariosPermissoesScreen({
             </Field>
 
             <div className="sm:col-span-2">
+              <Field
+                label="Unidade / Filial do usuário"
+                required
+                hint="Define exatamente em qual unidade o usuário entrará ao fazer login."
+              >
+                <div className="relative">
+                  <Building2 className="w-3.5 h-3.5 text-[#45607B] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <select
+                    value={newUnidade}
+                    onChange={(e) => setNewUnidade(e.target.value)}
+                    className={`${inputCls} pl-7 font-semibold`}
+                    required
+                  >
+                    <option value="" disabled>
+                      Selecione a unidade / filial...
+                    </option>
+                    {selectableFiliais.map((f) => {
+                      const optVal = f.nome.slice(0, 60);
+                      const optLabel = f.sigla ? `${f.nome} (${f.sigla})` : f.nome;
+                      return (
+                        <option key={f.id} value={optVal}>
+                          {optLabel}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              </Field>
+            </div>
+
+            <div className="sm:col-span-2">
               <Field label="Cargo inicial (define as permissões padrão)" required>
                 <select
                   value={newCargo}
@@ -944,113 +1044,79 @@ export function UsuariosPermissoesScreen({
       >
         {permUser && (
           <div className="space-y-3">
-            <div className="bg-white border border-[#B7C9DF] rounded-[2px] p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className={`px-2 py-0.5 text-[10px] font-bold rounded-[2px] border ${ROLE_META[permUser.cargo].colorClass}`}>
-                  {ROLE_META[permUser.cargo].label}
-                </span>
-                <span className="font-mono text-[#173049] font-bold">
-                  {draftEffectiveCount}/{ALL_SCREEN_CODES.length} telas liberadas
-                </span>
-                <span className="text-[#4B637C]">· Usuário: {permUser.username}</span>
+            <div className="bg-white border border-[#B7C9DF] rounded-[2px] p-2.5 flex flex-col gap-2 text-[11px]">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className={`px-2 py-0.5 text-[10px] font-bold rounded-[2px] border ${ROLE_META[permUser.cargo].colorClass}`}>
+                    {ROLE_META[permUser.cargo].label}
+                  </span>
+                  <span className="font-mono text-[#173049] font-bold">
+                    {draftEffectiveCount}/{ALL_SCREEN_CODES.length} telas liberadas
+                  </span>
+                  <span className="text-[#4B637C]">· Usuário: {permUser.username}</span>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={grantAllScreens}
+                    className={`${btnSecondaryCls} px-2 py-1 text-[10px]`}
+                  >
+                    Liberar todas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resetToRoleDefaults}
+                    className={`${btnSecondaryCls} px-2 py-1 text-[10px]`}
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Restaurar padrão do cargo
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <button
-                  type="button"
-                  onClick={grantAllScreens}
-                  className={`${btnSecondaryCls} px-2 py-1 text-[10px]`}
+              <div className="pt-2 border-t border-[#E2EBF5] flex flex-col sm:flex-row sm:items-center gap-2">
+                <label className="text-[11px] font-bold text-[#173049] flex items-center gap-1.5 shrink-0">
+                  <Building2 className="w-3.5 h-3.5 text-[#1565C0]" />
+                  Unidade / Filial vinculada:
+                </label>
+                <select
+                  value={draftUnidade}
+                  onChange={(e) => setDraftUnidade(e.target.value)}
+                  className={`px-2 py-1 text-[11px] font-semibold rounded-[2px] border focus:outline-none focus:ring-1 focus:ring-[#F26522] focus:border-[#F26522] flex-1 max-w-xs ${
+                    !draftUnidade
+                      ? 'bg-amber-50 text-amber-900 border-amber-400'
+                      : 'bg-white text-[#0F172A] border-[#8EA4BE]'
+                  }`}
                 >
-                  Liberar todas
-                </button>
-                <button
-                  type="button"
-                  onClick={resetToRoleDefaults}
-                  className={`${btnSecondaryCls} px-2 py-1 text-[10px]`}
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  Restaurar padrão do cargo
-                </button>
+                  {!draftUnidade && (
+                    <option value="" disabled>
+                      Selecione a unidade / filial...
+                    </option>
+                  )}
+                  {Boolean(draftUnidade) && !matchFilialByValue(ctxFiliais, draftUnidade) && (
+                    <option value={draftUnidade}>{draftUnidade} (atual)</option>
+                  )}
+                  {selectableFiliais.map((f) => {
+                    const optVal = f.nome.slice(0, 60);
+                    const optLabel = f.sigla ? `${f.nome} (${f.sigla})` : f.nome;
+                    return (
+                      <option key={f.id} value={optVal}>
+                        {optLabel}
+                      </option>
+                    );
+                  })}
+                </select>
               </div>
             </div>
 
-            {/* Legenda visual */}
-            <div className="flex flex-wrap items-center gap-2 text-[10px] font-semibold text-[#354E68]">
-              <span>Clique em uma rotina para alterar o acesso:</span>
-              <span className="px-1.5 py-0.5 rounded-[2px] bg-[#E8F1FC] border border-[#8CB1D9] text-[#0F2438]">
-                Padrão do cargo
-              </span>
-              <span className="px-1.5 py-0.5 rounded-[2px] bg-emerald-50 border border-emerald-400 text-emerald-900">
-                + Extra liberada
-              </span>
-              <span className="px-1.5 py-0.5 rounded-[2px] bg-red-50 border border-red-300 text-red-900 line-through">
-                - Bloqueada
-              </span>
-              <span className="px-1.5 py-0.5 rounded-[2px] bg-slate-100 border border-slate-300 text-slate-500">
-                Sem acesso
-              </span>
-            </div>
-
-            <div className="space-y-2.5 max-h-[52vh] overflow-y-auto brudam-scroll pr-1">
-              {SCREEN_MODULES.map((mod) => {
-                const modScreens = SCREENS.filter((s) => s.module === mod);
-                if (modScreens.length === 0) return null;
-                return (
-                  <div key={mod} className="bg-white border border-[#C3D3E6] rounded-[2px] overflow-hidden">
-                    <div className="px-2.5 py-1 bg-[#DCE6F2] border-b border-[#B8CBE0] text-[11px] font-bold text-[#173049]">
-                      {mod}
-                    </div>
-                    <div className="p-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
-                      {modScreens.map((screen) => {
-                        const state = getScreenPermissionState(
-                          permUser.cargo,
-                          draftExtras,
-                          draftBlocked,
-                          screen.code,
-                        );
-                        const styleMap = {
-                          role: 'bg-[#E8F1FC] border-[#7EA5D1] text-[#0F2438] hover:bg-[#DCE9F8]',
-                          extra: 'bg-emerald-50 border-emerald-500 text-emerald-950 hover:bg-emerald-100',
-                          blocked: 'bg-red-50 border-red-300 text-red-900 hover:bg-red-100',
-                          none: 'bg-slate-50 border-slate-300 text-slate-500 hover:bg-slate-100',
-                        };
-                        const badgeMap = {
-                          role: 'Padrão',
-                          extra: '+Extra',
-                          blocked: '-Bloq.',
-                          none: 'Sem acesso',
-                        };
-                        const badgeColorMap = {
-                          role: 'text-[#1565C0]',
-                          extra: 'text-emerald-700',
-                          blocked: 'text-red-700',
-                          none: 'text-slate-400',
-                        };
-
-                        return (
-                          <button
-                            key={screen.code}
-                            type="button"
-                            onClick={() => toggleScreenPermission(screen.code)}
-                            className={`text-left px-2.5 py-1.5 rounded-[2px] border transition-colors cursor-pointer flex items-center justify-between gap-2 ${styleMap[state]}`}
-                          >
-                            <div className="min-w-0">
-                              <div className={`text-[11px] font-bold truncate ${state === 'blocked' ? 'line-through' : ''}`}>
-                                <span className="font-mono text-[#F26522] mr-1">#{screen.code}</span>
-                                {screen.shortLabel}
-                              </div>
-                              <div className="text-[10px] opacity-75 truncate">{screen.label}</div>
-                            </div>
-                            <span className={`text-[9px] font-bold shrink-0 ${badgeColorMap[state]}`}>
-                              {badgeMap[state]}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <PermissionsMatrix
+              cargo={permUser.cargo}
+              extras={draftExtras}
+              blocked={draftBlocked}
+              onChange={(nextExtras, nextBlocked) => {
+                setDraftExtras(nextExtras);
+                setDraftBlocked(nextBlocked);
+              }}
+            />
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#C9D8EA]">
               <button

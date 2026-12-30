@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
+  CheckCircle2,
   ChevronDown,
   ChevronsDown,
   ChevronsUp,
@@ -10,6 +12,8 @@ import {
 } from 'lucide-react';
 import { Coleta, Minuta, TmsDataState } from '../../lib/types';
 import {
+  findActiveTripForDriver,
+  findDriverByPlate,
   formatBRL,
   formatDateBR,
   formatKg,
@@ -79,6 +83,62 @@ export function NovaViagemClassicForm({
   const [availSelectedIds, setAvailSelectedIds] = useState<string[]>([]);
   const [linkedSelectedIds, setLinkedSelectedIds] = useState<string[]>([]);
   const [scanInput, setScanInput] = useState('');
+  const driverInputRef = useRef<HTMLInputElement | null>(null);
+  const [plateHint, setPlateHint] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null);
+
+  const activeTripForDriver = useMemo(
+    () => findActiveTripForDriver(data.manifestos, draft.motoristaNome),
+    [data.manifestos, draft.motoristaNome],
+  );
+
+  const handleResolvePlate = (rawPlate: string, focusNext: boolean) => {
+    const clean = rawPlate.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    if (clean.length < 4) {
+      setPlateHint(null);
+      return;
+    }
+    const res = findDriverByPlate({
+      rawPlate,
+      vehicles: data.vehicles,
+      drivers: data.drivers,
+      manifestos: data.manifestos,
+      coletas: data.coletas,
+    });
+    if (res.motoristaNome) {
+      onChangeDraft({ motoristaNome: res.motoristaNome });
+      const conflict = findActiveTripForDriver(data.manifestos, res.motoristaNome);
+      if (conflict) {
+        setPlateHint({
+          tone: 'warn',
+          text: `Motorista "${res.motoristaNome}" preenchido (${res.sourceLabel}), porém já possui a viagem ${conflict.numero} (${conflict.veiculoPlaca}) em trânsito.`,
+        });
+        onNotify(
+          `Atenção: ${res.motoristaNome} já está na viagem ${conflict.numero} em trânsito.`,
+          'error',
+        );
+      } else {
+        setPlateHint({
+          tone: 'ok',
+          text: `Motorista preenchido automaticamente: ${res.motoristaNome} (${res.sourceLabel}).`,
+        });
+      }
+      if (focusNext) {
+        window.setTimeout(() => driverInputRef.current?.focus(), 20);
+      }
+    } else if (res.vehicle) {
+      setPlateHint({
+        tone: 'warn',
+        text: `Veículo ${res.vehicle.placa} localizado (${res.vehicle.modelo}). Nenhum motorista anterior vinculado — selecione o condutor.`,
+      });
+      if (focusNext) window.setTimeout(() => driverInputRef.current?.focus(), 20);
+    } else {
+      setPlateHint({
+        tone: 'warn',
+        text: 'Placa sem histórico/motorista cadastrado. Informe o condutor manualmente.',
+      });
+      if (focusNext) window.setTimeout(() => driverInputRef.current?.focus(), 20);
+    }
+  };
 
   // Opções de filiais / cidades / carretas
   const filiaisOpts = useMemo(() => {
@@ -431,13 +491,28 @@ export function NovaViagemClassicForm({
               <input
                 list="nova-viagem-placas"
                 value={draft.veiculoPlaca}
-                onChange={(e) => onChangeDraft({ veiculoPlaca: e.target.value.toUpperCase() })}
-                placeholder="BRA2E19"
+                onChange={(e) => {
+                  onChangeDraft({ veiculoPlaca: e.target.value.toUpperCase() });
+                  if (plateHint) setPlateHint(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleResolvePlate(draft.veiculoPlaca, true);
+                  } else if (e.key === 'Tab') {
+                    handleResolvePlate(draft.veiculoPlaca, false);
+                  }
+                }}
+                onBlur={() => handleResolvePlate(draft.veiculoPlaca, false)}
+                placeholder="BRA2E19 (Enter)"
                 className={`${fieldCls} rounded-r-none font-mono uppercase`}
               />
               <button
                 type="button"
-                onClick={() => onChangeDraft({ veiculoPlaca: '' })}
+                onClick={() => {
+                  onChangeDraft({ veiculoPlaca: '' });
+                  setPlateHint(null);
+                }}
                 title="Limpar placa"
                 className="px-1.5 h-[22px] bg-[#EEF3F8] border border-l-0 border-[#94A8BF] hover:bg-red-50 text-[#1565C0] rounded-r-[2px] cursor-pointer"
               >
@@ -480,11 +555,12 @@ export function NovaViagemClassicForm({
             <label className={labelCls}>Motorista: *</label>
             <div className="flex">
               <input
+                ref={driverInputRef}
                 list="nova-viagem-motoristas"
                 value={draft.motoristaNome}
                 onChange={(e) => onChangeDraft({ motoristaNome: e.target.value })}
                 placeholder="Selecione o condutor..."
-                className={`${fieldCls} rounded-r-none`}
+                className={`${fieldCls} rounded-r-none ${activeTripForDriver ? 'border-red-500 bg-red-50' : ''}`}
               />
               <button
                 type="button"
@@ -526,6 +602,31 @@ export function NovaViagemClassicForm({
             />
           </div>
         </div>
+        {activeTripForDriver && (
+          <div className="px-2.5 py-1.5 rounded-[2px] border border-red-300 bg-red-50 text-red-900 text-[11px] font-semibold flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 text-red-700 shrink-0" />
+            <span>
+              Motorista bloqueado: <strong>{draft.motoristaNome.trim()}</strong> já possui a viagem{' '}
+              <strong className="font-mono">{activeTripForDriver.numero}</strong> ({activeTripForDriver.veiculoPlaca}) em trânsito. Finalize-a antes de criar outra viagem.
+            </span>
+          </div>
+        )}
+        {plateHint && !activeTripForDriver && (
+          <div
+            className={`px-2.5 py-1 rounded-[2px] border text-[11px] flex items-center gap-1.5 ${
+              plateHint.tone === 'ok'
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                : 'border-amber-300 bg-amber-50 text-amber-900'
+            }`}
+          >
+            {plateHint.tone === 'ok' ? (
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+            )}
+            <span>{plateHint.text}</span>
+          </div>
+        )}
 
         <datalist id="nova-viagem-filiais">
           {filiaisOpts.map((f) => <option key={f} value={f} />)}

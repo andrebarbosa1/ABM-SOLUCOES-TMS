@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { loadPodProofCloud, savePodProofCloud } from '../../lib/cloudStore';
 import {
   AlertTriangle,
   Barcode,
@@ -143,6 +144,7 @@ export function DocumentoDetailTab({
   const [prazoDraft, setPrazoDraft] = useState(minuta.previsaoEntrega || '');
   const [obsDraft, setObsDraft] = useState(minuta.observacoes || '');
   const [canhotoUrl, setCanhotoUrl] = useState<string | null>(() => getCanhotoPreviewLocal(minuta.id));
+  const [sigUrl, setSigUrl] = useState<string | null>(() => getSignaturePreviewLocal(minuta.id));
   const [deliveredUnlocked, setDeliveredUnlocked] = useState(false);
 
   useEffect(() => {
@@ -151,16 +153,29 @@ export function DocumentoDetailTab({
   }, [minuta.id, defaultSubTab]);
 
   useEffect(() => {
+    let active = true;
     setPrazoDraft(minuta.previsaoEntrega || '');
     setObsDraft(minuta.observacoes || '');
     setCanhotoUrl(getCanhotoPreviewLocal(minuta.id));
-  }, [minuta.id, minuta.previsaoEntrega, minuta.observacoes]);
+    setSigUrl(getSignaturePreviewLocal(minuta.id));
+    const ownerId = minuta.ownerId || workspace?.ownerId || '';
+    if (ownerId) {
+      void loadPodProofCloud(ownerId, minuta.id, 'photo').then((url) => {
+        if (active && url) setCanhotoUrl(url);
+      });
+      void loadPodProofCloud(ownerId, minuta.id, 'signature').then((url) => {
+        if (active && url) setSigUrl(url);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [minuta.id, minuta.ownerId, minuta.previsaoEntrega, minuta.observacoes, workspace?.ownerId]);
 
   const isDelivered = minuta.status === 'entregue';
   const isCanceled = minuta.status === 'cancelada';
   const terminal = isCanceled || (isDelivered && !(canEditDelivered && deliveredUnlocked));
   const createdInfo = getMinutaCreatedAt(minuta);
-  const sigUrl = getSignaturePreviewLocal(minuta.id);
   const filial = workspace?.city && workspace?.state ? `${workspace.city} - ${workspace.state}` : workspace?.city || 'Matriz';
 
   const linkedColeta = useMemo(
@@ -221,7 +236,18 @@ export function DocumentoDetailTab({
       if (url) {
         saveCanhotoPreviewLocal(minuta.id, url);
         setCanhotoUrl(url);
-        onNotify('Prévia do canhoto salva localmente neste navegador.');
+        const ownerId = minuta.ownerId || workspace?.ownerId || '';
+        if (ownerId) {
+          void savePodProofCloud(ownerId, minuta.id, 'photo', url, file.name).then((ok) => {
+            onNotify(
+              ok
+                ? 'Canhoto digital salvo na nuvem e disponível em qualquer dispositivo.'
+                : 'Prévia do canhoto salva localmente neste navegador.',
+            );
+          });
+        } else {
+          onNotify('Prévia do canhoto salva localmente neste navegador.');
+        }
       }
     };
     reader.readAsDataURL(file);

@@ -11,13 +11,14 @@ import { formatAuthErrorPtBr } from '../../lib/firebase';
 import {
   ALL_SCREEN_CODES,
   getEffectiveScreens,
-  getScreenPermissionState,
+  normalizePermissionDraft,
   ROLE_META,
   ROLE_ORDER,
   sanitizeUsername,
 } from '../../lib/permissions';
-import { SCREEN_MODULES, SCREENS } from '../../lib/tmsUtils';
-import { AppUser, AppUserRole, ScreenCode, UserGroup, Workspace } from '../../lib/types';
+import { PermissionsMatrix } from '../PermissionsMatrix';
+import { getSelectableFiliais, matchFilialByValue, useFilial } from '../FilialContext';
+import { AppUser, AppUserRole, UserGroup, Workspace } from '../../lib/types';
 import {
   createUserGroup,
   createWorkspaceUserAccount,
@@ -51,10 +52,14 @@ export function IncluirUsuarioView({
   onOpenList: () => void;
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
 }) {
+  const { filiais: ctxFiliais, activeFilial } = useFilial();
+  const selectableFiliais = useMemo(() => getSelectableFiliais(ctxFiliais), [ctxFiliais]);
   const cleanBrand = brandName.trim() || workspace?.companyName || 'Sistema';
-  const defaultUnit = workspace?.city
-    ? `${workspace.city}${workspace.state ? ` - ${workspace.state}` : ''}`
-    : 'MATRIZ';
+  const defaultUnit = useMemo(() => {
+    if (activeFilial && !activeFilial.isTodas) return activeFilial.nome;
+    if (selectableFiliais.length === 1) return selectableFiliais[0].nome;
+    return '';
+  }, [activeFilial, selectableFiliais]);
   const defaultGroupName = `${cleanBrand.toUpperCase().replace(/[^A-Z0-9]+/g, '')}.SUPORTE`;
 
   const [groups, setGroups] = useState<UserGroup[]>([]);
@@ -83,8 +88,8 @@ export function IncluirUsuarioView({
   const [horarioInicio, setHorarioInicio] = useState('08:00');
   const [horarioFim, setHorarioFim] = useState('18:00');
 
-  const [draftExtras, setDraftExtras] = useState<ScreenCode[]>([]);
-  const [draftBlocked, setDraftBlocked] = useState<ScreenCode[]>([]);
+  const [draftExtras, setDraftExtras] = useState<string[]>([]);
+  const [draftBlocked, setDraftBlocked] = useState<string[]>([]);
 
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -110,12 +115,19 @@ export function IncluirUsuarioView({
   }, [workspaceOwnerId]);
 
   const unitOptions = useMemo(() => {
-    const opts = new Set<string>([defaultUnit, 'MATRIZ']);
-    existingUsers.forEach((u) => {
-      if (u.unidadePrincipal) opts.add(u.unidadePrincipal);
-    });
-    return Array.from(opts);
-  }, [defaultUnit, existingUsers]);
+    const list: Array<{ value: string; label: string }> = [];
+    const seen = new Set<string>();
+    for (const f of selectableFiliais) {
+      const value = f.nome.slice(0, 60);
+      if (seen.has(value.toLowerCase())) continue;
+      seen.add(value.toLowerCase());
+      const parts = [f.nome];
+      if (f.sigla) parts[0] = `${f.nome} (${f.sigla})`;
+      if (f.cidadeUf) parts.push(f.cidadeUf);
+      list.push({ value, label: parts.join(' — ') });
+    }
+    return list;
+  }, [selectableFiliais]);
 
   const applyReferenceUser = (userId: string) => {
     setRefUserId(userId);
@@ -123,7 +135,10 @@ export function IncluirUsuarioView({
     const found = existingUsers.find((u) => u.id === userId);
     if (!found) return;
     setCargoBase(found.cargo);
-    if (found.unidadePrincipal) setUnidadePrincipal(found.unidadePrincipal);
+    if (found.unidadePrincipal) {
+      const matched = matchFilialByValue(selectableFiliais, found.unidadePrincipal);
+      setUnidadePrincipal(matched ? matched.nome.slice(0, 60) : found.unidadePrincipal);
+    }
     if (found.grupoNome) setGrupoNome(found.grupoNome);
     setDraftExtras([...(found.permissoesExtras ?? [])]);
     setDraftBlocked([...(found.permissoesBloqueadas ?? [])]);
@@ -151,25 +166,6 @@ export function IncluirUsuarioView({
     setCargoBase(nextCargo);
     setDraftExtras([]);
     setDraftBlocked([]);
-  };
-
-  const toggleScreenPermission = (code: ScreenCode) => {
-    const inRole = ROLE_META[cargoBase].defaultScreens.includes(code);
-    if (inRole) {
-      if (draftBlocked.includes(code)) {
-        setDraftBlocked((prev) => prev.filter((c) => c !== code));
-      } else {
-        setDraftBlocked((prev) => [...prev, code]);
-        setDraftExtras((prev) => prev.filter((c) => c !== code));
-      }
-    } else {
-      if (draftExtras.includes(code)) {
-        setDraftExtras((prev) => prev.filter((c) => c !== code));
-      } else {
-        setDraftExtras((prev) => [...prev, code]);
-        setDraftBlocked((prev) => prev.filter((c) => c !== code));
-      }
-    }
   };
 
   const grantAllScreens = () => {
@@ -230,6 +226,10 @@ export function IncluirUsuarioView({
       setErrorMsg('A senha deve ter pelo menos 6 caracteres.');
       return;
     }
+    if (!unidadePrincipal.trim()) {
+      setErrorMsg('Selecione a unidade / filial à qual este usuário pertence.');
+      return;
+    }
 
     const tipos: string[] = [];
     if (acessoSistema) tipos.push('sistema');
@@ -237,11 +237,10 @@ export function IncluirUsuarioView({
     if (acessoConferencia) tipos.push('conferencia');
     if (tipos.length === 0) tipos.push('sistema');
 
-    const cleanExtras = draftExtras.filter(
-      (c) => !ROLE_META[cargoBase].defaultScreens.includes(c),
-    );
-    const cleanBlocked = draftBlocked.filter((c) =>
-      ROLE_META[cargoBase].defaultScreens.includes(c),
+    const { extras: cleanExtras, blocked: cleanBlocked } = normalizePermissionDraft(
+      cargoBase,
+      draftExtras,
+      draftBlocked,
     );
 
     const controleHorario =
@@ -438,19 +437,28 @@ export function IncluirUsuarioView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-bold text-[#222] mb-1">
-                  Unidade principal
+                  Unidade / Filial <span className="text-red-600">*</span>
                 </label>
                 <select
                   value={unidadePrincipal}
                   onChange={(e) => setUnidadePrincipal(e.target.value)}
-                  className={selInputCls}
+                  className={unidadePrincipal ? selInputCls : reqInputCls}
+                  required
                 >
+                  <option value="">Selecione a unidade...</option>
                   {unitOptions.map((u) => (
-                    <option key={u} value={u}>
-                      {u}
+                    <option key={u.value} value={u.value}>
+                      {u.label}
                     </option>
                   ))}
+                  {unidadePrincipal &&
+                    !unitOptions.some((u) => u.value.toLowerCase() === unidadePrincipal.toLowerCase()) && (
+                      <option value={unidadePrincipal}>{unidadePrincipal}</option>
+                    )}
                 </select>
+                <p className="text-[10px] text-[#555] mt-0.5">
+                  Define em qual filial o usuário irá operar por padrão.
+                </p>
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-[#222] mb-1">
@@ -671,46 +679,15 @@ export function IncluirUsuarioView({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-          {SCREEN_MODULES.map((mod) => {
-            const modScreens = SCREENS.filter((s) => s.module === mod);
-            if (modScreens.length === 0) return null;
-            return (
-              <div key={mod} className="border border-[#D0D7DE] bg-[#FAFAFA]">
-                <div className="px-2 py-1 bg-[#EAEAEA] border-b border-[#D0D7DE] text-[11px] font-bold text-[#222]">
-                  {mod}
-                </div>
-                <div className="p-2 flex flex-wrap gap-1">
-                  {modScreens.map((screen) => {
-                    const st = getScreenPermissionState(
-                      cargoBase,
-                      draftExtras,
-                      draftBlocked,
-                      screen.code,
-                    );
-                    const clsMap = {
-                      role: 'bg-[#E8F1FC] border-[#7EA5D1] text-[#0F2438]',
-                      extra: 'bg-emerald-50 border-emerald-500 text-emerald-900',
-                      blocked: 'bg-red-50 border-red-300 text-red-900 line-through',
-                      none: 'bg-white border-[#CCC] text-[#666]',
-                    };
-                    return (
-                      <button
-                        key={screen.code}
-                        type="button"
-                        onClick={() => toggleScreenPermission(screen.code)}
-                        title={screen.label}
-                        className={`px-1.5 py-0.5 border rounded-[2px] text-[10px] font-semibold cursor-pointer ${clsMap[st]}`}
-                      >
-                        #{screen.code} {screen.shortLabel}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <PermissionsMatrix
+          cargo={cargoBase}
+          extras={draftExtras}
+          blocked={draftBlocked}
+          onChange={(nextExtras, nextBlocked) => {
+            setDraftExtras(nextExtras);
+            setDraftBlocked(nextBlocked);
+          }}
+        />
       </div>
 
       {errorMsg && (

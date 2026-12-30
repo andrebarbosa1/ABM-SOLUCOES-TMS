@@ -42,6 +42,7 @@ import { ClientesScreen } from '../screens/CadastrosScreens';
 import { CotacoesScreen, TabelasScreen } from '../screens/ComercialScreens';
 import { CrmComercialScreen } from '../screens/CrmComercialScreen';
 import { CotacaoFreteClassic } from '../comercial/CotacaoFreteClassic';
+import { usePermissions } from '../PermissionsContext';
 import { ModuleMenuTab, ModuleTopNav } from './ModuleTopNav';
 
 const COMERCIAL_TABS: ModuleMenuTab[] = [
@@ -1323,10 +1324,42 @@ export function ComercialHub({
   onConvertToMinuta: (prefill: MinutaPrefill) => void;
   onNavigate: (code: ScreenCode) => void;
 }) {
+  const { canAccessSubArea } = usePermissions();
   const [active, setActive] = useState({ group: initialGroup, code: initialCode });
 
+  const allowedComercialTabs = useMemo(
+    () =>
+      (commercialOnlyMode
+        ? COMERCIAL_TABS
+        : COMERCIAL_TABS.filter((t) => t.key !== 'clientes' && t.key !== 'tabelas')
+      ).filter((t) => canAccessSubArea('210', t.key)),
+    [commercialOnlyMode, canAccessSubArea],
+  );
+
+  const effectiveActive = useMemo(() => {
+    if (allowedComercialTabs.some((t) => t.key === active.group)) return active;
+    const first = allowedComercialTabs[0];
+    if (!first) return active;
+    return {
+      group: first.key,
+      code: first.items?.[0]?.code || first.key,
+    };
+  }, [allowedComercialTabs, active]);
+
   const renderContent = () => {
-    if (active.group === 'cotacoes' && (active.code === '026' || active.code === 'cotacoes')) {
+    if (allowedComercialTabs.length === 0) {
+      return (
+        <div className="bg-white border border-[#C8C8C8] p-6 text-center text-xs text-slate-600">
+          Nenhuma área do módulo <strong>Comercial</strong> está liberada para o seu usuário.
+        </div>
+      );
+    }
+    if (!canAccessSubArea('210', effectiveActive.group)) {
+      return null;
+    }
+    const activeGroup = effectiveActive.group;
+    const activeCode = effectiveActive.code;
+    if (activeGroup === 'cotacoes' && (activeCode === '026' || activeCode === 'cotacoes')) {
       return (
         <CotacaoFreteClassic
           key="cotacao-nova"
@@ -1340,7 +1373,7 @@ export function ComercialHub({
         />
       );
     }
-    if (active.group === 'cotacoes' && (active.code === '027' || active.code === 'lista')) {
+    if (activeGroup === 'cotacoes' && (activeCode === '027' || activeCode === 'lista')) {
       return (
         <CotacaoFreteClassic
           key="cotacao-pesquisar"
@@ -1354,13 +1387,13 @@ export function ComercialHub({
         />
       );
     }
-    if (active.group === 'cotacoes' && active.code === '366') {
+    if (activeGroup === 'cotacoes' && activeCode === '366') {
       return <CopiarCotacao366View uid={uid} data={data} onRefresh={onRefresh} onNotify={onNotify} />;
     }
-    if (active.group === 'cotacoes' && (active.code === '405' || active.code === '177')) {
+    if (activeGroup === 'cotacoes' && (activeCode === '405' || activeCode === '177')) {
       return <ImportarCotacao177View uid={uid} data={data} onRefresh={onRefresh} onNotify={onNotify} />;
     }
-    if (active.group === 'cotacoes' && active.code === '404') {
+    if (activeGroup === 'cotacoes' && activeCode === '404') {
       return (
         <div className="bg-white border border-[#666] p-3 max-w-5xl mx-auto text-[#222] space-y-2.5">
           <h2 className="text-[13px] font-bold border-b border-dotted border-[#888] pb-1.5">
@@ -1396,7 +1429,7 @@ export function ComercialHub({
         </div>
       );
     }
-    if (active.group === 'clientes') {
+    if (activeGroup === 'clientes') {
       return (
         <ClientesScreen
           uid={uid}
@@ -1406,7 +1439,7 @@ export function ComercialHub({
         />
       );
     }
-    if (active.group === 'cotacoes' && active.code === '410') {
+    if (activeGroup === 'cotacoes' && activeCode === '410') {
       return (
         <ComercialAuxView
           key="motivo-reprovacao"
@@ -1418,7 +1451,7 @@ export function ComercialHub({
         />
       );
     }
-    if (active.group === 'cotacoes' && active.code === '684') {
+    if (activeGroup === 'cotacoes' && activeCode === '684') {
       return (
         <ComercialAuxView
           key="gestao-descontos"
@@ -1430,7 +1463,7 @@ export function ComercialHub({
         />
       );
     }
-    if (active.group === 'cotacoes' && active.code === '701') {
+    if (activeGroup === 'cotacoes' && activeCode === '701') {
       return (
         <div className="bg-white border border-[#666] p-3 max-w-5xl mx-auto text-[#222] space-y-2.5">
           <div className="flex items-center justify-between border-b border-dotted border-[#888] pb-1.5">
@@ -1491,10 +1524,10 @@ export function ComercialHub({
         </div>
       );
     }
-    if (active.group === 'tabelas') {
+    if (activeGroup === 'tabelas') {
       return <TabelasScreen uid={uid} data={data} onRefresh={onRefresh} onNotify={onNotify} />;
     }
-    if (active.group === 'crm') {
+    if (activeGroup === 'crm') {
       return (
         <CrmComercialScreen
           uid={uid}
@@ -1509,7 +1542,7 @@ export function ComercialHub({
         />
       );
     }
-    if (active.group === 'campanha') {
+    if (activeGroup === 'campanha') {
       return (
         <ComercialAuxView
           key="campanha"
@@ -1521,7 +1554,7 @@ export function ComercialHub({
         />
       );
     }
-    if (active.group === 'servicos') {
+    if (activeGroup === 'servicos') {
       return (
         <ComercialAuxView
           key="servicos"
@@ -1533,7 +1566,7 @@ export function ComercialHub({
         />
       );
     }
-    if (active.group === 'vendedor') {
+    if (activeGroup === 'vendedor') {
       return (
         <ComercialAuxView
           key="vendedor"
@@ -1545,7 +1578,7 @@ export function ComercialHub({
         />
       );
     }
-    if (active.group === 'adicional') {
+    if (activeGroup === 'adicional') {
       return (
         <ComercialAuxView
           key="adicional"
@@ -1632,16 +1665,12 @@ export function ComercialHub({
     );
   };
 
-  const visibleComercialTabs = commercialOnlyMode
-    ? COMERCIAL_TABS
-    : COMERCIAL_TABS.filter((t) => t.key !== 'clientes' && t.key !== 'tabelas');
-
   return (
     <div className="flex flex-col min-h-full bg-[#E2E2E2]">
       <ModuleTopNav
-        tabs={visibleComercialTabs}
-        activeGroup={active.group}
-        activeCode={active.code}
+        tabs={allowedComercialTabs}
+        activeGroup={effectiveActive.group}
+        activeCode={effectiveActive.code}
         onSelect={(group, code) => setActive({ group, code: code || group })}
       />
       <div className="p-2 flex-1">{renderContent()}</div>

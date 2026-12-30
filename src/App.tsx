@@ -61,6 +61,7 @@ import {
   FilialContext,
   FilialOption,
   matchesActiveFilial,
+  matchFilialByValue,
   MATRIZ_FILIAL_ID,
   TODAS_FILIAIS_ID,
 } from './components/FilialContext';
@@ -97,7 +98,15 @@ import { DriverAppShareModal } from './components/DriverAppShareCard';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { MdiWindow, MdiWindowGeom } from './components/MdiWindow';
 import { ModuleSubnavProvider } from './components/ModuleSubnavContext';
+import { PermissionsProvider } from './components/PermissionsContext';
+import { AlertsCenterPopover } from './components/AlertsCenterPopover';
+import { buildWorkspaceAlerts } from './lib/alerts';
 import { PortalRastreioScreen } from './components/screens/PortalRastreioScreen';
+import { PublicRastreioView } from './components/screens/PublicRastreioView';
+import {
+  parsePublicTrackingHash,
+  parsePublicTrackingTokenFromHash,
+} from './lib/publicTrackingLink';
 import { ControleViagensScreen } from './components/screens/ControleViagensScreen';
 import { CriarViagemScreen } from './components/screens/CriarViagemScreen';
 import { OcorrenciasScreen } from './components/screens/OcorrenciasScreen';
@@ -551,18 +560,10 @@ function TmsWorkspace() {
   useEffect(() => {
     if (!effectiveOwnerId) return;
     if (!canSwitchBranches) {
-      const assigned = appUserProfile?.unidadePrincipal?.trim().toLowerCase();
-      if (assigned) {
-        const matched = filialOptions.find(
-          (f) =>
-            !f.isTodas &&
-            (f.nome.toLowerCase() === assigned ||
-              (f.sigla && f.sigla.toLowerCase() === assigned)),
-        );
-        if (matched) {
-          setActiveFilialIdState(matched.id);
-          return;
-        }
+      const matched = matchFilialByValue(filialOptions, appUserProfile?.unidadePrincipal);
+      if (matched) {
+        setActiveFilialIdState(matched.id);
+        return;
       }
       setActiveFilialIdState(MATRIZ_FILIAL_ID);
       return;
@@ -761,83 +762,11 @@ function TmsWorkspace() {
     [user],
   );
 
-  // Live Alerts Center computations
-  const alerts = useMemo(() => {
-    const list: Array<{
-      id: string;
-      icon: 'occ' | 'col' | 'fin';
-      title: string;
-      detail: string;
-      target: ScreenCode;
-    }> = [];
-
-    const openOccs = data.ocorrencias.filter((o) => isOcorrenciaAtiva(o.status));
-    openOccs.slice(0, 5).forEach((o) => {
-      list.push({
-        id: `occ-${o.id}`,
-        icon: 'occ',
-        title: `Ocorrência em aberto — ${o.minutaNumero}`,
-        detail: `${o.codigo} · ${o.motivo}`,
-        target: commercialOnlyMode ? '230' : '510',
-      });
-    });
-
-    if (!commercialOnlyMode) {
-      const pendingAckTrips = data.manifestos.filter(
-        (m) => m.status === 'em_viagem' && !m.motoristaCiente,
-      );
-      pendingAckTrips.slice(0, 5).forEach((m) => {
-        list.push({
-          id: `ack-${m.id}`,
-          icon: 'col',
-          title: `Aguardando CIENTE — ${m.numero} (${m.veiculoPlaca})`,
-          detail: `Motorista: ${m.motoristaNome} · ${m.origem} → ${m.destino}`,
-          target: '700',
-        });
-      });
-
-      const pendingCol = data.coletas.filter((c) => c.status === 'pendente' || c.status === 'agendada');
-      pendingCol.slice(0, 6).forEach((c) => {
-        list.push({
-          id: `col-${c.id}`,
-          icon: 'col',
-          title: c.origemCotacaoNumero
-            ? `Nova coleta gerada! Cotação ${c.origemCotacaoNumero}`
-            : `Coleta ${c.status === 'pendente' ? 'pendente' : 'agendada'} — ${c.numero}`,
-          detail: c.origemCotacaoNumero
-            ? `${c.numero} · aprovada por ${APPROVAL_CHANNEL_LABEL[c.aprovadoPorCanal || 'manual'] || 'Cliente'}`
-            : `${c.solicitante} · ${c.cidadeUf}`,
-          target: '382',
-        });
-      });
-
-      const soonDate = addDaysISO(3);
-      const today = todayISO();
-      const dueTitles = data.financeiro.filter(
-        (f) => f.status === 'vencido' || (f.status === 'aberto' && f.vencimento && f.vencimento <= soonDate),
-      );
-      dueTitles.slice(0, 5).forEach((f) => {
-        const overdue = f.status === 'vencido' || f.vencimento < today;
-        list.push({
-          id: `fin-${f.id}`,
-          icon: 'fin',
-          title: `${overdue ? 'Título vencido' : 'Vence em breve'} — ${f.numero}`,
-          detail: `${f.parceiro} · ${formatBRL(f.valor)}`,
-          target: f.kind === 'receber' ? '610' : '620',
-        });
-      });
-
-      return {
-        totalCount: openOccs.length + pendingAckTrips.length + pendingCol.length + dueTitles.length,
-        items: list,
-      };
-    }
-
-    return {
-      totalCount: openOccs.length,
-      items: list,
-    };
-  }, [data.ocorrencias, data.manifestos, data.coletas, data.financeiro, commercialOnlyMode]);
+  // Live Alerts Center computations (vencimentos, financeiro, operação)
+  const alerts = useMemo(
+    () => buildWorkspaceAlerts(scopedData, { commercialOnlyMode }),
+    [scopedData, commercialOnlyMode],
+  );
 
   const handleSeedDemo = async () => {
     if (!user || !effectiveOwnerId || seeding || data.workspace?.seeded) return;
@@ -1230,6 +1159,20 @@ function TmsWorkspace() {
       : formatBrandTabTitle(branding, 'Área de Trabalho');
   }, [authReady, user, branding, activeScreen, isDriverStandaloneApp, isConferenteStandaloneApp, isMotoristaOnly]);
 
+  const publicTrackingToken = useMemo(() => parsePublicTrackingTokenFromHash(), []);
+  const publicTrackingSnapshot = useMemo(
+    () => (publicTrackingToken ? null : parsePublicTrackingHash()),
+    [publicTrackingToken],
+  );
+  if (publicTrackingToken || publicTrackingSnapshot) {
+    return (
+      <PublicRastreioView
+        token={publicTrackingToken}
+        snapshot={publicTrackingSnapshot}
+      />
+    );
+  }
+
   if (!authReady) {
     return (
       <div className="min-h-screen brudam-desktop-canvas flex items-center justify-center">
@@ -1494,6 +1437,7 @@ function TmsWorkspace() {
           <PortalRastreioScreen
             uid={effectiveOwnerId}
             minutas={scopedData.minutas}
+            workspace={data.workspace}
             onNotify={notify}
             isFavorite={isFav}
             onToggleFavorite={onToggleFav}
@@ -1693,6 +1637,7 @@ function TmsWorkspace() {
           <FinanceiroHub
             uid={effectiveOwnerId}
             data={scopedData}
+            allData={canSwitchBranches ? data : scopedData}
             initialGroup="notas"
             onRefresh={refreshData}
             onNotify={notify}
@@ -1704,6 +1649,7 @@ function TmsWorkspace() {
           <FinanceiroHub
             uid={effectiveOwnerId}
             data={scopedData}
+            allData={canSwitchBranches ? data : scopedData}
             initialGroup="lancamentos"
             onRefresh={refreshData}
             onNotify={notify}
@@ -1715,6 +1661,7 @@ function TmsWorkspace() {
           <FinanceiroHub
             uid={effectiveOwnerId}
             data={scopedData}
+            allData={canSwitchBranches ? data : scopedData}
             initialGroup="contrafatura"
             onRefresh={refreshData}
             onNotify={notify}
@@ -1829,6 +1776,7 @@ function TmsWorkspace() {
   };
 
   return (
+    <PermissionsProvider profile={appUserProfile} isWorkspaceOwner={isWorkspaceOwner}>
     <FilialContext.Provider value={filialCtxValue}>
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#B5CBE3] text-[#0F172A] select-none sm:select-auto">
       {/* 1. Native Desktop Top Application Chrome */}
@@ -2237,66 +2185,19 @@ function TmsWorkspace() {
               />
             </form>
 
-            {/* Central de Alertas (Desktop) */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenMenu(null);
-                  setFilialMenuOpen(false);
-                  setAlertsOpen((v) => !v);
-                }}
-                title="Alertas operacionais e financeiros"
-                aria-label="Abrir alertas"
-                className="relative inline-flex items-center justify-center h-[21px] w-[24px] brudam-desk-btn rounded-[2px] cursor-pointer"
-              >
-                <Bell className="w-3 h-3 text-[#173049]" />
-                {alerts.totalCount > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-[2px] bg-[#D95314] text-white text-[8px] font-bold font-mono flex items-center justify-center leading-none border border-white">
-                    {alerts.totalCount > 99 ? '99+' : alerts.totalCount}
-                  </span>
-                )}
-              </button>
-
-              {alertsOpen && (
-                <div className="absolute right-0 top-full mt-1 w-80 bg-[#F6F9FC] border border-[#7E98B7] rounded-[2px] brudam-window-shadow z-[70] overflow-hidden">
-                  <div className="brudam-titlebar-active px-2.5 py-1 flex items-center justify-between text-[11px] font-bold">
-                    <span>Central de Alertas</span>
-                    <span className="font-mono text-[#173049]">{alerts.totalCount}</span>
-                  </div>
-                  <div className="max-h-72 overflow-y-auto brudam-scroll bg-white divide-y divide-[#E4ECF5]">
-                    {alerts.items.length === 0 ? (
-                      <div className="p-4 text-xs text-[#45607B] text-center">
-                        Nenhuma pendência no momento.
-                      </div>
-                    ) : (
-                      alerts.items.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => handleNavigate(item.target)}
-                          className="w-full px-3 py-2 text-left hover:bg-[#E7F0FA] flex items-start gap-2 transition-colors cursor-pointer"
-                        >
-                          {item.icon === 'occ' ? (
-                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                          ) : item.icon === 'col' ? (
-                            <Truck className="w-3.5 h-3.5 text-[#1565C0] shrink-0 mt-0.5" />
-                          ) : (
-                            <DollarSign className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
-                          )}
-                          <div className="min-w-0">
-                            <div className="text-[11px] font-bold text-[#0F2438] truncate">
-                              {item.title}
-                            </div>
-                            <div className="text-[10px] text-[#45607B] truncate">{item.detail}</div>
-                          </div>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+            {/* Central de Alertas e Vencimentos (Desktop) */}
+            <AlertsCenterPopover
+              alerts={alerts}
+              open={alertsOpen}
+              compact
+              onToggle={() => {
+                setOpenMenu(null);
+                setFilialMenuOpen(false);
+                setAlertsOpen((v) => !v);
+              }}
+              onClose={() => setAlertsOpen(false)}
+              onNavigate={handleNavigate}
+            />
 
             <button
               type="button"
@@ -2417,64 +2318,16 @@ function TmsWorkspace() {
             </form>
 
             {/* Central de Alertas (Mobile) */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenMenu(null);
-                  setAlertsOpen((v) => !v);
-                }}
-                title="Alertas operacionais e financeiros"
-                aria-label="Abrir alertas"
-                className="relative inline-flex items-center justify-center p-1.5 brudam-desk-btn rounded-[2px] cursor-pointer"
-              >
-                <Bell className="w-3.5 h-3.5 text-[#173049]" />
-                {alerts.totalCount > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-0.5 rounded-[2px] bg-[#D95314] text-white text-[9px] font-bold font-mono flex items-center justify-center leading-none border border-white">
-                    {alerts.totalCount > 99 ? '99+' : alerts.totalCount}
-                  </span>
-                )}
-              </button>
-
-              {alertsOpen && (
-                <div className="absolute right-0 top-full mt-1 w-80 bg-[#F6F9FC] border border-[#7E98B7] rounded-[2px] brudam-window-shadow z-50 overflow-hidden">
-                  <div className="brudam-titlebar-active px-2.5 py-1 flex items-center justify-between text-[11px] font-bold">
-                    <span>Central de Alertas</span>
-                    <span className="font-mono text-[#173049]">{alerts.totalCount}</span>
-                  </div>
-                  <div className="max-h-72 overflow-y-auto brudam-scroll bg-white divide-y divide-[#E4ECF5]">
-                    {alerts.items.length === 0 ? (
-                      <div className="p-4 text-xs text-[#45607B] text-center">
-                        Nenhuma pendência no momento.
-                      </div>
-                    ) : (
-                      alerts.items.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => handleNavigate(item.target)}
-                          className="w-full px-3 py-2 text-left hover:bg-[#E7F0FA] flex items-start gap-2 transition-colors cursor-pointer"
-                        >
-                          {item.icon === 'occ' ? (
-                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                          ) : item.icon === 'col' ? (
-                            <Truck className="w-3.5 h-3.5 text-[#1565C0] shrink-0 mt-0.5" />
-                          ) : (
-                            <DollarSign className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
-                          )}
-                          <div className="min-w-0">
-                            <div className="text-[11px] font-bold text-[#0F2438] truncate">
-                              {item.title}
-                            </div>
-                            <div className="text-[10px] text-[#45607B] truncate">{item.detail}</div>
-                          </div>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+            <AlertsCenterPopover
+              alerts={alerts}
+              open={alertsOpen}
+              onToggle={() => {
+                setOpenMenu(null);
+                setAlertsOpen((v) => !v);
+              }}
+              onClose={() => setAlertsOpen(false)}
+              onNavigate={handleNavigate}
+            />
 
             <button
               type="button"
@@ -3011,6 +2864,7 @@ function TmsWorkspace() {
       <OfflineIndicator />
     </div>
     </FilialContext.Provider>
+    </PermissionsProvider>
   );
 }
 

@@ -16,6 +16,7 @@ import {
   FileText,
   Lock,
   Minus,
+  Navigation,
   Plus,
   Printer,
   Search,
@@ -23,6 +24,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { loadWorkspaceKv, saveWorkspaceKv } from '../../lib/cloudStore';
 import { formatFirestoreErrorMessage } from '../../lib/firebase';
 import {
   createColetaFromCotacao,
@@ -38,10 +40,12 @@ import {
   clampStr,
   exportToCsv,
   formatBRL,
+  formatCpfOrCnpj,
   formatDateBR,
   formatKg,
   formatTimestampBR,
   generateApprovalToken,
+  lookupPartyByDocument,
   nextCotacaoNumero,
   todayISO,
 } from '../../lib/tmsUtils';
@@ -57,6 +61,7 @@ import {
 } from '../../lib/types';
 import { CotacaoApprovalModal } from '../CotacaoApprovalModal';
 import { resolveFilialFields, useFilial } from '../FilialContext';
+import { RouteMapModal } from '../maps/RouteMapModal';
 
 type OuterTab = 'pesquisar' | 'cotacao' | 'itens' | 'observacoes' | 'auditoria';
 type CalcSubTab = 'valor' | 'componentes' | 'notificacoes' | 'combinado';
@@ -68,6 +73,7 @@ interface CotacaoClassicMeta {
   dataValidade?: string;
   tipoServicoFrete?: string;
   tomadorTipo?: 'cliente' | 'potencial';
+  clienteDoc?: string;
   contato?: string;
   contatoComplemento?: string;
   enderecoTomador?: string;
@@ -166,11 +172,33 @@ function StatusIcon({ status }: { status: CotacaoStatus }) {
   }
 }
 
+const DEFAULT_CONTRATO = 'CT-PADRAO-001';
+const DEFAULT_NEGOCIACAO = 'NEG-TABELA-PADRAO';
+
+function onlyDigits(v?: string): string {
+  return (v ?? '').replace(/\D/g, '');
+}
+
+function resolveContractDefaults(
+  data: TmsDataState,
+  cli?: Client | null,
+): { contrato: string; negociacao: string } {
+  const defaultTabNome = data.tabelas[0]?.nome?.trim();
+  const docDigits = onlyDigits(cli?.documento);
+  const contrato = docDigits
+    ? `CT-${docDigits.slice(-6).padStart(4, '0')}`
+    : DEFAULT_CONTRATO;
+  const negociacao =
+    cli?.condicaoPagamento?.trim() || defaultTabNome || DEFAULT_NEGOCIACAO;
+  return { contrato, negociacao };
+}
+
 function buildEmptyForm(data: TmsDataState): CotacaoClassicMeta & {
   origem: string;
   destino: string;
   clienteId: string;
   clienteNome: string;
+  clienteDoc: string;
   clienteTelefone: string;
   clienteEmail: string;
   pesoKg: string;
@@ -184,6 +212,7 @@ function buildEmptyForm(data: TmsDataState): CotacaoClassicMeta & {
   const defaultFilial = data.workspace?.city
     ? `${data.workspace.city}${data.workspace.state ? ` - ${data.workspace.state}` : ''}`
     : data.workspace?.companyName || 'Matriz';
+  const contractDefaults = resolveContractDefaults(data);
   return {
     filialCotacao: defaultFilial,
     simulacao: false,
@@ -195,6 +224,7 @@ function buildEmptyForm(data: TmsDataState): CotacaoClassicMeta & {
     contatoComplemento: '',
     clienteId: '',
     clienteNome: '',
+    clienteDoc: '',
     clienteTelefone: '',
     clienteEmail: '',
     enderecoTomador: '',
@@ -226,8 +256,8 @@ function buildEmptyForm(data: TmsDataState): CotacaoClassicMeta & {
     freteCombinado: false,
     variasNaturezas: false,
     fobDirigido: false,
-    contrato: '',
-    negociacao: '',
+    contrato: contractDefaults.contrato,
+    negociacao: contractDefaults.negociacao,
     produto: '',
     natureza: '',
     tipoVeiculo: '',
@@ -268,6 +298,7 @@ export function CotacaoFreteClassic({
   const [tomadorTab, setTomadorTab] = useState<'cliente' | 'potencial'>('cliente');
   const [partTab, setPartTab] = useState<0 | 1 | 2>(0);
   const [busy, setBusy] = useState(false);
+  const [lookingUpDoc, setLookingUpDoc] = useState(false);
 
   // Form state (used for new OR editing selected cotação)
   const [form, setForm] = useState(() => buildEmptyForm(data));
@@ -296,6 +327,7 @@ export function CotacaoFreteClassic({
   // Approval modal state
   const [approvalCotacao, setApprovalCotacao] = useState<Cotacao | null>(null);
   const [creatingColeta, setCreatingColeta] = useState(false);
+  const [routeModalOpen, setRouteModalOpen] = useState(false);
 
   // Item add inputs
   const [itemDesc, setItemDesc] = useState('');
@@ -303,10 +335,28 @@ export function CotacaoFreteClassic({
   const [itemPeso, setItemPeso] = useState('0');
   const [itemValor, setItemValor] = useState('0');
 
+  useEffect(() => {
+    let active = true;
+    void loadWorkspaceKv<Record<string, CotacaoClassicMeta>>(
+      uid,
+      'cotacao_meta',
+      {},
+      `${META_PREFIX}${uid}`,
+    ).then((cloud) => {
+      if (active && cloud && typeof cloud === 'object') {
+        setMetaMap(cloud);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [uid]);
+
   const updateMetaLocal = (id: string, patch: CotacaoClassicMeta) => {
     setMetaMap((prev) => {
       const next = { ...prev, [id]: { ...(prev[id] ?? {}), ...patch } };
       saveMetaMap(uid, next);
+      void saveWorkspaceKv(uid, 'cotacao_meta', next, `${META_PREFIX}${uid}`);
       return next;
     });
   };
@@ -314,15 +364,26 @@ export function CotacaoFreteClassic({
   // Load selected cotação into form when switching selection outside "new" mode
   const loadCotacaoIntoForm = (c: Cotacao) => {
     const m = metaMap[c.id] ?? {};
+    const matchedCli =
+      data.clients.find((cl) => c.clienteId && cl.id === c.clienteId) ??
+      data.clients.find(
+        (cl) => cl.razaoSocial.trim().toLowerCase() === c.clienteNome.trim().toLowerCase(),
+      ) ??
+      null;
     const base = buildEmptyForm(data);
+    const cliDefaults = resolveContractDefaults(data, matchedCli);
+    const savedDoc = m.clienteDoc || matchedCli?.documento || '';
     setForm({
       ...base,
       ...m,
       clienteId: c.clienteId ?? '',
       clienteNome: c.clienteNome,
+      clienteDoc: savedDoc ? formatCpfOrCnpj(savedDoc) : '',
       clienteTelefone: c.clienteTelefone ?? '',
       clienteEmail: c.clienteEmail ?? '',
       enderecoTomador: m.enderecoTomador ?? c.enderecoColeta ?? '',
+      contrato: m.contrato?.trim() || cliDefaults.contrato,
+      negociacao: m.negociacao?.trim() || cliDefaults.negociacao,
       origem: c.origem,
       destino: c.destino,
       pesoKg: String(c.pesoKg ?? 0),
@@ -496,21 +557,107 @@ export function CotacaoFreteClassic({
     onNotify(`Frete recalculado: ${formatBRL(activeFreightOption.final)} (${activeFreightOption.forma}).`);
   };
 
+  const findPriorContractMetaForClient = (cli?: Client | null): { contrato?: string; negociacao?: string } => {
+    if (!cli) return {};
+    const prior = data.cotacoes.find(
+      (c) =>
+        (c.clienteId && c.clienteId === cli.id) ||
+        c.clienteNome.trim().toLowerCase() === cli.razaoSocial.trim().toLowerCase(),
+    );
+    if (!prior) return {};
+    const pm = metaMap[prior.id];
+    return {
+      contrato: pm?.contrato?.trim() || undefined,
+      negociacao: pm?.negociacao?.trim() || undefined,
+    };
+  };
+
+  const applyMatchedTomador = (cli: Client) => {
+    const addr = [cli.endereco, cli.cidade && `${cli.cidade}/${cli.uf}`].filter(Boolean).join(' - ');
+    const prior = findPriorContractMetaForClient(cli);
+    const defaults = resolveContractDefaults(data, cli);
+    setForm((prev) => ({
+      ...prev,
+      clienteId: cli.id,
+      clienteNome: cli.razaoSocial,
+      clienteDoc: cli.documento ? formatCpfOrCnpj(cli.documento) : prev.clienteDoc,
+      clienteTelefone: cli.telefone || cli.whatsapp || prev.clienteTelefone,
+      clienteEmail: cli.email || prev.clienteEmail,
+      contato: cli.contatoNome || prev.contato,
+      agenteVendas: cli.vendedor || prev.agenteVendas,
+      enderecoTomador: addr || prev.enderecoTomador,
+      origem: !prev.origem && cli.cidade ? `${cli.cidade}/${cli.uf}` : prev.origem,
+      contrato: prior.contrato || defaults.contrato,
+      negociacao: prior.negociacao || defaults.negociacao,
+    }));
+  };
+
+  const applyClientByDoc = async (rawDoc: string, queryExternal = false) => {
+    const formatted = formatCpfOrCnpj(rawDoc);
+    setForm((prev) => ({ ...prev, clienteDoc: formatted }));
+    const digits = onlyDigits(rawDoc);
+    if (digits.length !== 11 && digits.length !== 14) return;
+
+    const matchedLocal = data.clients.find((c) => onlyDigits(c.documento) === digits);
+    if (matchedLocal) {
+      applyMatchedTomador(matchedLocal);
+      if (queryExternal) {
+        onNotify(`Cliente carregado: ${matchedLocal.razaoSocial}.`);
+      }
+      return;
+    }
+
+    if (!queryExternal) return;
+
+    if (digits.length === 14) {
+      setLookingUpDoc(true);
+      try {
+        const res = await lookupPartyByDocument(digits, data.clients);
+        const addr = [res.endereco, res.cidade && `${res.cidade}/${res.uf}`].filter(Boolean).join(' - ');
+        const contratoFallback = `CT-${digits.slice(-6).padStart(4, '0')}`;
+        setForm((prev) => ({
+          ...prev,
+          clienteId: '',
+          clienteNome: res.nome || prev.clienteNome,
+          clienteDoc: res.documento || formatted,
+          enderecoTomador: addr || prev.enderecoTomador,
+          clienteTelefone: res.telefone || prev.clienteTelefone,
+          clienteEmail: res.email || prev.clienteEmail,
+          origem: !prev.origem && res.cidade ? `${res.cidade}/${res.uf}` : prev.origem,
+          contrato: !prev.contrato || prev.contrato === DEFAULT_CONTRATO ? contratoFallback : prev.contrato,
+          negociacao: prev.negociacao || data.tabelas[0]?.nome || DEFAULT_NEGOCIACAO,
+        }));
+        onNotify(`Dados preenchidos pela Receita Federal: ${res.nome}.`);
+      } catch (err) {
+        onNotify(
+          err instanceof Error
+            ? `${err.message} Você pode preencher o cliente manualmente.`
+            : 'CNPJ não encontrado — preencha os dados manualmente.',
+          'error',
+        );
+      } finally {
+        setLookingUpDoc(false);
+      }
+    } else {
+      onNotify('CPF não cadastrado — você pode informar os dados do cliente manualmente.');
+    }
+  };
+
   const applyClientByName = (target: 'tomador' | 'rem' | 'dest' | 'rec', val: string) => {
     const cli: Client | undefined = data.clients.find(
       (c) => c.razaoSocial.toLowerCase() === val.trim().toLowerCase(),
     );
     const addr = cli ? [cli.endereco, cli.cidade && `${cli.cidade}/${cli.uf}`].filter(Boolean).join(' - ') : '';
     if (target === 'tomador') {
-      setForm((prev) => ({
-        ...prev,
-        clienteId: cli?.id ?? '',
-        clienteNome: val,
-        clienteTelefone: cli?.telefone || prev.clienteTelefone,
-        clienteEmail: cli?.email || prev.clienteEmail,
-        enderecoTomador: addr || prev.enderecoTomador,
-        origem: cli && !prev.origem ? `${cli.cidade}/${cli.uf}` : prev.origem,
-      }));
+      if (cli) {
+        applyMatchedTomador(cli);
+      } else {
+        setForm((prev) => ({
+          ...prev,
+          clienteId: '',
+          clienteNome: val,
+        }));
+      }
     } else if (target === 'rem') {
       setForm((prev) => ({
         ...prev,
@@ -547,6 +694,10 @@ export function CotacaoFreteClassic({
       const pesoTaxado = Math.max(peso, cub * (form.modal === 'aereo' ? 166.7 : 300));
       const freteNum = Number(String(form.valorFrete).replace(',', '.')) || activeFreightOption?.final || 0;
       const prazoNum = Number(form.prazoDias) || activeFreightOption?.calc.prazoDias || 3;
+      const contractFallback = resolveContractDefaults(
+        data,
+        data.clients.find((cl) => form.clienteId && cl.id === form.clienteId) ?? null,
+      );
       const metaToSave: CotacaoClassicMeta = {
         filialCotacao: form.filialCotacao,
         simulacao: form.simulacao,
@@ -554,6 +705,7 @@ export function CotacaoFreteClassic({
         dataValidade: form.dataValidade,
         tipoServicoFrete: form.tipoServicoFrete,
         tomadorTipo: tomadorTab,
+        clienteDoc: form.clienteDoc,
         contato: form.contato,
         contatoComplemento: form.contatoComplemento,
         enderecoTomador: form.enderecoTomador,
@@ -580,8 +732,8 @@ export function CotacaoFreteClassic({
         freteCombinado: form.freteCombinado,
         variasNaturezas: form.variasNaturezas,
         fobDirigido: form.fobDirigido,
-        contrato: form.contrato,
-        negociacao: form.negociacao,
+        contrato: form.contrato?.trim() || contractFallback.contrato,
+        negociacao: form.negociacao?.trim() || contractFallback.negociacao,
         produto: form.produto,
         natureza: form.natureza,
         tipoVeiculo: form.tipoVeiculo,
@@ -1117,7 +1269,49 @@ export function CotacaoFreteClassic({
                     <label className={labelCls}>Contato Complemento:</label>
                     <input value={form.contatoComplemento || ''} onChange={(e) => setForm((p) => ({ ...p, contatoComplemento: e.target.value }))} className={fieldCls} />
                   </div>
-                  <div className="col-span-12">
+                  <div className="col-span-5">
+                    <label className={labelCls}>CNPJ / CPF:</label>
+                    <div className="flex items-stretch">
+                      <input
+                        list="cot-clients-cnpj-list"
+                        inputMode="numeric"
+                        value={form.clienteDoc || ''}
+                        onChange={(e) => { void applyClientByDoc(e.target.value, false); }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void applyClientByDoc(form.clienteDoc || '', true);
+                          }
+                        }}
+                        onBlur={() => {
+                          const digits = onlyDigits(form.clienteDoc);
+                          if ((digits.length === 11 || digits.length === 14) && !form.clienteNome.trim()) {
+                            void applyClientByDoc(form.clienteDoc || '', true);
+                          }
+                        }}
+                        placeholder="00.000.000/0000-00"
+                        className={`${fieldCls} font-mono rounded-r-none`}
+                      />
+                      <button
+                        type="button"
+                        disabled={lookingUpDoc}
+                        onClick={() => { void applyClientByDoc(form.clienteDoc || '', true); }}
+                        title="Buscar cliente pelo CNPJ/CPF (Cadastro ou Receita Federal)"
+                        className="px-1.5 border border-l-0 border-[#94A8BF] bg-[#E8F1FD] hover:bg-[#D5E6FC] text-[#0B5ED7] cursor-pointer flex items-center shrink-0 disabled:opacity-50"
+                      >
+                        <Search className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setForm((p) => ({ ...p, clienteDoc: '' }))}
+                        title="Limpar CNPJ/CPF"
+                        className={clearBtnCls}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="col-span-7">
                     <label className={labelCls}>Cliente:</label>
                     <div className="flex items-stretch">
                       <input
@@ -1127,7 +1321,14 @@ export function CotacaoFreteClassic({
                         placeholder="Digite ou selecione do cadastro de clientes..."
                         className={`${fieldCls} rounded-r-none`}
                       />
-                      <button type="button" onClick={() => setForm((p) => ({ ...p, clienteId: '', clienteNome: '', enderecoTomador: '' }))} className={clearBtnCls}><X className="w-3 h-3" /></button>
+                      <button
+                        type="button"
+                        onClick={() => setForm((p) => ({ ...p, clienteId: '', clienteNome: '', clienteDoc: '', enderecoTomador: '' }))}
+                        title="Limpar cliente"
+                        className={clearBtnCls}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
                     </div>
                   </div>
                   <div className="col-span-12">
@@ -1270,6 +1471,17 @@ export function CotacaoFreteClassic({
                     <label className={labelCls}>Valor Total Pedágio:</label>
                     <input value={form.valorPedagio || '0'} onChange={(e) => setForm((p) => ({ ...p, valorPedagio: e.target.value }))} className={`${fieldCls} font-mono text-right`} />
                   </div>
+                  <div className="col-span-9 flex items-end justify-start">
+                    <button
+                      type="button"
+                      onClick={() => setRouteModalOpen(true)}
+                      className="inline-flex h-[24px] items-center gap-1.5 rounded-[2px] border border-[#0B5ED7] bg-[#E8F1FD] px-2.5 text-[11px] font-semibold text-[#0B5ED7] hover:bg-[#D5E6FC] cursor-pointer transition-colors"
+                      title="Abrir mapa gratuito (OpenStreetMap) para calcular distância, tempo estimado e pedágio por eixos"
+                    >
+                      <Navigation className="h-3 w-3 shrink-0" />
+                      <span>Calcular Rota / Pedágio</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap gap-x-3 gap-y-1 pt-1 text-[10px]">
@@ -1295,7 +1507,28 @@ export function CotacaoFreteClassic({
                   <div><label className={labelCls}>Subtipo de Veículo:</label><input value={form.subtipoVeiculo || ''} onChange={(e) => setForm((p) => ({ ...p, subtipoVeiculo: e.target.value }))} className={fieldCls} /></div>
                   <div>
                     <label className={labelCls}>Tabela de Preço:</label>
-                    <select value={form.tabelaPrecoId || ''} onChange={(e) => setForm((p) => ({ ...p, tabelaPrecoId: e.target.value }))} className={fieldCls}>
+                    <select
+                      value={form.tabelaPrecoId || ''}
+                      onChange={(e) => {
+                        const nextTabId = e.target.value;
+                        const nextTab = data.tabelas.find((t) => t.id === nextTabId);
+                        const prevTab = data.tabelas.find((t) => t.id === form.tabelaPrecoId);
+                        setForm((p) => {
+                          const canAutoUpdateNeg =
+                            !p.negociacao?.trim() ||
+                            p.negociacao === DEFAULT_NEGOCIACAO ||
+                            (prevTab && p.negociacao === prevTab.nome);
+                          return {
+                            ...p,
+                            tabelaPrecoId: nextTabId,
+                            negociacao: canAutoUpdateNeg
+                              ? nextTab?.nome || data.tabelas[0]?.nome || DEFAULT_NEGOCIACAO
+                              : p.negociacao,
+                          };
+                        });
+                      }}
+                      className={fieldCls}
+                    >
                       <option value="">Padrão automática</option>
                       {data.tabelas.map((t) => <option key={t.id} value={t.id}>{t.nome}</option>)}
                     </select>
@@ -1511,6 +1744,15 @@ export function CotacaoFreteClassic({
       <datalist id="cot-clients-list">
         {data.clients.map((c) => <option key={c.id} value={c.razaoSocial} />)}
       </datalist>
+      <datalist id="cot-clients-cnpj-list">
+        {data.clients
+          .filter((c) => onlyDigits(c.documento).length >= 11)
+          .map((c) => (
+            <option key={c.id} value={formatCpfOrCnpj(c.documento)}>
+              {c.razaoSocial}
+            </option>
+          ))}
+      </datalist>
 
       <CotacaoApprovalModal
         open={Boolean(approvalCotacao)}
@@ -1574,6 +1816,28 @@ export function CotacaoFreteClassic({
           onNavigate('382');
         }}
         onClose={() => setApprovalCotacao(null)}
+      />
+
+      <RouteMapModal
+        open={routeModalOpen}
+        initialOrigem={form.origem}
+        initialDestino={form.destino}
+        onClose={() => setRouteModalOpen(false)}
+        onApply={(res) => {
+          setForm((p) => ({
+            ...p,
+            origem: res.origem,
+            destino: res.destino,
+            trajeto: res.trajeto,
+            valorPedagio: String(res.pedagioEstimado.toFixed(2)),
+            prazoDias: String(res.prazoDias),
+            categoriaVeiculo: res.categoriaVeiculo,
+          }));
+          setRouteModalOpen(false);
+          onNotify(
+            `Rota aplicada: ${res.distanciaKm} km (${res.duracaoTexto}) • Pedágio est.: ${formatBRL(res.pedagioEstimado)} • Prazo: ${res.prazoDias} dia(s) útil(eis).`,
+          );
+        }}
       />
     </div>
   );

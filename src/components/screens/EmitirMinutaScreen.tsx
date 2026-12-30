@@ -21,6 +21,7 @@ import {
   Settings,
   Unlink,
   Upload,
+  UploadCloud,
   X,
 } from 'lucide-react';
 import {
@@ -63,6 +64,7 @@ import {
   type NfeLinkConfirmResult,
 } from '../NfeLinkConfirmModal';
 import { resolveFilialFields, useFilial } from '../FilialContext';
+import { ImportarXmlLoteModal } from '../documentos/ImportarXmlLoteModal';
 
 type OuterTab = 'pesquisar' | 'documento';
 type InnerTab =
@@ -150,6 +152,7 @@ export function EmitirMinutaScreen({
   const [gerarFatura, setGerarFatura] = useState(true);
   const [saving, setSaving] = useState(false);
   const xmlInputRef = useRef<HTMLInputElement>(null);
+  const [xmlLoteOpen, setXmlLoteOpen] = useState(false);
 
   const [emittedDoc, setEmittedDoc] = useState<Minuta | null>(null);
   const [previewDoc, setPreviewDoc] = useState<Minuta | null>(null);
@@ -845,6 +848,15 @@ export function EmitirMinutaScreen({
           </button>
           <button
             type="button"
+            onClick={() => setXmlLoteOpen(true)}
+            title="Importar vários XMLs de NF-e em lote"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-[#E8F1FD] hover:bg-[#D5E6FC] border border-[#1D4ED8] rounded-[2px] text-[10px] font-bold text-[#1D4ED8] cursor-pointer"
+          >
+            <UploadCloud className="w-3 h-3" />
+            XML Lote
+          </button>
+          <button
+            type="button"
             onClick={() => setNfePopupOpen((v) => !v)}
             title="Leitura rápida de Chave NF-e (bipagem)"
             className="p-1 bg-[#F4F7FA] hover:bg-white border border-[#94A8BF] rounded-[2px] text-[#F26522] cursor-pointer"
@@ -880,6 +892,16 @@ export function EmitirMinutaScreen({
                   className="w-full px-3 py-1.5 text-left hover:bg-[#EBF3FB] flex items-center gap-2 cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5 text-[#1D4ED8]" /> Importar XML NF-e
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOptionsOpen(false);
+                    setXmlLoteOpen(true);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[#EBF3FB] flex items-center gap-2 cursor-pointer"
+                >
+                  <UploadCloud className="w-3.5 h-3.5 text-[#1D4ED8]" /> Importar XML em Lote
                 </button>
                 <button
                   type="button"
@@ -2257,6 +2279,15 @@ export function EmitirMinutaScreen({
         nextColetaSeq={data.workspace?.proximoColeta ?? 1001}
         onClose={() => setNfeModalData(null)}
         onConfirm={handleConfirmNfeLink}
+        onNotify={onNotify}
+      />
+
+      <ImportarXmlLoteModal
+        open={xmlLoteOpen}
+        uid={uid}
+        data={data}
+        onClose={() => setXmlLoteOpen(false)}
+        onCreated={onRefresh}
         onNotify={onNotify}
       />
     </div>

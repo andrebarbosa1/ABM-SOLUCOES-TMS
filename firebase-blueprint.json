@@ -467,9 +467,9 @@
         "nome": { "type": "string", "minLength": 2, "maxLength": 120 },
         "username": { "type": "string", "minLength": 3, "maxLength": 60 },
         "email": { "type": "string", "minLength": 3, "maxLength": 120 },
-        "cargo": { "type": "string", "enum": ["admin", "gerente", "operacional", "comercial", "sac", "financeiro", "frota", "motorista"] },
-        "permissoesExtras": { "type": "array" },
-        "permissoesBloqueadas": { "type": "array" },
+        "cargo": { "type": "string", "enum": ["admin", "ti", "gerente", "operacional", "comercial", "sac", "financeiro", "frota", "motorista"] },
+        "permissoesExtras": { "type": "array", "maxItems": 150, "items": { "type": "string", "maxLength": 40 } },
+        "permissoesBloqueadas": { "type": "array", "maxItems": 150, "items": { "type": "string", "maxLength": 40 } },
         "ativo": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -633,12 +633,78 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "tipo", "origem", "conferenteNome", "doca", "minutaNumero", "volumes", "codigoLido", "dataHora", "createdAt"]
+    },
+    "WorkspaceKv": {
+      "title": "WorkspaceKv",
+      "description": "Armazenamento auxiliar sincronizado na nuvem por workspace (metas, planos preventivos, metadados de cotação/viagem, saldo de caixa, RH/cargos e lotes).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "namespace": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9_]+$" },
+        "payloadJson": { "type": "string", "minLength": 2, "maxLength": 700000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "namespace", "payloadJson", "createdAt", "updatedAt"]
+    },
+    "PodProof": {
+      "title": "PodProof",
+      "description": "Comprovante de entrega (foto de canhoto ou assinatura digital) armazenado na nuvem.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "minutaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["photo", "signature"] },
+        "dataUrl": { "type": "string", "minLength": 20, "maxLength": 450000 },
+        "fileName": { "type": "string", "maxLength": 140 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "minutaId", "kind", "dataUrl", "createdAt", "updatedAt"]
+    },
+    "PublicTracking": {
+      "title": "PublicTracking",
+      "description": "Visão pública sem PII de rastreamento de remessa em tempo real acessada por token não enumerável.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackingToken": { "type": "string", "minLength": 12, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "minutaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "empresa": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "numero": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "status": { "type": "string", "enum": ["emitida", "em_transito", "saiu_entrega", "entregue", "ocorrencia", "cancelada"] },
+        "origem": { "type": "string", "minLength": 1, "maxLength": 90 },
+        "destino": { "type": "string", "minLength": 1, "maxLength": 90 },
+        "nfeFinal": { "type": "string", "maxLength": 44 },
+        "volumes": { "type": "number" },
+        "pesoKg": { "type": "number" },
+        "previsaoEntrega": { "type": "string", "maxLength": 30 },
+        "dataEntrega": { "type": "string", "maxLength": 30 },
+        "recebedorPrimeiroNome": { "type": "string", "maxLength": 60 },
+        "eventosJson": { "type": "string", "maxLength": 20000 },
+        "geradoEm": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "trackingToken", "minutaId", "empresa", "numero", "status", "origem", "destino", "nfeFinal", "volumes", "pesoKg", "previsaoEntrega", "eventosJson", "geradoEm", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/workspaces/{workspaceId}": {
       "schema": { "$ref": "#/entities/Workspace" },
       "description": "Dados da transportadora e flag de seed do usuário."
+    },
+    "/workspaces/{workspaceId}/kv/{namespace}": {
+      "schema": { "$ref": "#/entities/WorkspaceKv" },
+      "description": "Configurações e registros auxiliares sincronizados do workspace."
+    },
+    "/workspaces/{workspaceId}/pod/{proofId}": {
+      "schema": { "$ref": "#/entities/PodProof" },
+      "description": "Fotos de canhoto e assinaturas digitais de comprovação de entrega."
+    },
+    "/public_tracking/{trackingToken}": {
+      "schema": { "$ref": "#/entities/PublicTracking" },
+      "description": "Status público em tempo real da remessa (sem PII) via token aleatório."
     },
     "/clients/{clientId}": {
       "schema": { "$ref": "#/entities/Client" },

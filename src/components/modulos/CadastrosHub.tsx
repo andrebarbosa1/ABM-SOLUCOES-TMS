@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { TmsDataState } from '../../lib/types';
 import { useModuleSubnavPortal } from '../ModuleSubnavContext';
+import { usePermissions } from '../PermissionsContext';
 import {
   ClientesScreen,
   MotoristasScreen,
@@ -69,12 +70,22 @@ export function CadastrosHub({
   currentAuthUid?: string;
   isAdminOrOwner?: boolean;
 }) {
+  const { canAccessSubArea } = usePermissions();
   const [activeTab, setActiveTab] = useState<CadastroTabKey>(() => readInitialCadastroTab(initialTab));
+
+  const visibleTabs = useMemo(
+    () => CADASTRO_TABS.filter((t) => canAccessSubArea('400', t.key)),
+    [canAccessSubArea],
+  );
+
+  const effectiveTab: CadastroTabKey | null = visibleTabs.some((t) => t.key === activeTab)
+    ? activeTab
+    : (visibleTabs[0]?.key ?? null);
 
   useEffect(() => {
     const onSwitchTab = (ev: Event) => {
       const next = (ev as CustomEvent<CadastroTabKey>).detail;
-      if (next && CADASTRO_TABS.some((t) => t.key === next)) {
+      if (next && CADASTRO_TABS.some((t) => t.key === next) && canAccessSubArea('400', next)) {
         try {
           sessionStorage.removeItem('tms_cadastros_initial_tab');
         } catch {
@@ -85,7 +96,7 @@ export function CadastrosHub({
     };
     window.addEventListener('tms:cadastros-tab', onSwitchTab);
     return () => window.removeEventListener('tms:cadastros-tab', onSwitchTab);
-  }, []);
+  }, [canAccessSubArea]);
 
   const tabCounts = useMemo<Record<CadastroTabKey, number>>(() => {
     const cg = data.cadastrosGerais ?? [];
@@ -107,8 +118,8 @@ export function CadastrosHub({
   // Barra de subpastas idêntica ao anexo, ancorada abaixo do menu principal
   const subnavBar = (
     <div className="bg-[#F4F6F9] border-b border-[#CFD6DF] px-2 sm:px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto brudam-scroll shrink-0 relative z-40">
-      {CADASTRO_TABS.map((t) => {
-        const active = activeTab === t.key;
+      {visibleTabs.map((t) => {
+        const active = effectiveTab === t.key;
         const count = tabCounts[t.key];
         return (
           <button
@@ -145,7 +156,12 @@ export function CadastrosHub({
     <div className="flex flex-col min-h-full bg-[#F2F4F7]">
       {subnavPortal}
       <div className="flex-1 p-3 sm:p-4">
-        {activeTab === 'clientes' && (
+        {effectiveTab === null && (
+          <div className="bg-white border border-[#C8C8C8] p-6 text-center text-xs text-slate-600">
+            Nenhuma área do módulo <strong>Cadastro</strong> está liberada para o seu usuário.
+          </div>
+        )}
+        {effectiveTab === 'clientes' && (
           <ClientesScreen
             uid={uid}
             data={data}
@@ -153,7 +169,7 @@ export function CadastrosHub({
             onNotify={onNotify}
           />
         )}
-        {activeTab === 'fornecedores' && (
+        {effectiveTab === 'fornecedores' && (
           <CadastroGeralView
             uid={uid}
             data={data}
@@ -162,7 +178,7 @@ export function CadastrosHub({
             onNotify={onNotify}
           />
         )}
-        {activeTab === 'motoristas' && (
+        {effectiveTab === 'motoristas' && (
           <MotoristasScreen
             uid={uid}
             data={data}
@@ -170,7 +186,7 @@ export function CadastrosHub({
             onNotify={onNotify}
           />
         )}
-        {activeTab === 'funcionarios' && (
+        {effectiveTab === 'funcionarios' && (
           <CadastroGeralView
             uid={uid}
             data={data}
@@ -182,7 +198,7 @@ export function CadastrosHub({
             onNotify={onNotify}
           />
         )}
-        {activeTab === 'veiculos' && (
+        {effectiveTab === 'veiculos' && (
           <VeiculosScreen
             uid={uid}
             data={data}
@@ -190,7 +206,7 @@ export function CadastrosHub({
             onNotify={onNotify}
           />
         )}
-        {activeTab === 'carretas' && (
+        {effectiveTab === 'carretas' && (
           <CadastroGeralView
             uid={uid}
             data={data}
@@ -199,7 +215,7 @@ export function CadastrosHub({
             onNotify={onNotify}
           />
         )}
-        {activeTab === 'parceiras' && (
+        {effectiveTab === 'parceiras' && (
           <ParceirasAgentesView
             uid={uid}
             data={data}
@@ -207,7 +223,7 @@ export function CadastrosHub({
             onNotify={onNotify}
           />
         )}
-        {activeTab === 'filiais' && (
+        {effectiveTab === 'filiais' && (
           <CadastroGeralView
             uid={uid}
             data={data}
@@ -216,7 +232,7 @@ export function CadastrosHub({
             onNotify={onNotify}
           />
         )}
-        {activeTab === 'unidades' && (
+        {effectiveTab === 'unidades' && (
           <CadastroGeralView
             uid={uid}
             data={data}
@@ -225,7 +241,7 @@ export function CadastrosHub({
             onNotify={onNotify}
           />
         )}
-        {activeTab === 'mercadorias' && (
+        {effectiveTab === 'mercadorias' && (
           <CadastroGeralView
             uid={uid}
             data={data}
@@ -234,7 +250,7 @@ export function CadastrosHub({
             onNotify={onNotify}
           />
         )}
-        {activeTab === 'tabelas' && (
+        {effectiveTab === 'tabelas' && (
           <TabelasScreen
             uid={uid}
             data={data}

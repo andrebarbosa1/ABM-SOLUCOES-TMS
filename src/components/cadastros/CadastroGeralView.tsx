@@ -27,26 +27,24 @@ import {
   AppUserRole,
   CadastroGeral,
   CadastroGeralCategoria,
-  ScreenCode,
   TmsDataState,
 } from '../../lib/types';
 import {
   ALL_SCREEN_CODES,
   getEffectiveScreens,
-  getScreenPermissionState,
+  normalizePermissionDraft,
   resolveLoginEmail,
   ROLE_META,
   ROLE_ORDER,
   sanitizeUsername,
 } from '../../lib/permissions';
+import { PermissionsMatrix } from '../PermissionsMatrix';
 import {
   createWorkspaceUserAccount,
   listWorkspaceUsers,
   updateWorkspaceUser,
 } from '../../lib/userService';
 import {
-  SCREEN_MODULES,
-  SCREENS,
   UFS,
   clampNum,
   clampStr,
@@ -57,7 +55,7 @@ import {
   lookupPartyByDocument,
 } from '../../lib/tmsUtils';
 import { createRecord, deleteRecord, updateRecord } from '../../lib/tmsService';
-import { useFilial } from '../FilialContext';
+import { getSelectableFiliais, matchFilialByValue, useFilial } from '../FilialContext';
 import { formatAuthErrorPtBr, formatFirestoreErrorMessage } from '../../lib/firebase';
 import {
   EmptyState,
@@ -329,7 +327,8 @@ export function CadastroGeralView({
   isAdminOrOwner?: boolean;
 }) {
   const cfg = CATEGORY_CONFIG[categoria];
-  const { activeFilialId, canSwitch: canSwitchFilial, setActiveFilialId } = useFilial();
+  const { filiais: ctxFiliais, activeFilial, activeFilialId, canSwitch: canSwitchFilial, setActiveFilialId } = useFilial();
+  const selectableFiliais = useMemo(() => getSelectableFiliais(ctxFiliais), [ctxFiliais]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'todos' | 'ativos' | 'inativos'>('todos');
   const [subtipoFilter, setSubtipoFilter] = useState('todos');
@@ -352,9 +351,10 @@ export function CadastroGeralView({
   const [accPassword, setAccPassword] = useState('');
   const [showAccPassword, setShowAccPassword] = useState(false);
   const [accCargo, setAccCargo] = useState<AppUserRole>('operacional');
+  const [accUnidade, setAccUnidade] = useState('');
   const [accAtivo, setAccAtivo] = useState(true);
-  const [accExtras, setAccExtras] = useState<ScreenCode[]>([]);
-  const [accBlocked, setAccBlocked] = useState<ScreenCode[]>([]);
+  const [accExtras, setAccExtras] = useState<string[]>([]);
+  const [accBlocked, setAccBlocked] = useState<string[]>([]);
   const [accSaving, setAccSaving] = useState(false);
   const [accError, setAccError] = useState('');
 
@@ -420,6 +420,8 @@ export function CadastroGeralView({
     if (existing) {
       setAccLogin(existing.username);
       setAccCargo(existing.cargo);
+      const matched = matchFilialByValue(selectableFiliais, existing.unidadePrincipal);
+      setAccUnidade(matched ? matched.nome.slice(0, 60) : (existing.unidadePrincipal || ''));
       setAccAtivo(existing.ativo);
       setAccExtras([...(existing.permissoesExtras ?? [])]);
       setAccBlocked([...(existing.permissoesBloqueadas ?? [])]);
@@ -429,28 +431,19 @@ export function CadastroGeralView({
       setAccLogin(defaultLogin);
       const suggested = suggestRoleFromFunc(func);
       setAccCargo(availableRolesForEditor.includes(suggested) ? suggested : 'operacional');
+      const matchedFromFunc = matchFilialByValue(selectableFiliais, func.contato);
+      if (matchedFromFunc) {
+        setAccUnidade(matchedFromFunc.nome.slice(0, 60));
+      } else if (activeFilial && !activeFilial.isTodas) {
+        setAccUnidade(activeFilial.nome.slice(0, 60));
+      } else if (selectableFiliais.length === 1) {
+        setAccUnidade(selectableFiliais[0].nome.slice(0, 60));
+      } else {
+        setAccUnidade('');
+      }
       setAccAtivo(true);
       setAccExtras([]);
       setAccBlocked([]);
-    }
-  };
-
-  const toggleAccScreenPermission = (code: ScreenCode) => {
-    const inRole = ROLE_META[accCargo].defaultScreens.includes(code);
-    if (inRole) {
-      if (accBlocked.includes(code)) {
-        setAccBlocked((prev) => prev.filter((c) => c !== code));
-      } else {
-        setAccBlocked((prev) => [...prev, code]);
-        setAccExtras((prev) => prev.filter((c) => c !== code));
-      }
-    } else {
-      if (accExtras.includes(code)) {
-        setAccExtras((prev) => prev.filter((c) => c !== code));
-      } else {
-        setAccExtras((prev) => [...prev, code]);
-        setAccBlocked((prev) => prev.filter((c) => c !== code));
-      }
     }
   };
 
@@ -459,8 +452,11 @@ export function CadastroGeralView({
     if (!accessFunc || !showUserAccess) return;
     setAccError('');
 
-    const cleanExtras = accExtras.filter((c) => !ROLE_META[accCargo].defaultScreens.includes(c));
-    const cleanBlocked = accBlocked.filter((c) => ROLE_META[accCargo].defaultScreens.includes(c));
+    const { extras: cleanExtras, blocked: cleanBlocked } = normalizePermissionDraft(
+      accCargo,
+      accExtras,
+      accBlocked,
+    );
 
     if (!accessLinkedUser) {
       const loginClean = accLogin.trim();
@@ -476,6 +472,10 @@ export function CadastroGeralView({
         setAccError('A senha inicial deve ter pelo menos 6 caracteres.');
         return;
       }
+      if (!accUnidade.trim()) {
+        setAccError('Selecione a unidade / filial à qual este usuário pertence.');
+        return;
+      }
       setAccSaving(true);
       try {
         const created = await createWorkspaceUserAccount({
@@ -487,7 +487,7 @@ export function CadastroGeralView({
           permissoesExtras: cleanExtras,
           permissoesBloqueadas: cleanBlocked,
           celular: accessFunc.telefone || undefined,
-          unidadePrincipal: accessFunc.contato || undefined,
+          unidadePrincipal: accUnidade.trim().slice(0, 60),
         });
         setWorkspaceUsers((prev) =>
           [...prev, created].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
@@ -514,11 +514,17 @@ export function CadastroGeralView({
       setAccError('Somente Administrador ou Proprietário pode alterar uma conta Administrador.');
       return;
     }
+    if (!accUnidade.trim()) {
+      setAccError('Selecione a unidade / filial à qual este usuário pertence.');
+      return;
+    }
     setAccSaving(true);
     try {
+      const nextUnidade = accUnidade.trim().slice(0, 60);
       await updateWorkspaceUser(accessLinkedUser.id, {
         nome: accessFunc.nome,
         cargo: accCargo,
+        unidadePrincipal: nextUnidade,
         ativo: accessLinkedUser.authUid === currentAuthUid ? true : accAtivo,
         permissoesExtras: cleanExtras,
         permissoesBloqueadas: cleanBlocked,
@@ -530,6 +536,7 @@ export function CadastroGeralView({
                 ...u,
                 nome: accessFunc.nome,
                 cargo: accCargo,
+                unidadePrincipal: nextUnidade,
                 ativo: accessLinkedUser.authUid === currentAuthUid ? true : accAtivo,
                 permissoesExtras: cleanExtras,
                 permissoesBloqueadas: cleanBlocked,
@@ -1781,6 +1788,35 @@ export function CadastroGeralView({
                   )}
                 </select>
               </Field>
+
+              <Field
+                label="Unidade / Filial do usuário"
+                required
+                hint="Define em qual filial o usuário irá operar."
+              >
+                <select
+                  value={accUnidade}
+                  onChange={(e) => setAccUnidade(e.target.value)}
+                  className={`${inputCls} ${!accUnidade ? 'border-amber-500 bg-amber-50/40' : ''}`}
+                  required
+                >
+                  <option value="">Selecione a unidade...</option>
+                  {selectableFiliais.map((f) => {
+                    const val = f.nome.slice(0, 60);
+                    return (
+                      <option key={f.id} value={val}>
+                        {f.nome}
+                        {f.sigla ? ` (${f.sigla})` : ''}
+                        {f.cidadeUf ? ` — ${f.cidadeUf}` : ''}
+                      </option>
+                    );
+                  })}
+                  {accUnidade &&
+                    !selectableFiliais.some((f) => f.nome.slice(0, 60).toLowerCase() === accUnidade.toLowerCase()) && (
+                      <option value={accUnidade}>{accUnidade}</option>
+                    )}
+                </select>
+              </Field>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -1817,50 +1853,16 @@ export function CadastroGeralView({
               </div>
             </div>
 
-            <div className="space-y-2 max-h-[42vh] overflow-y-auto brudam-scroll pr-1">
-              {SCREEN_MODULES.map((mod) => {
-                const modScreens = SCREENS.filter((s) => s.module === mod);
-                if (modScreens.length === 0) return null;
-                return (
-                  <div key={mod} className="bg-white border border-[#C3D3E6] rounded-[2px] overflow-hidden">
-                    <div className="px-2.5 py-1 bg-[#DCE6F2] border-b border-[#B8CBE0] text-[10px] font-bold text-[#173049]">
-                      {mod}
-                    </div>
-                    <div className="p-1.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1">
-                      {modScreens.map((screen) => {
-                        const state = getScreenPermissionState(accCargo, accExtras, accBlocked, screen.code);
-                        const styleMap = {
-                          role: 'bg-[#E8F1FC] border-[#7EA5D1] text-[#0F2438]',
-                          extra: 'bg-emerald-50 border-emerald-500 text-emerald-950',
-                          blocked: 'bg-red-50 border-red-300 text-red-900',
-                          none: 'bg-slate-50 border-slate-300 text-slate-500',
-                        };
-                        const badgeMap = {
-                          role: 'Padrão',
-                          extra: '+Extra',
-                          blocked: '-Bloq.',
-                          none: 'Sem acesso',
-                        };
-                        return (
-                          <button
-                            key={screen.code}
-                            type="button"
-                            onClick={() => toggleAccScreenPermission(screen.code)}
-                            className={`text-left px-2 py-1 rounded-[2px] border cursor-pointer flex items-center justify-between gap-1 text-[10px] ${styleMap[state]}`}
-                          >
-                            <span className={`font-bold truncate ${state === 'blocked' ? 'line-through' : ''}`}>
-                              <span className="font-mono text-[#F26522] mr-1">#{screen.code}</span>
-                              {screen.shortLabel}
-                            </span>
-                            <span className="text-[9px] font-bold shrink-0">{badgeMap[state]}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <PermissionsMatrix
+              cargo={accCargo}
+              extras={accExtras}
+              blocked={accBlocked}
+              maxHeightClass="max-h-[44vh]"
+              onChange={(nextExtras, nextBlocked) => {
+                setAccExtras(nextExtras);
+                setAccBlocked(nextBlocked);
+              }}
+            />
 
             {accError && (
               <div className="bg-red-50 border border-red-300 rounded-[2px] px-3 py-2 text-[11px] font-semibold text-red-800 flex items-center gap-2">

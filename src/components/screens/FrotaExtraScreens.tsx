@@ -1,6 +1,13 @@
-import React, { useMemo, useState } from 'react';
-import { Download, Fuel, Plus, Trash2, Wrench } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Download, Fuel, Gauge, Plus, Trash2, Wrench } from 'lucide-react';
+import { loadWorkspaceKv, saveWorkspaceKv } from '../../lib/cloudStore';
 import { Abastecimento, Manutencao, Vehicle } from '../../lib/types';
+import {
+  PreventivePlanConfig,
+  evaluatePreventiveMaintenance,
+  loadPreventivePlans,
+  savePreventivePlans,
+} from '../../lib/preventivePlans';
 import {
   addDaysISO,
   clampNum,
@@ -487,6 +494,58 @@ export function ManutencoesScreen({
   const [kmOdometro, setKmOdometro] = useState('0');
   const [valorTotal, setValorTotal] = useState('0');
   const [gerarPagar, setGerarPagar] = useState(true);
+  const [prevPlans, setPrevPlans] = useState<Record<string, PreventivePlanConfig>>(() =>
+    loadPreventivePlans(uid),
+  );
+  const [planOpen, setPlanOpen] = useState(false);
+  const [planPlaca, setPlanPlaca] = useState('');
+  const [planIntervalo, setPlanIntervalo] = useState('15000');
+  const [planProximo, setPlanProximo] = useState('');
+  const [planAviso, setPlanAviso] = useState('1500');
+
+  useEffect(() => {
+    let active = true;
+    void loadWorkspaceKv<Record<string, PreventivePlanConfig>>(
+      uid,
+      'preventive_plans',
+      {},
+      `tms_preventive_plans_${uid}`,
+    ).then((cloud) => {
+      if (active && cloud && typeof cloud === 'object') setPrevPlans(cloud);
+    });
+    return () => {
+      active = false;
+    };
+  }, [uid]);
+
+  const prevStatuses = useMemo(
+    () => evaluatePreventiveMaintenance(vehicles, manutencoes, prevPlans),
+    [vehicles, manutencoes, prevPlans],
+  );
+
+  const handleSavePlan = (e: React.FormEvent) => {
+    e.preventDefault();
+    const plate = planPlaca.trim().toUpperCase();
+    if (!plate) {
+      onNotify('Selecione uma placa.', 'err');
+      return;
+    }
+    const next: Record<string, PreventivePlanConfig> = {
+      ...prevPlans,
+      [plate]: {
+        placa: plate,
+        intervaloKm: Math.max(1000, Number(planIntervalo) || 15000),
+        proximoKm: planProximo ? Math.max(0, Number(planProximo) || 0) : undefined,
+        avisoAntesKm: Math.max(100, Number(planAviso) || 1500),
+        descricao: 'Revisão preventiva / troca de óleo e filtros',
+      },
+    };
+    setPrevPlans(next);
+    savePreventivePlans(uid, next);
+    void saveWorkspaceKv(uid, 'preventive_plans', next, `tms_preventive_plans_${uid}`);
+    setPlanOpen(false);
+    onNotify(`Plano preventivo salvo na nuvem para ${plate}.`);
+  };
 
   const toggleSort = (col: typeof sortBy) => {
     if (sortBy === col) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -646,6 +705,76 @@ export function ManutencoesScreen({
         </Panel>
       </div>
 
+      <Panel className="mb-4 overflow-hidden">
+        <div className="px-3.5 py-2.5 bg-[#F2F6FB] border-b border-[#C5D5E8] flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-bold text-[#0F2438] flex items-center gap-1.5">
+            <Gauge className="w-3.5 h-3.5 text-[#1565C0]" />
+            Plano de Revisão Preventiva por KM ({prevStatuses.length} veículo(s))
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const first = vehicles[0]?.placa ?? '';
+              setPlanPlaca(first);
+              const existing = first ? prevPlans[first.toUpperCase()] : undefined;
+              setPlanIntervalo(String(existing?.intervaloKm ?? 15000));
+              setPlanProximo(existing?.proximoKm ? String(existing.proximoKm) : '');
+              setPlanAviso(String(existing?.avisoAntesKm ?? 1500));
+              setPlanOpen(true);
+            }}
+            disabled={vehicles.length === 0}
+            className={btnSecondaryCls}
+          >
+            <Wrench className="w-3.5 h-3.5" />
+            Configurar intervalo por placa
+          </button>
+        </div>
+        {prevStatuses.length === 0 ? (
+          <div className="p-4 text-center text-xs text-slate-500">
+            Cadastre veículos em #437 para acompanhar o controle preventivo por odômetro.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-[11px] text-left">
+              <thead>
+                <tr className="bg-white border-b border-[#E2E8F0] text-[10px] font-bold uppercase text-slate-600">
+                  <th className="py-1.5 px-3">Placa</th>
+                  <th className="py-1.5 px-3">Modelo</th>
+                  <th className="py-1.5 px-3 text-right">KM Atual</th>
+                  <th className="py-1.5 px-3 text-right">Intervalo</th>
+                  <th className="py-1.5 px-3 text-right">Próxima Revisão</th>
+                  <th className="py-1.5 px-3 text-right">Saldo KM</th>
+                  <th className="py-1.5 px-3 text-center">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EEF1F4]">
+                {prevStatuses.map((st) => (
+                  <tr key={st.placa} className="hover:bg-[#F8FAFC]">
+                    <td className="py-1.5 px-3 font-mono font-bold text-[#1565C0]">{st.placa}</td>
+                    <td className="py-1.5 px-3">{st.modelo}</td>
+                    <td className="py-1.5 px-3 text-right font-mono">{st.kmAtual.toLocaleString('pt-BR')}</td>
+                    <td className="py-1.5 px-3 text-right font-mono">{st.intervaloKm.toLocaleString('pt-BR')}</td>
+                    <td className="py-1.5 px-3 text-right font-mono font-semibold">{st.proximoKm.toLocaleString('pt-BR')}</td>
+                    <td className={`py-1.5 px-3 text-right font-mono font-bold ${
+                      st.status === 'vencida' ? 'text-red-700' : st.status === 'atencao' ? 'text-amber-700' : 'text-[#0D7A5F]'
+                    }`}>
+                      {st.restanteKm >= 0 ? `+${st.restanteKm.toLocaleString('pt-BR')}` : st.restanteKm.toLocaleString('pt-BR')}
+                    </td>
+                    <td className="py-1.5 px-3 text-center">
+                      <span className={`font-bold text-[10px] uppercase ${
+                        st.status === 'vencida' ? 'text-red-700' : st.status === 'atencao' ? 'text-amber-700' : 'text-[#0D7A5F]'
+                      }`}>
+                        {st.status === 'vencida' ? 'Vencida' : st.status === 'atencao' ? 'Próxima' : 'Em dia'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Panel>
+
       <Panel>
         <div className="p-3 border-b border-[#E2E8F0] flex flex-wrap items-center gap-2">
           <input
@@ -784,6 +913,44 @@ export function ManutencoesScreen({
             <button type="submit" disabled={saving} className={btnPrimaryCls}>
               {saving ? 'Salvando...' : 'Salvar despesa'}
             </button>
+          </div>
+        </form>
+      </ModalShell>
+
+      <ModalShell open={planOpen} title="Configurar Revisão Preventiva por KM" onClose={() => setPlanOpen(false)} maxWidth="max-w-md">
+        <form onSubmit={handleSavePlan} className="space-y-3">
+          <Field label="Placa do veículo" required>
+            <select
+              value={planPlaca}
+              onChange={(e) => {
+                const p = e.target.value;
+                setPlanPlaca(p);
+                const ex = prevPlans[p.toUpperCase()];
+                setPlanIntervalo(String(ex?.intervaloKm ?? 15000));
+                setPlanProximo(ex?.proximoKm ? String(ex.proximoKm) : '');
+                setPlanAviso(String(ex?.avisoAntesKm ?? 1500));
+              }}
+              className={`${inputCls} font-mono`}
+            >
+              {vehicles.map((v) => (
+                <option key={v.id} value={v.placa}>{v.placa} — {v.modelo}</option>
+              ))}
+            </select>
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Intervalo (km)" required>
+              <input type="number" min="1000" step="500" value={planIntervalo} onChange={(e) => setPlanIntervalo(e.target.value)} className={`${inputCls} font-mono`} required />
+            </Field>
+            <Field label="Avisar antes (km)" required>
+              <input type="number" min="100" step="100" value={planAviso} onChange={(e) => setPlanAviso(e.target.value)} className={`${inputCls} font-mono`} required />
+            </Field>
+          </div>
+          <Field label="Próxima revisão fixa (km, opcional)">
+            <input type="number" min="0" value={planProximo} onChange={(e) => setPlanProximo(e.target.value)} placeholder="Automático pelo odômetro" className={`${inputCls} font-mono`} />
+          </Field>
+          <div className="flex justify-end gap-2 pt-3 border-t border-[#E2E8F0]">
+            <button type="button" onClick={() => setPlanOpen(false)} className={btnSecondaryCls}>Cancelar</button>
+            <button type="submit" className={btnPrimaryCls}>Salvar plano</button>
           </div>
         </form>
       </ModalShell>

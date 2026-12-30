@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Copy, KeyRound, Save } from 'lucide-react';
+import { loadWorkspaceKv, saveWorkspaceKv } from '../../lib/cloudStore';
 import { OCORRENCIA_CODIGOS } from '../../lib/tmsUtils';
 import { Workspace } from '../../lib/types';
 import { copyTextToClipboard } from '../coletas/coletaDesktopHelpers';
@@ -155,23 +156,35 @@ export function SistemaConfigSubPanel({
   const [values, setValues] = useState<LocalConfigMap>({});
 
   useEffect(() => {
+    let active = true;
     try {
       const raw = localStorage.getItem(storageKey);
       setValues(raw ? (JSON.parse(raw) as LocalConfigMap) : {});
     } catch {
       setValues({});
     }
-  }, [storageKey]);
+    void loadWorkspaceKv<LocalConfigMap>(
+      uid,
+      'sistema_config',
+      {},
+      storageKey,
+    ).then((cloud) => {
+      if (active && cloud && typeof cloud === 'object') setValues(cloud);
+    });
+    return () => {
+      active = false;
+    };
+  }, [uid, storageKey]);
 
   const meta = CONFIG_META[subKey];
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(values));
-      onNotify(`Configuração "${meta.title}" salva.`);
-    } catch {
-      onNotify('Não foi possível salvar localmente.', 'err');
+    const ok = await saveWorkspaceKv(uid, 'sistema_config', values, storageKey);
+    if (ok) {
+      onNotify(`Configuração "${meta.title}" salva na nuvem.`);
+    } else {
+      onNotify('Configuração salva localmente, mas falhou ao sincronizar na nuvem.', 'err');
     }
   };
 

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
+  BarChart3,
   Copy,
   Download,
   FileSpreadsheet,
@@ -11,6 +12,7 @@ import {
   Receipt,
   Settings,
   Table2,
+  TrendingUp,
   Truck,
   Upload,
   Wallet,
@@ -22,17 +24,22 @@ import { FinanceiroEntry, ScreenCode, TmsDataState } from '../../lib/types';
 import { ClientesScreen } from '../screens/CadastrosScreens';
 import { FechamentoScreen } from '../screens/FechamentoScreen';
 import { FinanceiroScreen } from '../screens/FinanceiroScreen';
+import { DreFilialPlacaView } from '../financeiro/DreFilialPlacaView';
+import { FluxoCaixaView } from '../financeiro/FluxoCaixaView';
+import { FaturaPdfModal } from '../financeiro/FaturaPdfModal';
+import { usePermissions } from '../PermissionsContext';
 import { ModuleMenuTab, ModuleTopNav } from './ModuleTopNav';
 
 const FINANCEIRO_TABS: ModuleMenuTab[] = [
-  { key: 'cadastros', label: 'Cadastros', icon: <Settings className="w-3.5 h-3.5 text-[#666]" /> },
-  { key: 'lancamentos', label: 'Lançamentos', icon: <Wallet className="w-3.5 h-3.5 text-[#666]" /> },
-  { key: 'faturamento', label: 'Faturamento', icon: <Receipt className="w-3.5 h-3.5 text-[#666]" /> },
-  { key: 'contrafatura', label: 'Contra Fatura', icon: <FileText className="w-3.5 h-3.5 text-[#666]" /> },
-  { key: 'contraawb', label: 'Contra AWB', icon: <ArrowLeftRight className="w-3.5 h-3.5 text-[#666]" /> },
-  { key: 'notas', label: 'Notas', icon: <FolderCog className="w-3.5 h-3.5 text-[#666]" /> },
-  { key: 'cfe', label: 'CF-e', icon: <Truck className="w-3.5 h-3.5 text-[#666]" /> },
-  { key: 'relatorios', label: 'Relatorios', icon: <Table2 className="w-3.5 h-3.5 text-[#666]" /> },
+  { key: 'cadastros', label: 'Cadastros', icon: <Settings className="w-3.5 h-3.5 text-[#354E68]" /> },
+  { key: 'lancamentos', label: 'Contas a Pagar', icon: <Wallet className="w-3.5 h-3.5 text-[#354E68]" /> },
+  { key: 'faturamento', label: 'Contas a Receber', icon: <Receipt className="w-3.5 h-3.5 text-[#354E68]" /> },
+  { key: 'dre', label: 'DRE Filial/Placa', icon: <BarChart3 className="w-3.5 h-3.5 text-[#354E68]" /> },
+  { key: 'fluxo', label: 'Fluxo de Caixa', icon: <TrendingUp className="w-3.5 h-3.5 text-[#354E68]" /> },
+  { key: 'contrafatura', label: 'Fechamento', icon: <FileText className="w-3.5 h-3.5 text-[#354E68]" /> },
+  { key: 'notas', label: 'Notas (NFS-e)', icon: <FolderCog className="w-3.5 h-3.5 text-[#354E68]" /> },
+  { key: 'cfe', label: 'CF-e', icon: <Truck className="w-3.5 h-3.5 text-[#354E68]" /> },
+  { key: 'relatorios', label: 'Relatórios', icon: <Table2 className="w-3.5 h-3.5 text-[#354E68]" /> },
 ];
 
 function NotasServico150View({
@@ -61,6 +68,7 @@ function NotasServico150View({
   const [valorBusca, setValorBusca] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [showNewModal, setShowNewModal] = useState(false);
+  const [pdfEntries, setPdfEntries] = useState<FinanceiroEntry[]>([]);
 
   const [newParceiro, setNewParceiro] = useState('');
   const [newRef, setNewRef] = useState('');
@@ -207,9 +215,9 @@ function NotasServico150View({
     <div className="space-y-2 text-[#222]">
       {/* Top Row: Filter card on left, Action buttons on right */}
       <div className="flex flex-wrap lg:flex-nowrap items-end justify-between gap-3">
-        <div className="w-full lg:max-w-[660px] bg-white border border-[#555] p-3">
-          <h2 className="text-[13px] font-bold text-[#111] border-b border-dotted border-[#888] pb-1 mb-2">
-            150 - NOTAS FISCAIS DE SERVIÇO
+        <div className="w-full lg:max-w-[660px] bg-white border border-[#94ACC7] rounded-[2px] p-3">
+          <h2 className="text-[13px] font-bold text-[#0F2438] border-b border-[#C5D5E8] pb-1 mb-2">
+            150 - Notas Fiscais de Serviço
           </h2>
           <div className="grid grid-cols-12 gap-2 text-[11px]">
             <div className="col-span-6 sm:col-span-3">
@@ -371,21 +379,27 @@ function NotasServico150View({
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
-              className="h-[34px] px-2 bg-white hover:bg-[#EDF2F7] border border-[#1E3A5F] text-[#1E3A5F] text-[11px] font-bold cursor-pointer inline-flex items-center justify-center gap-1"
+              onClick={() => {
+                if (selectedIds.length > 0) {
+                  setPdfEntries(rows.filter((r) => selectedIds.includes(r.id)));
+                } else {
+                  window.print();
+                }
+              }}
+              className="h-[34px] px-2 bg-white hover:bg-[#EDF2F7] border border-[#1E3A5F] text-[#1E3A5F] rounded-[2px] text-[11px] font-bold cursor-pointer inline-flex items-center justify-center gap-1"
             >
               <Printer className="w-3.5 h-3.5" />
-              Imprimir
+              {selectedIds.length > 0 ? `Fatura (${selectedIds.length})` : 'Imprimir'}
             </button>
           </div>
         </div>
       </div>
 
-      {/* Cream-Header Data Grid */}
-      <div className="bg-white border border-[#555] overflow-x-auto">
+      {/* Data Grid */}
+      <div className="bg-white border border-[#94ACC7] rounded-[2px] overflow-x-auto">
         <table className="w-full border-collapse text-[11px]">
           <thead>
-            <tr className="bg-[#F6F2E4] border-b border-[#888] text-[10px] font-bold text-[#222]">
+            <tr className="bg-[#232E36] text-white text-[10px] font-semibold">
               <th className="w-9 px-2 py-1.5 text-center border-r border-[#D6D2C4]">
                 <input
                   type="checkbox"
@@ -517,6 +531,13 @@ function NotasServico150View({
           </form>
         </div>
       )}
+
+      <FaturaPdfModal
+        open={pdfEntries.length > 0}
+        entries={pdfEntries}
+        data={data}
+        onClose={() => setPdfEntries([])}
+      />
     </div>
   );
 }
@@ -524,6 +545,7 @@ function NotasServico150View({
 export function FinanceiroHub({
   uid,
   data,
+  allData,
   initialGroup = 'notas',
   onRefresh,
   onNotify,
@@ -531,30 +553,46 @@ export function FinanceiroHub({
 }: {
   uid: string;
   data: TmsDataState;
+  allData?: TmsDataState;
   initialGroup?: string;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error' | 'ok' | 'err') => void;
   onNavigate: (code: ScreenCode) => void;
 }) {
+  const { canAccessSubArea } = usePermissions();
   const [activeGroup, setActiveGroup] = useState(initialGroup);
+  const allowedFinanceiroTabs = useMemo(
+    () => FINANCEIRO_TABS.filter((t) => canAccessSubArea('610', t.key)),
+    [canAccessSubArea],
+  );
+  const effectiveGroup = allowedFinanceiroTabs.some((t) => t.key === activeGroup)
+    ? activeGroup
+    : (allowedFinanceiroTabs[0]?.key ?? '');
 
   const renderContent = () => {
-    if (activeGroup === 'notas') {
+    if (effectiveGroup === 'notas') {
       return <NotasServico150View uid={uid} data={data} onRefresh={onRefresh} onNotify={onNotify} />;
     }
-    if (activeGroup === 'cadastros') {
+    if (effectiveGroup === 'dre') {
+      return <DreFilialPlacaView data={allData ?? data} onNotify={onNotify} />;
+    }
+    if (effectiveGroup === 'fluxo') {
+      return <FluxoCaixaView uid={uid} data={data} onRefresh={onRefresh} onNotify={onNotify} />;
+    }
+    if (effectiveGroup === 'cadastros') {
       return <ClientesScreen uid={uid} data={data} onRefresh={onRefresh} onNotify={onNotify} />;
     }
-    if (activeGroup === 'lancamentos') {
+    if (effectiveGroup === 'lancamentos') {
       return <FinanceiroScreen uid={uid} kind="pagar" data={data} onRefresh={onRefresh} onNotify={onNotify} />;
     }
-    if (activeGroup === 'faturamento') {
+    if (effectiveGroup === 'faturamento') {
       return <FinanceiroScreen uid={uid} kind="receber" data={data} onRefresh={onRefresh} onNotify={onNotify} />;
     }
-    if (activeGroup === 'contrafatura' || activeGroup === 'contraawb') {
+    if (effectiveGroup === 'contrafatura' || effectiveGroup === 'contraawb') {
       return (
         <FechamentoScreen
           uid={uid}
+          workspace={data.workspace}
           drivers={data.drivers}
           minutas={data.minutas}
           manifestos={data.manifestos}
@@ -564,7 +602,7 @@ export function FinanceiroHub({
         />
       );
     }
-    if (activeGroup === 'cfe') {
+    if (effectiveGroup === 'cfe') {
       return (
         <div className="bg-white border border-[#555] p-3 text-[#222]">
           <div className="flex items-center justify-between border-b border-dotted border-[#888] pb-1.5 mb-3">
@@ -679,14 +717,22 @@ export function FinanceiroHub({
   };
 
   return (
-    <div className="flex flex-col min-h-full bg-[#E2E2E2]">
+    <div className="flex flex-col min-h-full bg-[#DCE6F2]">
       <ModuleTopNav
-        tabs={FINANCEIRO_TABS}
-        activeGroup={activeGroup}
-        activeCode={activeGroup}
+        tabs={allowedFinanceiroTabs}
+        activeGroup={effectiveGroup}
+        activeCode={effectiveGroup}
         onSelect={(group) => setActiveGroup(group)}
       />
-      <div className="p-2 flex-1">{renderContent()}</div>
+      <div className="p-2.5 flex-1">
+        {allowedFinanceiroTabs.length === 0 ? (
+          <div className="bg-white border border-[#94ACC7] rounded-[2px] p-6 text-center text-xs text-slate-600">
+            Nenhuma área do módulo <strong>Financeiro</strong> está liberada para o seu usuário.
+          </div>
+        ) : (
+          renderContent()
+        )}
+      </div>
     </div>
   );
 }

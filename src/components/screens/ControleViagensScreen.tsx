@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { loadWorkspaceKv, saveWorkspaceKv } from '../../lib/cloudStore';
 import {
   AlertCircle,
   AlertTriangle,
@@ -57,6 +58,7 @@ import {
   clampStr,
   DOC_RECEBIMENTO_META,
   exportToCsv,
+  findActiveTripForDriver,
   formatBRL,
   formatDateBR,
   formatIsoDateTimeBR,
@@ -289,6 +291,7 @@ export function ControleViagensScreen({
     setExtrasMap((prev) => {
       const next = { ...prev, [tripId]: { ...(prev[tripId] ?? {}), ...patch } };
       saveViagemExtras(uid, next);
+      void saveWorkspaceKv(uid, 'viagem_extras', next, `tms_viagem_extras_${uid}`);
       return next;
     });
     if (notifyMsg) onNotify(notifyMsg);
@@ -381,14 +384,33 @@ export function ControleViagensScreen({
     }
   });
 
+  useEffect(() => {
+    let active = true;
+    void loadWorkspaceKv<Record<string, ViagemLocalMeta>>(
+      uid,
+      'viagem_meta',
+      {},
+      metaStorageKey,
+    ).then((cloud) => {
+      if (active && cloud && typeof cloud === 'object') setViagemMetaMap(cloud);
+    });
+    void loadWorkspaceKv<Record<string, ViagemExtraData>>(
+      uid,
+      'viagem_extras',
+      {},
+      `tms_viagem_extras_${uid}`,
+    ).then((cloud) => {
+      if (active && cloud && typeof cloud === 'object') setExtrasMap(cloud);
+    });
+    return () => {
+      active = false;
+    };
+  }, [uid, metaStorageKey]);
+
   const updateViagemMeta = (id: string, patch: Partial<ViagemLocalMeta>) => {
     setViagemMetaMap((prev) => {
       const next = { ...prev, [id]: { ...(prev[id] ?? {}), ...patch } };
-      try {
-        window.localStorage.setItem(metaStorageKey, JSON.stringify(next));
-      } catch {
-        // Ignora erro de quota do localStorage
-      }
+      void saveWorkspaceKv(uid, 'viagem_meta', next, metaStorageKey);
       return next;
     });
   };
@@ -1123,6 +1145,15 @@ export function ControleViagensScreen({
         setKmModal(null);
         return;
       }
+      const conflict = findActiveTripForDriver(data.manifestos, m.motoristaNome, m.id);
+      if (conflict) {
+        onNotify(
+          `O motorista ${m.motoristaNome} já possui a viagem ${conflict.numero} (${conflict.veiculoPlaca}) em trânsito. Finalize-a antes de iniciar outra viagem.`,
+          'error',
+        );
+        setKmModal(null);
+        return;
+      }
     }
     const next: ManifestoStatus = mode === 'iniciar' ? 'em_viagem' : 'encerrado';
     setBusy(true);
@@ -1447,6 +1478,14 @@ export function ControleViagensScreen({
   const handleSaveNewTripDraft = async () => {
     if (!draft.veiculoPlaca.trim() || !draft.motoristaNome.trim()) {
       onNotify('Informe o Veículo Puxador e o Motorista para salvar a viagem.', 'error');
+      return;
+    }
+    const conflict = findActiveTripForDriver(data.manifestos, draft.motoristaNome);
+    if (conflict) {
+      onNotify(
+        `O motorista ${draft.motoristaNome.trim()} já possui a viagem ${conflict.numero} (${conflict.veiculoPlaca}) em trânsito. Finalize-a antes de criar outra viagem.`,
+        'error',
+      );
       return;
     }
     setBusy(true);

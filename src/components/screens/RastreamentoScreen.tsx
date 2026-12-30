@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { savePodProofCloud, syncLiveTrackingIfPublished } from '../../lib/cloudStore';
 import {
   ArrowDown,
   ArrowUp,
@@ -626,13 +627,34 @@ export function RastreamentoScreen({
       );
       if (payload.comprovanteDataUrl) {
         saveCanhotoPreviewLocal(recebidoDoc.id, payload.comprovanteDataUrl);
+        await savePodProofCloud(
+          recebidoDoc.ownerId || uid,
+          recebidoDoc.id,
+          'photo',
+          payload.comprovanteDataUrl,
+          payload.comprovanteNome,
+        );
       }
       const targetId = recebidoDoc.id;
       const targetNum = recebidoDoc.numero;
+      const updatedMinuta = {
+        ...recebidoDoc,
+        status: 'entregue' as const,
+        recebedorNome: payload.recebedorNome,
+        recebedorDoc: payload.recebedorDoc,
+        dataEntrega: payload.dataEntrega,
+        comprovanteNome: payload.comprovanteNome,
+      };
       setRecebidoDoc(null);
       await onRefresh();
       if (docDetailId === targetId) await loadEvents(targetId);
-      onNotify(`Baixa (Recebido) registrada para ${targetNum}.`);
+      void syncLiveTrackingIfPublished(
+        updatedMinuta.ownerId || uid,
+        updatedMinuta,
+        eventos,
+        data.workspace,
+      );
+      onNotify(`Baixa (Recebido) registrada para ${targetNum} e comprovante salvo na nuvem.`);
     } catch {
       onNotify('Sem permissão ou erro ao baixar este documento. Tente novamente.', 'error');
     } finally {

@@ -248,10 +248,27 @@ export function Field({
 }
 
 export const inputCls =
-  'w-full px-2 py-1 text-[12px] text-[#0F172A] placeholder:text-slate-500 bg-white border border-[#8EA4BE] rounded-[2px] focus:outline-none focus:ring-1 focus:ring-[#F26522] focus:border-[#F26522] transition-colors';
+  'w-full h-[30px] px-2.5 text-[12px] text-[#0F172A] placeholder:text-slate-400 bg-white border border-[#94ACC7] rounded-[2px] focus:outline-none focus:ring-1 focus:ring-[#F26522] focus:border-[#F26522] transition-colors disabled:bg-slate-100 disabled:text-slate-500';
 
 export const btnPrimaryCls =
-  'inline-flex items-center justify-center gap-1.5 px-3 py-1 text-[12px] font-bold text-white bg-gradient-to-b from-[#FF7B3B] to-[#E55615] border border-[#C2410C] rounded-[2px] shadow-[inset_0_1px_0_rgba(255,255,255,0.35)] hover:from-[#F26522] hover:to-[#C8470F] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed';
+  'inline-flex items-center justify-center gap-1.5 h-[30px] px-3.5 text-[12px] font-bold text-white bg-gradient-to-b from-[#FF7B3B] to-[#E55615] border border-[#C2410C] rounded-[2px] shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] hover:from-[#F26522] hover:to-[#C8470F] transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed';
 
 export const btnSecondaryCls =
-  'inline-flex items-center justify-center gap-1.5 px-3 py-1 text-[12px] font-semibold text-[#16304A] brudam-desk-btn rounded-[2px] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50';
+  'inline-flex items-center justify-center gap-1.5 h-[30px] px-3 text-[12px] font-semibold text-[#16304A] brudam-desk-btn rounded-[2px] transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed';
+
+export const tableHeadRowCls =
+  'bg-[#232E36] text-white text-[11px] font-semibold tracking-wide';
+
+export const tableCellCls =
+  'py-2 px-3 text-[12px] text-[#1E293B] align-middle';
+
+export const segmentedTrackCls =
+  'inline-flex items-center gap-0.5 p-0.5 bg-[#E6EEF7] border border-[#B5C8DE] rounded-[2px]';
+
+export function segmentedBtnCls(active: boolean): string {
+  return `h-[24px] px-2.5 text-[11px] font-semibold rounded-[2px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+    active
+      ? 'bg-white text-[#0F2438] shadow-sm border border-[#94ACC7]'
+      : 'text-[#45607B] hover:text-[#0F2438] border border-transparent'
+  }`;
+}

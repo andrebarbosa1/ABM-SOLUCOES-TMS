@@ -1621,3 +1621,138 @@ export function getManifestoCancelLock(
     reason: '',
   };
 }
+
+/**
+ * Normaliza nome de motorista/pessoa para comparação sem acentos, caixa ou espaços duplicados.
+ */
+export function normalizePersonName(name?: string): string {
+  return (name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+/**
+ * Verifica se o motorista já possui uma viagem/manifesto com status `em_viagem`.
+ * Retorna o manifesto conflitante ou `null` se estiver livre.
+ */
+export function findActiveTripForDriver(
+  manifestos: Manifesto[],
+  motoristaNome: string,
+  excludeManifestoId?: string,
+): Manifesto | null {
+  const target = normalizePersonName(motoristaNome);
+  if (!target) return null;
+  return (
+    manifestos.find(
+      (m) =>
+        m.id !== excludeManifestoId &&
+        m.status === 'em_viagem' &&
+        normalizePersonName(m.motoristaNome) === target,
+    ) ?? null
+  );
+}
+
+/**
+ * Resolve o motorista vinculado a uma placa:
+ * 1) Última viagem/manifesto registrada para a placa
+ * 2) Última coleta registrada para a placa
+ * 3) Proprietário do veículo cadastrado (quando corresponde a um motorista cadastrado ou vínculo agregado/terceiro)
+ */
+export function findDriverByPlate(params: {
+  rawPlate: string;
+  vehicles: Array<{
+    placa: string;
+    modelo: string;
+    tipoVeiculo: string;
+    capacidadeKg: number;
+    vinculo?: string;
+    proprietario?: string;
+  }>;
+  drivers: Array<{ nome: string }>;
+  manifestos: Manifesto[];
+  coletas: Array<{ numero: string; veiculoPlaca?: string; motoristaNome?: string; dataColeta?: string }>;
+}): {
+  motoristaNome: string;
+  sourceLabel: string;
+  vehicle: {
+    placa: string;
+    modelo: string;
+    tipoVeiculo: string;
+    capacidadeKg: number;
+    vinculo?: string;
+    proprietario?: string;
+  } | null;
+} {
+  const normPlate = params.rawPlate.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+  if (!normPlate || normPlate.length < 4) {
+    return { motoristaNome: '', sourceLabel: '', vehicle: null };
+  }
+
+  const vehicle =
+    params.vehicles.find(
+      (v) => v.placa.replace(/[^A-Z0-9]/gi, '').toUpperCase() === normPlate,
+    ) ?? null;
+
+  // 1) Última viagem/manifesto com essa placa
+  const latestManifesto = [...params.manifestos]
+    .sort((a, b) => (b.dataSaida || '').localeCompare(a.dataSaida || ''))
+    .find(
+      (m) =>
+        m.veiculoPlaca.replace(/[^A-Z0-9]/gi, '').toUpperCase() === normPlate &&
+        (m.motoristaNome || '').trim().length > 0,
+    );
+
+  if (latestManifesto) {
+    return {
+      motoristaNome: latestManifesto.motoristaNome.trim(),
+      sourceLabel: `última viagem ${latestManifesto.numero}`,
+      vehicle,
+    };
+  }
+
+  // 2) Última coleta com essa placa
+  const latestColeta = [...params.coletas]
+    .sort((a, b) => (b.dataColeta || '').localeCompare(a.dataColeta || ''))
+    .find(
+      (c) =>
+        (c.veiculoPlaca || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === normPlate &&
+        (c.motoristaNome || '').trim().length > 0,
+    );
+
+  if (latestColeta?.motoristaNome) {
+    return {
+      motoristaNome: latestColeta.motoristaNome.trim(),
+      sourceLabel: `última coleta ${latestColeta.numero}`,
+      vehicle,
+    };
+  }
+
+  // 3) Proprietário do veículo cadastrado (prioriza match exato em motoristas)
+  const propRaw = (vehicle?.proprietario || '').trim();
+  if (propRaw) {
+    const propNorm = normalizePersonName(propRaw);
+    const matchedDriver = params.drivers.find(
+      (d) => normalizePersonName(d.nome) === propNorm,
+    );
+    if (matchedDriver) {
+      return {
+        motoristaNome: matchedDriver.nome.trim(),
+        sourceLabel: `cadastro do veículo ${vehicle?.placa}`,
+        vehicle,
+      };
+    }
+    if (vehicle?.vinculo && vehicle.vinculo !== 'Próprio') {
+      return {
+        motoristaNome: propRaw,
+        sourceLabel: `proprietário vinculado à placa ${vehicle.placa}`,
+        vehicle,
+      };
+    }
+  }
+
+  return { motoristaNome: '', sourceLabel: '', vehicle };
+}
+

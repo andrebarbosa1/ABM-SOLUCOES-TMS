@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { loadWorkspaceKv, saveWorkspaceKv } from '../../lib/cloudStore';
 import {
   CloudUpload,
   DollarSign,
@@ -140,12 +141,33 @@ export function FiscalHub({
     });
   }, [data.minutas, gnreUf, gnrePagamento, gnreMinuta, gnreCte, gnreCliente, gnreDtIni, gnreDtFim]);
 
+  const fiscalOwnerId = data.workspace?.ownerId || '';
+  useEffect(() => {
+    if (!fiscalOwnerId) return;
+    let active = true;
+    void loadWorkspaceKv<GnreLote[]>(
+      fiscalOwnerId,
+      'fiscal_lotes',
+      [],
+      loteStorageKey,
+    ).then((cloud) => {
+      if (active && Array.isArray(cloud)) setGnreLotes(cloud);
+    });
+    return () => {
+      active = false;
+    };
+  }, [fiscalOwnerId, loteStorageKey]);
+
   const persistLotes = (next: GnreLote[]) => {
     setGnreLotes(next);
-    try {
-      localStorage.setItem(loteStorageKey, JSON.stringify(next));
-    } catch {
-      // ignore storage errors
+    if (fiscalOwnerId) {
+      void saveWorkspaceKv(fiscalOwnerId, 'fiscal_lotes', next, loteStorageKey);
+    } else {
+      try {
+        localStorage.setItem(loteStorageKey, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
     }
   };
 

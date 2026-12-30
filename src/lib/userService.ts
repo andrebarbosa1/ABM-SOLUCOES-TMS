@@ -23,7 +23,6 @@ import {
   AppUser,
   AppUserRole,
   ClientPortalUser,
-  ScreenCode,
   UserGroup,
 } from './types';
 
@@ -76,8 +75,8 @@ export async function createWorkspaceUserAccount(
     loginIdentifier: string;
     password: string;
     cargo: AppUserRole;
-    permissoesExtras?: ScreenCode[];
-    permissoesBloqueadas?: ScreenCode[];
+    permissoesExtras?: string[];
+    permissoesBloqueadas?: string[];
   } & AppUserProfileExtra,
 ): Promise<AppUser> {
   const email = resolveLoginEmail(params.loginIdentifier);
@@ -99,8 +98,8 @@ export async function createWorkspaceUserAccount(
   const newAuthUid = await createAuthUserWithSecondaryApp(email, params.password);
 
   const path = `app_users/${newAuthUid}`;
-  const extras = Array.from(new Set(params.permissoesExtras ?? [])).slice(0, 30);
-  const blocked = Array.from(new Set(params.permissoesBloqueadas ?? [])).slice(0, 30);
+  const extras = Array.from(new Set(params.permissoesExtras ?? [])).slice(0, 150);
+  const blocked = Array.from(new Set(params.permissoesBloqueadas ?? [])).slice(0, 150);
 
   const optionalPayload: AppUserProfileExtra = {};
   if (params.primeiroNome !== undefined) optionalPayload.primeiroNome = clampStr(params.primeiroNome, 60);
@@ -164,10 +163,10 @@ export async function updateWorkspaceUser(
   if (patch.nome !== undefined) payload.nome = clampStr(patch.nome, 120);
   if (patch.cargo !== undefined) payload.cargo = patch.cargo;
   if (patch.permissoesExtras !== undefined) {
-    payload.permissoesExtras = Array.from(new Set(patch.permissoesExtras)).slice(0, 30);
+    payload.permissoesExtras = Array.from(new Set(patch.permissoesExtras)).slice(0, 150);
   }
   if (patch.permissoesBloqueadas !== undefined) {
-    payload.permissoesBloqueadas = Array.from(new Set(patch.permissoesBloqueadas)).slice(0, 30);
+    payload.permissoesBloqueadas = Array.from(new Set(patch.permissoesBloqueadas)).slice(0, 150);
   }
   if (patch.ativo !== undefined) payload.ativo = patch.ativo;
   if (patch.primeiroNome !== undefined) payload.primeiroNome = clampStr(patch.primeiroNome, 60);
